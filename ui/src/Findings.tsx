@@ -17,6 +17,9 @@ import {
 } from "./api";
 import { Chat } from "./Chat";
 import {
+  checkText,
+  checksSummary,
+  checkTone,
   commitOf,
   cost,
   joinNames,
@@ -405,6 +408,10 @@ export function Findings({
   }
 
   const regressions = review.regressions ?? [];
+  const checks = review.checks ?? [];
+  const appliedChecks = checks.filter(
+    (check) => check.status !== "not_applicable",
+  );
   const unfinished = review.unfinished ?? [];
   const reported = review.findings.filter((item) => !item.ignored);
   const excluded = review.excluded ?? [];
@@ -417,7 +424,9 @@ export function Findings({
   // verdict is advisory, as a review that ran with the ignores is.
   const blocked =
     review.ci === "blocked" &&
-    (regressions.length > 0 || reported.some((item) => item.blocking));
+    (regressions.length > 0 ||
+      reported.some((item) => item.blocking) ||
+      checks.some((check) => check.blocking && check.status === "failed"));
   const verdictOf = {
     ...review,
     findings: review.findings.map((item) =>
@@ -481,6 +490,22 @@ export function Findings({
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {checks.length > 0 && (
+        <section className="list-section" aria-labelledby="checks-title">
+          <h2 id="checks-title" className="label muted" data-align="findings">
+            Checks: {checksSummary(checks)}
+          </h2>
+          {appliedChecks.length > 0 && (
+            <ul>
+              {appliedChecks.map((check) => (
+                <li key={check.name} className={`caption ${checkTone(check)}`}>
+                  {checkText(check)}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
       {unfinished.length > 0 && (

@@ -125,6 +125,14 @@ func parseCompletedResult(encoded []byte, observe bool) (Result, error) {
 		}
 		expected = "blocked"
 	}
+	if wire.CustomChecks != nil {
+		if wire.Version != tokenUsageResultVersion || !validCustomChecks(wire.CustomChecks) {
+			return Result{}, ErrInvalidResult
+		}
+		if CustomChecksFailed(wire.CustomChecks) {
+			expected = "blocked"
+		}
+	}
 	// Version 0.1.0-alpha.1 recorded a result whose every candidate was
 	// rejected as incomplete; such a capture still imports.
 	allRejected := status == "no_candidates" && set.CandidateCount() > 0 && wire.Status == "incomplete"
@@ -132,7 +140,7 @@ func parseCompletedResult(encoded []byte, observe bool) (Result, error) {
 	// and a record that would raise it must find it blocked. Its list is
 	// never applied to exit policies.
 	raised := wire.CI == "blocked" && wire.Incremental.raises()
-	if wire.Status != status && !allRejected || wire.CI != expected && !raised && !(observe && wire.CheckRegressions == nil && recordedRelaxation(wire, merged.Ranked, ci)) || !wire.UsageKnown && wire.ActualCostMicroUSD != 0 {
+	if wire.Status != status && !allRejected || wire.CI != expected && !raised && !(observe && wire.CheckRegressions == nil && !CustomChecksFailed(wire.CustomChecks) && recordedRelaxation(wire, merged.Ranked, ci)) || !wire.UsageKnown && wire.ActualCostMicroUSD != 0 {
 		return Result{}, ErrInvalidResult
 	}
 	if wire.Incremental != nil && (wire.Version != tokenUsageResultVersion || !wire.Incremental.valid() || wire.Incremental.Count().Blocking && wire.CI != "blocked") {
@@ -180,11 +188,14 @@ func parseCompletedResult(encoded []byte, observe bool) (Result, error) {
 			return Result{}, ErrInvalidResult
 		}
 	}
-	// Each check authoring attempt of a run that asked for model-written
-	// checks records one more of each event.
+	// Each check authoring or custom checks attempt of a run records one
+	// more of each event.
 	checkWriting := 0
 	if wire.TokenUsage != nil && wire.TokenUsage.CheckWriting != nil {
 		checkWriting = int(wire.TokenUsage.CheckWriting.RouteAttempts)
+	}
+	if wire.TokenUsage != nil && wire.TokenUsage.CustomChecks != nil {
+		checkWriting += int(wire.TokenUsage.CustomChecks.RouteAttempts)
 	}
 	counts := map[string]int{"route_selected": 0, "route_attempt_claimed": 0, "route_dispatch_completed": 0, "route_cost_reconciled": 0}
 	if len(wire.Audit) != 8+4*checkWriting {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/provider"
@@ -120,7 +121,7 @@ func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Con
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailurePolicy)
 	}
 	document, err := parseSanitizableRequest(raw, reviewScopeIdentity)
-	if err != nil || document.generation == nil || document.verification != nil || document.checkAuthoring != nil {
+	if err != nil || document.generation == nil || document.set() != 1 {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailurePolicy)
 	}
 	if !sanitizableFieldBounds(document) {
@@ -135,7 +136,7 @@ func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Con
 	if !projection.Complete() {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(projection.Failure())
 	}
-	return closeSanitizedProjection(raw, reviewScopeIdentity, document, projection, value.ExpectedBinaryDigests())
+	return closeSanitizedProjection(raw, reviewScopeIdentity, document, sources, nil, projection, value.ExpectedBinaryDigests())
 }
 
 func sanitizableFieldBounds(document sanitizedRequestDocument) bool {
@@ -152,9 +153,13 @@ func sanitizableFieldBounds(document sanitizedRequestDocument) bool {
 	return true
 }
 
-func closeSanitizedProjection(raw provider.Request, reviewScopeIdentity string, document sanitizedRequestDocument, projection sanitizedScanProjection, expected ScannerBinaryDigests) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
+// closeSanitizedProjection binds the scan of the fields of document: scanned
+// is what the scan read, each field with the matches derived for it from
+// its context masked first, and the receipt records a field's own and
+// derived matches together.
+func closeSanitizedProjection(raw provider.Request, reviewScopeIdentity string, document sanitizedRequestDocument, scanned [][]byte, derived [][]secretscan.Match, projection sanitizedScanProjection, expected ScannerBinaryDigests) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
 	initial, residual := projection.Initial(), projection.Residual()
-	if !expected.validate() || !validProjectionMetadata(initial, expected, len(document.fields)) || !validProjectionMetadata(residual, expected, len(document.fields)) || initial.ScannedByteCount != residual.ScannedByteCount || residual.MatchCount != 0 {
+	if !expected.validate() || !validProjectionMetadata(initial, expected, len(document.fields)) || !validProjectionMetadata(residual, expected, len(document.fields)) || initial.ScannedByteCount != residual.ScannedByteCount || residual.MatchCount != 0 || len(scanned) != len(document.fields) || derived != nil && len(derived) != len(document.fields) {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
 	}
 	matchesByField := make([][]secretscan.Match, len(document.fields))
@@ -168,19 +173,29 @@ func closeSanitizedProjection(raw provider.Request, reviewScopeIdentity string, 
 		matchesByField[match.SourceOrdinal] = append(matchesByField[match.SourceOrdinal], match)
 	}
 	fields := make([]SanitizedField, len(document.fields))
-	totalRedacted := 0
+	scanRedacted, totalRedacted, added := 0, 0, 0
 	for index, reference := range document.fields {
 		original := []byte(*reference.value)
-		_, redacted, ok := sanitizeReceiptField(original, matchesByField[index])
+		_, redacted, ok := sanitizeReceiptField(scanned[index], matchesByField[index])
 		if !ok {
 			return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
+		}
+		scanRedacted += redacted
+		if derived != nil && len(derived[index]) > 0 {
+			own := len(matchesByField[index])
+			matchesByField[index] = slices.CompactFunc(slices.SortedFunc(slices.Values(append(matchesByField[index], derived[index]...)), compareReceiptMatches), func(left, right secretscan.Match) bool { return compareReceiptMatches(left, right) == 0 })
+			added += len(matchesByField[index]) - own
+			if _, redacted, ok = sanitizeReceiptField(original, matchesByField[index]); !ok {
+				return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
+			}
 		}
 		fields[index] = SanitizedField{Role: reference.role, Ordinal: index, ScannedByteCount: len(original), RedactedByteCount: redacted, Matches: matchesByField[index]}
 		totalRedacted += redacted
 	}
-	if totalRedacted != projection.MaskedByteCount() {
+	if scanRedacted != projection.MaskedByteCount() {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
 	}
+	initial.MatchCount += added
 	payload, err := projectSanitizedRequestPayload(raw, reviewScopeIdentity, fields)
 	if err != nil {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable

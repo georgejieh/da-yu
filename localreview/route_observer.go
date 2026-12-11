@@ -50,8 +50,9 @@ type routeFailureObserver struct {
 	// requests names the request each dispatched authorization sent, so a
 	// retry's attempt is counted in its request's stage.
 	requests map[string]string
-	// checkWriting names the requests that asked for a model-written check.
-	checkWriting map[string]bool
+	// checkWriting names the requests that asked for a model-written check,
+	// and customChecks those that asked about custom checks.
+	checkWriting, customChecks map[string]bool
 	// progress, when set, is told of each request before it is sent. stage is
 	// the kind of the next request, set by its authorizer; retryNext marks the
 	// request after an unusable answer as a retry.
@@ -281,6 +282,7 @@ func (o *routeFailureObserver) reset() {
 	o.proposer = false
 	o.requests = nil
 	o.checkWriting = nil
+	o.customChecks = nil
 }
 
 // recordProposer notes a checker route refused because it proposed the
@@ -344,6 +346,29 @@ func (o *routeFailureObserver) recordCheckWriting(request string) {
 	if len(o.checkWriting) < maxObservedRouteUsages {
 		o.checkWriting[request] = true
 	}
+}
+
+// recordCustomChecks notes a request that asks about custom checks.
+func (o *routeFailureObserver) recordCustomChecks(request string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.customChecks == nil {
+		o.customChecks = map[string]bool{}
+	}
+	if len(o.customChecks) < maxObservedRouteUsages {
+		o.customChecks[request] = true
+	}
+}
+
+// asksCustomChecks reports whether an authorization dispatched a request
+// that asks about custom checks.
+func (o *routeFailureObserver) asksCustomChecks(authorization string) bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.customChecks[o.requests[authorization]]
 }
 
 // writesCheck reports whether an authorization dispatched a request that

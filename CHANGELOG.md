@@ -6,6 +6,10 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
+  The checker sees which lines each file gained and lost, and the files the change removed.
+  The GitHub Action reports them in its summary and in the new `checks-failed` output, and
+  `yu brief` lists them.
 - `yu review` reads the GitHub issues the change closes as stated intent: those a commit message
   names after a closing keyword such as `Fixes #12`, and those named with `--issue`, at most 3.
   Both models compare the change with each issue's title and body, labeled `external_unverified`,

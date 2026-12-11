@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  checksSummary,
+  checkText,
   cost,
   duration,
   homeHeading,
@@ -7,7 +9,7 @@ import {
   severityName,
   verdict,
 } from "./format";
-import type { Home, Review } from "./types";
+import type { CustomCheck, Home, Review } from "./types";
 
 function review(overrides: Partial<Review>): Review {
   return {
@@ -58,10 +60,85 @@ describe("verdict", () => {
     );
   });
 
+  it("words a result whose only problem is a custom check", () => {
+    const check = (
+      status: CustomCheck["status"],
+      blocking: boolean,
+    ): CustomCheck => ({ name: "rollback", mode: "error", status, blocking });
+    expect(
+      verdict(
+        review({
+          status: "no_candidates",
+          checks: [check("failed", true), check("could_not_evaluate", true)],
+        }),
+      ),
+    ).toEqual({ word: "Blocked", detail: "1 failed check", tone: "high" });
+    expect(
+      verdict(
+        review({
+          status: "no_candidates",
+          ci: "inconclusive",
+          checks: [check("passed", false), check("could_not_evaluate", true)],
+        }),
+      ),
+    ).toEqual({
+      word: "No model finding",
+      detail: "a custom check could not be evaluated",
+      tone: "medium",
+    });
+    expect(
+      verdict(
+        review({
+          status: "no_candidates",
+          ci: "inconclusive",
+          checks: [check("could_not_evaluate", false)],
+        }),
+      ),
+    ).toEqual({ word: "Nothing confirmed", detail: "", tone: "ok" });
+  });
+
   it("names severities once, without the advisory marker", () => {
     expect(severityName("critical")).toBe("Critical");
     expect(severityName("high")).toBe("High");
     expect(severityName("hint")).toBe("Hint");
+  });
+});
+
+describe("checks", () => {
+  const checks: CustomCheck[] = [
+    { name: "naming", mode: "warning", status: "passed" },
+    {
+      name: "rollback",
+      mode: "error",
+      status: "failed",
+      reason: "No down step.",
+      evidence: ["db/1.sql:1-2", "db/0001.sql:3-4 (removed)"],
+      blocking: true,
+    },
+    { name: "docs", mode: "warning", status: "not_applicable" },
+    {
+      name: "changelog",
+      mode: "error",
+      status: "could_not_evaluate",
+      reason: "the checker did not answer this check",
+      blocking: true,
+    },
+  ];
+
+  it("counts checks by status in a fixed order", () => {
+    expect(checksSummary(checks)).toBe(
+      "1 passed, 1 failed, 1 could not evaluate, 1 not applicable",
+    );
+    expect(checksSummary([])).toBe("");
+  });
+
+  it("words one check with what blocks and what it cites", () => {
+    expect(checks.map(checkText)).toEqual([
+      "naming (warning): passed",
+      "rollback (error): failed, blocks CI; No down step. (db/1.sql:1-2, db/0001.sql:3-4 (removed))",
+      "docs (warning): not applicable",
+      "changelog (error): could not evaluate, blocks CI; the checker did not answer this check",
+    ]);
   });
 });
 

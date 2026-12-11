@@ -212,7 +212,8 @@
               "discussion_text",
               "codebase_text",
               "path_instruction_text",
-              "learning_text"
+              "learning_text",
+              "custom_check_text"
             ]
           },
           "ordinal": {

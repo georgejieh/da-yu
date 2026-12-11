@@ -1,4 +1,4 @@
-import type { Finding, Home, Review, Row, Section } from "./types";
+import type { CustomCheck, Finding, Home, Review, Row, Section } from "./types";
 
 // problemCount counts the doctor rows that fail.
 export function problemCount(sections: Section[]): number {
@@ -44,18 +44,24 @@ export function verdict(review: Review): Verdict {
     "test regression",
     "test regressions",
   );
+  const failedChecks = (review.checks ?? []).filter(
+    (check) => check.blocking && check.status === "failed",
+  ).length;
+  const unevaluatedCheck = (review.checks ?? []).some(
+    (check) => check.blocking && check.status === "could_not_evaluate",
+  );
   const flagged =
     review.status === "findings" ||
-    (review.status === "no_candidates" && regressions > 0);
+    (review.status === "no_candidates" &&
+      (regressions > 0 || failedChecks > 0));
   if (flagged && review.ci === "blocked") {
-    return {
-      word: "Blocked",
-      detail:
-        blocking > 0
-          ? plural(blocking, "confirmed problem", "confirmed problems")
-          : regressionText,
-      tone: "high",
-    };
+    let detail = regressionText;
+    if (blocking > 0) {
+      detail = plural(blocking, "confirmed problem", "confirmed problems");
+    } else if (regressions === 0 && failedChecks > 0) {
+      detail = plural(failedChecks, "failed check", "failed checks");
+    }
+    return { word: "Blocked", detail, tone: "high" };
   }
   if (review.status === "findings") {
     return {
@@ -66,6 +72,13 @@ export function verdict(review: Review): Verdict {
   }
   if (review.status === "no_candidates" && regressions > 0) {
     return { word: "Regressions", detail: regressionText, tone: "high" };
+  }
+  if (review.status === "no_candidates" && unevaluatedCheck) {
+    return {
+      word: "No model finding",
+      detail: "a custom check could not be evaluated",
+      tone: "medium",
+    };
   }
   if (review.status === "no_candidates") {
     return { word: "Nothing confirmed", detail: "", tone: "ok" };
@@ -250,4 +263,49 @@ export function commitOf(review: Review, finding: Finding): string {
 
 export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+const checkStatuses: CustomCheck["status"][] = [
+  "passed",
+  "failed",
+  "inconclusive",
+  "could_not_evaluate",
+  "not_applicable",
+];
+
+// checksSummary counts custom checks by status, such as "3 passed, 1 failed".
+export function checksSummary(checks: CustomCheck[]): string {
+  const parts: string[] = [];
+  for (const status of checkStatuses) {
+    const count = checks.filter((check) => check.status === status).length;
+    if (count > 0) {
+      parts.push(`${count} ${status.replaceAll("_", " ")}`);
+    }
+  }
+  return parts.join(", ");
+}
+
+// checkText words one custom check: name, mode, status, whether it blocks
+// CI, the reason and the lines it cites.
+export function checkText(check: CustomCheck): string {
+  const status = check.status.replaceAll("_", " ");
+  let text = `${check.name} (${check.mode}): ${status}`;
+  if (check.blocking) {
+    text += ", blocks CI";
+  }
+  if (check.reason) {
+    text += `; ${check.reason}`;
+  }
+  if (check.evidence && check.evidence.length > 0) {
+    text += ` (${check.evidence.join(", ")})`;
+  }
+  return text;
+}
+
+// checkTone is the tone class of a custom check's line.
+export function checkTone(check: CustomCheck): string {
+  if (check.blocking) {
+    return "tone-high";
+  }
+  return check.status === "passed" ? "muted" : "tone-medium";
 }

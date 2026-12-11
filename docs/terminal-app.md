@@ -110,7 +110,7 @@ suggested fix and any model-written test that proves it. What else the review
 says follows: the [risk rating](local-model-review.md#risk-rating) and the
 order to read the changed files in, why it did not finish, reviewers that
 stopped, the test regressions that the repository's own checks found, the
-changed files that the [review config](config.md#excluded-files) left out, and
+[custom checks](config.md#checks) with their answers, the changed files that the [review config](config.md#excluded-files) left out, and
 your note. An advisory
 finding and one withdrawn by its discussion are marked in the list.
 

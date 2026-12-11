@@ -44,8 +44,10 @@ const (
 	// own severity with a severity_reason and impact_shown. It answers a
 	// version 16 generation context and never carries its learnings. Version
 	// 18 answers a version 17 generation context and copies the linked_issues
-	// of its stated_intent unchanged.
-	modelVerificationContextVersion = 18
+	// of its stated_intent unchanged. Version 19 adds the custom_checks
+	// request, which answers the review config's checks and requests
+	// model-custom-check-v1.
+	modelVerificationContextVersion = 19
 	// ModelRequestBudgetVersion identifies the byte-based reservation policy.
 	// Version 2 measures every sanitized request by the inner request the model
 	// receives.
@@ -425,6 +427,9 @@ func trustedModelRequestOutputContract(payload []byte) (string, json.RawMessage,
 	case header.Contract == "da-yu/verification-context-packet" && header.SchemaVersion == modelVerificationContextVersion && header.Task == checkAuthoringTask:
 		instructions, schema, contractErr = checkAuthoringOutputContract()
 		identity = ModelCheckAuthoringSchemaIdentity
+	case header.Contract == "da-yu/verification-context-packet" && header.SchemaVersion == modelVerificationContextVersion && header.Task == customChecksTask:
+		instructions, schema, contractErr = customChecksOutputContract()
+		identity = ModelCustomCheckSchemaIdentity
 	case header.Contract == "da-yu/review-context-packet" && header.SchemaVersion == investigationContextVersion && header.Task == ContextTaskCandidateGeneration.String():
 		instructions = investigationContract
 		schema = InvestigationOutputSchema()
@@ -510,7 +515,8 @@ func ValidateCandidateModelRequest(request provider.Request, reviewScopeIdentity
 
 // ValidateVerificationModelRequest checks the host contract before verifier routing.
 // Complete candidate and evidence admission is owned by VerificationRequestContext.
-// A check authoring request is checked against its own wire.
+// A check authoring or custom checks request is checked against its own
+// wire.
 func ValidateVerificationModelRequest(request provider.Request, reviewScopeIdentity string) error {
 	if request.Validate() != nil || request.MediaType() != "application/json" || !validCandidateDigest(reviewScopeIdentity) {
 		return ErrInvalidModelRequestContract
@@ -518,6 +524,13 @@ func ValidateVerificationModelRequest(request provider.Request, reviewScopeIdent
 	if checkAuthoringPayload(request.Payload()) {
 		wire, err := decodeCheckAuthoringContextWire(request.Payload())
 		if err != nil || !validCheckAuthoringWire(wire, reviewScopeIdentity) {
+			return ErrInvalidModelRequestContract
+		}
+		return nil
+	}
+	if customChecksPayload(request.Payload()) {
+		wire, err := decodeCustomChecksContextWire(request.Payload())
+		if err != nil || !validCustomChecksWire(wire, reviewScopeIdentity) {
 			return ErrInvalidModelRequestContract
 		}
 		return nil

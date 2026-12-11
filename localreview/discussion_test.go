@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -307,7 +308,7 @@ func TestDiscussionKeepsCitedSources(t *testing.T) {
 				t.Fatalf("%s, %s: sources %q, want %q", name, source, sources, test.want)
 			}
 			for _, value := range test.cited {
-				if !slices.Contains(packet.Sources, value) {
+				if !slices.ContainsFunc(packet.Sources, func(sent rmModelSource) bool { return reflect.DeepEqual(sent, value) }) {
 					t.Fatalf("%s, %s: the cited %s of %s changed", name, source, value.Stage, value.Path)
 				}
 			}

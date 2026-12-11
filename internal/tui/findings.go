@@ -526,6 +526,28 @@ func (a *app) reviewNotes(width int) []string {
 			lines = append(lines, a.theme.fg(a.theme.high).Render("✗ ")+a.plain(truncateLeft(regression.Test, width-2)))
 		}
 	}
+	if len(review.Checks) > 0 {
+		section("Checks: " + reviewapp.ChecksSummary(review.Checks))
+		for _, check := range review.Checks {
+			if check.Status == "not_applicable" {
+				continue
+			}
+			mark, tone := a.theme.state("ok")+" ", a.theme.muted
+			switch {
+			case check.Blocking:
+				mark, tone = a.theme.fg(a.theme.high).Render("✗ "), a.theme.text
+			case check.Status != "passed":
+				mark, tone = a.theme.fg(a.theme.warn).Render("? "), a.theme.text
+			}
+			for index, line := range wrap(reviewapp.CheckText(check), width-2) {
+				prefix := "  "
+				if index == 0 {
+					prefix = mark
+				}
+				lines = append(lines, prefix+a.theme.fg(tone).Render(line))
+			}
+		}
+	}
 	if len(review.Excluded) > 0 || review.ExcludedNotListed > 0 {
 		section("Not reviewed: excluded by .da-yu/config.yaml")
 		for _, file := range review.Excluded {

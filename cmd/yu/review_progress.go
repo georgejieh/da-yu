@@ -328,6 +328,8 @@ func (p *reviewProgress) memberEvents(name string) func(localreview.ProgressEven
 			label, request = "Checking findings", "checker"
 		case localreview.ProgressCheckWriter:
 			label, request = "Writing checks", "checker"
+		case localreview.ProgressCustomChecks:
+			label, request = "Answering custom checks", "checker"
 		}
 		if event.Retry {
 			label += " (retrying)"

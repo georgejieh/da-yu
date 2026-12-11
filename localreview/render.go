@@ -773,6 +773,9 @@ func RenderResultMarkdown(writer io.Writer, r Result, options RenderOptions) err
 	if report.CheckRegressions != nil {
 		buffer.WriteString("\n" + CheckRegressionsMarkdown(report.CheckRegressions, report.RunStatus == "succeeded"))
 	}
+	if len(report.CustomChecks) > 0 {
+		buffer.WriteString("\n" + CustomChecksMarkdown(report.CustomChecks))
+	}
 	if report.Walkthrough != nil {
 		buffer.WriteString("\n" + WalkthroughMarkdown(report.Walkthrough))
 	}

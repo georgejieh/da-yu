@@ -43,7 +43,7 @@ The [terminal app](terminal-app.md) and the [web UI](web-ui.md) copy
 the same brief of a saved review: `b` and `B` in the terminal app, and Copy for
 coding agent, Copy brief and Download .md in the web UI. Each builds it the way
 `yu brief` does, with the secret scan and the review's own level. A brief
-of one finding leaves out the check regressions.
+of one finding leaves out the check regressions and the custom checks.
 
 ## What it holds
 
@@ -81,6 +81,11 @@ The `Check regressions` section appears only when the review ran the
 [repository checks](repository-checks.md) and a test passed on the base commit
 and fails on the head commit. It names each check and test in a code span. A
 saved review keeps up to 16 of them.
+
+The `Checks` section appears when the review has custom checks from the
+[review config](config.md). It counts them by status and lists each one that
+applied, with its mode, status, reason and the lines it cites, as the Markdown
+result does. It also appears when there are no findings.
 
 The brief lists the same findings as the text output: at the `standard` level,
 the critical, high and medium ones, or up to 10 lower-severity ones when there

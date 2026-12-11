@@ -214,9 +214,10 @@ type WalkthroughTokens struct {
 }
 
 // WalkthroughTokenStage is one stage: finder or specialist for generation,
-// with the specialist's profile ID, checker for verification, and
-// check_writer for the requests that asked for model-written checks, when
-// the run sent any. BudgetPercent is its reported input as a percentage of
+// with the specialist's profile ID, checker for verification,
+// check_writer for the requests that asked for model-written checks and
+// custom_checks for those that asked about custom checks, each when the run
+// sent any. BudgetPercent is its reported input as a percentage of
 // the ceiling, absent without a ceiling or known usage; CachedPercent is the
 // cached share of that input, absent without known input.
 type WalkthroughTokenStage struct {
@@ -246,6 +247,9 @@ func tokensWalkthrough(in walkthroughInputs) *WalkthroughTokens {
 	stages := []stageCount{{generation, in.tokens.Generation}, {WalkthroughTokenStage{Stage: "checker"}, in.tokens.Verification}}
 	if in.tokens.CheckWriting != nil {
 		stages = append(stages, stageCount{WalkthroughTokenStage{Stage: "check_writer"}, *in.tokens.CheckWriting})
+	}
+	if in.tokens.CustomChecks != nil {
+		stages = append(stages, stageCount{WalkthroughTokenStage{Stage: "custom_checks"}, *in.tokens.CustomChecks})
 	}
 	for _, stage := range stages {
 		value := stage.value
@@ -287,15 +291,22 @@ func (w *WalkthroughTokens) valid() bool {
 	if w == nil {
 		return true
 	}
-	if len(w.Stages) != 2 && len(w.Stages) != 3 || w.ConfirmedFindings < 0 || w.EvidenceNotSent < 0 || w.EvidenceNotSent > w.ConfirmedFindings {
+	if len(w.Stages) < 2 || len(w.Stages) > 4 || w.ConfirmedFindings < 0 || w.EvidenceNotSent < 0 || w.EvidenceNotSent > w.ConfirmedFindings {
 		return false
 	}
 	generation, checker := w.Stages[0], w.Stages[1]
 	if !(generation.Stage == "finder" && generation.Profile == "" || generation.Stage == "specialist" && generation.Profile != "" && len(generation.Profile) <= maxWalkthroughNameBytes && utf8.ValidString(generation.Profile)) || checker.Stage != "checker" || checker.Profile != "" {
 		return false
 	}
-	if len(w.Stages) == 3 && (w.Stages[2].Stage != "check_writer" || w.Stages[2].Profile != "") {
-		return false
+	// The stages after the checker are check_writer, then custom_checks,
+	// each at most once.
+	extra := []string{"check_writer", "custom_checks"}
+	for _, stage := range w.Stages[2:] {
+		next := slices.Index(extra, stage.Stage)
+		if next < 0 || stage.Profile != "" {
+			return false
+		}
+		extra = extra[next+1:]
 	}
 	for _, stage := range w.Stages {
 		if stage.CachedPercent != nil && *stage.CachedPercent > 100 {

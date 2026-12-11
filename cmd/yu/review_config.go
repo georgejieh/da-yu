@@ -72,6 +72,16 @@ func reviewPathFiltersOf(ctx context.Context) []string {
 	return config.exclude
 }
 
+// reviewCustomChecksOf is the checks of the config file a review read, or
+// nil.
+func reviewCustomChecksOf(ctx context.Context) []localreview.CustomCheckConfig {
+	if ctx == nil {
+		return nil
+	}
+	config, _ := ctx.Value(reviewConfigKey{}).(reviewConfigUse)
+	return config.checks
+}
+
 // reviewPathInstructionsOf is the instructions of the config file a review
 // read, or nil.
 func reviewPathInstructionsOf(ctx context.Context) []review.PathInstruction {
@@ -150,9 +160,6 @@ func configRefusal(name string, err error) string {
 	return name + ": " + err.Error()
 }
 
-// configChecksRefusal is why a config that lists checks stops a review.
-const configChecksRefusal = "lists checks, and this version of Da Yu does not run custom checks yet, so a blocking check would be skipped"
-
 // excludedChanges splits the changed files that any of globs matches: left
 // are the files a review leaves out, and kept the protected files it still
 // reads.
@@ -212,13 +219,14 @@ func keptStrictness(level diagnostics.Strictness) string {
 
 // reviewConfigUse is what a review takes from the config file: the default
 // strictness of its output, the globs of the changed files it leaves out,
-// the path instructions it gives the models, whether it reads linked issues,
-// what its result records about the file, and the digest of what it read
-// (see reviewConfigDigest).
+// the path instructions it gives the models, the custom checks the checker
+// answers, whether it reads linked issues, what its result records about the
+// file, and the digest of what it read (see reviewConfigDigest).
 type reviewConfigUse struct {
 	strictness      diagnostics.Strictness
 	exclude         []string
 	instructions    []review.PathInstruction
+	checks          []localreview.CustomCheckConfig
 	linkedIssuesOff bool
 	record          *localreview.ReviewConfig
 	digest          string
@@ -234,8 +242,9 @@ func reviewConfigDigest(data []byte, found, ignored bool) string {
 
 // loadReviewConfig reads the config file of the policy tree of base..head,
 // or skips it for --ignore-config, and says what it found. A file that is not
-// valid, or that lists checks, stops the review with exit 2; a file Git
-// cannot read stops it with exit 1.
+// valid stops the review with exit 2; a file Git cannot read stops it with
+// exit 1. A change that edits the file is reviewed with the policy tree's
+// version, so it never sets the checks that judge it.
 func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ignore bool) (reviewConfigUse, int) {
 	use := reviewConfigUse{strictness: diagnostics.StrictnessStandard}
 	edits := changeEditsConfig(ctx, w.checkout, base, head)
@@ -262,15 +271,18 @@ func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ign
 	case err != nil:
 		w.say("  %s %s could not be read: %v. Nothing was sent.", w.bad, localreview.ReviewConfigPath, err)
 		return use, 1
-	case len(config.Checks) > 0:
-		w.say("  %s %s (version at %s) %s. Nothing was sent. Remove the checks, or run yu review --ignore-config.", w.bad, localreview.ReviewConfigPath, where, configChecksRefusal)
-		return use, 2
 	}
 	use.digest = reviewConfigDigest(data, found, false)
 	use.linkedIssuesOff = config.Intent.LinkedIssues == repoconfig.LinkedIssuesOff
 	use.strictness, _ = diagnostics.ParseStrictness(string(config.Review.Strictness))
 	for _, instruction := range config.Instructions {
 		use.instructions = append(use.instructions, review.PathInstruction{Paths: instruction.Paths, Text: instruction.Text})
+	}
+	for _, check := range config.Checks {
+		use.checks = append(use.checks, localreview.CustomCheckConfig{Name: check.Name, Mode: string(check.Mode), Text: check.Text, Paths: check.Paths})
+	}
+	if len(use.checks) > 0 {
+		w.say("  %s at %s lists %d custom check%s; the checker answers those that apply after the review.", localreview.ReviewConfigPath, where, len(use.checks), initPlural(len(use.checks)))
 	}
 	if len(config.Paths.Exclude) > 0 {
 		use.exclude = config.Paths.Exclude
@@ -299,9 +311,9 @@ func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ign
 // of the policy tree of base..head, so that it rebuilds the context of the
 // review it discusses: the paths.exclude globs and the instructions. A saved
 // review does not record whether it ran with --ignore-config, so the file is
-// read as a review reads it. A file that is not valid, or that lists checks,
-// stops a review that reads it, so the review ran with the defaults and the
-// turn does too. A review that ignored a valid file has a context the turn
+// read as a review reads it. A file that is not valid stops a review that
+// reads it, so the review ran with the defaults and the turn does too. A
+// turn never asks about custom checks. A review that ignored a valid file has a context the turn
 // cannot rebuild when the file leaves out a cited file; the turn is then
 // refused, never sent with a file the config leaves out.
 func discussionReviewConfig(ctx context.Context, checkout, base, head string) (reviewConfigUse, error) {
@@ -317,8 +329,6 @@ func discussionReviewConfig(ctx context.Context, checkout, base, head string) (r
 		return reviewConfigUse{}, nil
 	case err != nil:
 		return reviewConfigUse{}, err
-	case len(config.Checks) > 0:
-		return reviewConfigUse{}, nil
 	}
 	var use reviewConfigUse
 	if len(config.Paths.Exclude) > 0 {

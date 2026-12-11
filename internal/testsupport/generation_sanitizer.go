@@ -45,8 +45,11 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 	}
 	var wire struct {
 		Sources []struct {
-			Path    string `json:"path"`
-			Content string `json:"content"`
+			Path         string `json:"path"`
+			Content      string `json:"content"`
+			RemovedLines []struct {
+				Text string `json:"text"`
+			} `json:"removed_lines"`
 		} `json:"sources"`
 		SourceOmissions []struct {
 			Path string `json:"path"`
@@ -126,6 +129,10 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 			Claim string `json:"claim"`
 			Path  string `json:"path"`
 		} `json:"finding"`
+		Checks []struct {
+			Name string `json:"name"`
+			Text string `json:"text"`
+		} `json:"checks"`
 	}
 	if err := json.Unmarshal(raw.Payload(), &wire); err != nil {
 		return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, err
@@ -146,6 +153,9 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 	for _, source := range wire.Sources {
 		appendField(review.FieldRoleSourcePath, source.Path)
 		appendField(review.FieldRoleSourceContent, source.Content)
+		for _, block := range source.RemovedLines {
+			appendField(review.FieldRoleSourceContent, block.Text)
+		}
 	}
 	for _, omission := range wire.SourceOmissions {
 		appendField(review.FieldRoleSourceOmissionPath, omission.Path)
@@ -234,6 +244,10 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 		appendField(review.FieldRoleCandidateTitle, wire.Finding.Title)
 		appendField(review.FieldRoleCandidateClaim, wire.Finding.Claim)
 		appendField(review.FieldRoleCandidatePath, wire.Finding.Path)
+	}
+	for _, check := range wire.Checks {
+		appendField(review.FieldRoleCustomCheckText, check.Name)
+		appendField(review.FieldRoleCustomCheckText, check.Text)
 	}
 	inner, err := provider.NewRequest(raw.Capability(), raw.MediaType(), raw.Payload())
 	if err != nil {

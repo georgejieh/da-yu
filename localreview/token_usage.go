@@ -32,13 +32,15 @@ type TokenCount struct {
 // TokenUsage is the token_usage of a schema version 6 result: the total over
 // every route attempt the run claimed, and the generation and verification
 // shares of it, with the share of the requests that asked for model-written
-// checks when the run sent any. A stage is unknown when an attempt of no
-// known stage exists, because that attempt may belong to it.
+// checks, and of those that asked about custom checks, when the run sent
+// any. A stage is unknown when an attempt of no known stage exists, because
+// that attempt may belong to it.
 type TokenUsage struct {
 	TokenCount
 	Generation   TokenCount  `json:"generation"`
 	Verification TokenCount  `json:"verification"`
 	CheckWriting *TokenCount `json:"check_writing,omitempty"`
+	CustomChecks *TokenCount `json:"custom_checks,omitempty"`
 }
 
 func (c TokenCount) clone() TokenCount {
@@ -57,6 +59,10 @@ func (u TokenUsage) clone() TokenUsage {
 	if u.CheckWriting != nil {
 		checkWriting := u.CheckWriting.clone()
 		value.CheckWriting = &checkWriting
+	}
+	if u.CustomChecks != nil {
+		customChecks := u.CustomChecks.clone()
+		value.CustomChecks = &customChecks
 	}
 	return value
 }
@@ -116,6 +122,7 @@ const (
 	tokenStageGeneration
 	tokenStageVerification
 	tokenStageCheckWriting
+	tokenStageCustomChecks
 )
 
 // recordedAttempt is the usage and settled actual cost of a route attempt
@@ -177,7 +184,7 @@ type attemptAccount struct {
 // estimate is the one observed for it. A sum that would overflow makes the
 // cost unknown.
 func accountRouteAttempts(claims []string, recorded map[string]recordedAttempt, stageOf func(string) tokenStage, observed func(string) (observedAttempt, bool), settled func(string) bool) attemptAccount {
-	var total, generation, verification, checkWriting tokenTally
+	var total, generation, verification, checkWriting, customChecks tokenTally
 	unattributed := false
 	account := attemptAccount{costKnown: true}
 	add := func(authorization string, stage tokenStage, usage provider.RouteTokenUsage, reported bool, cost provider.RouteActualCost, costSettled bool) {
@@ -190,6 +197,8 @@ func accountRouteAttempts(claims []string, recorded map[string]recordedAttempt, 
 			verification.add(usage, reported, attempt)
 		case tokenStageCheckWriting:
 			checkWriting.add(usage, reported, attempt)
+		case tokenStageCustomChecks:
+			customChecks.add(usage, reported, attempt)
 		default:
 			unattributed = true
 		}
@@ -224,13 +233,18 @@ func accountRouteAttempts(claims []string, recorded map[string]recordedAttempt, 
 		add(authorization, record.stage, record.usage, true, record.cost, true)
 	}
 	if unattributed {
-		generation.unknown, verification.unknown, checkWriting.unknown = true, true, true
-		generation.unestimated, verification.unestimated, checkWriting.unestimated = true, true, true
+		for _, tally := range []*tokenTally{&generation, &verification, &checkWriting, &customChecks} {
+			tally.unknown, tally.unestimated = true, true
+		}
 	}
 	account.tokens = TokenUsage{TokenCount: total.count(), Generation: generation.count(), Verification: verification.count()}
 	if checkWriting.attempts > 0 {
 		count := checkWriting.count()
 		account.tokens.CheckWriting = &count
+	}
+	if customChecks.attempts > 0 {
+		count := customChecks.count()
+		account.tokens.CustomChecks = &count
 	}
 	if !account.costKnown {
 		account.costMicroUSD = 0
@@ -242,14 +256,21 @@ func accountRouteAttempts(claims []string, recorded map[string]recordedAttempt, 
 // review: a generation and a verification request, each of one attempt and at
 // most gateway.MaxRateLimitRetries same-route retries, and, when it has a
 // check_writing stage, up to review.MaxAuthoredChecks check authoring
-// requests with as many retries each; a one-attempt stage a usage report a
+// requests with as many retries each, and, when it has a custom_checks
+// stage, up to review.MaxCustomCheckRequests requests with as many retries
+// each; a one-attempt stage a usage report a
 // provider adapter could return, whose counts sum to the total, known exactly
 // when the result's cost usage is known. The total has an estimate when every
 // stage does, and only then, and it is their sum.
 func validCompletedTokenUsage(usage TokenUsage, usageKnown bool) bool {
+	single := uint32(1 + gateway.MaxRateLimitRetries)
 	stages := []TokenCount{usage.Generation, usage.Verification}
+	bounds := []uint32{single, single}
 	if usage.CheckWriting != nil {
-		stages = append(stages, *usage.CheckWriting)
+		stages, bounds = append(stages, *usage.CheckWriting), append(bounds, single*review.MaxAuthoredChecks)
+	}
+	if usage.CustomChecks != nil {
+		stages, bounds = append(stages, *usage.CustomChecks), append(bounds, single*review.MaxCustomCheckRequests)
 	}
 	if usage.Known != usageKnown || !usage.TokenCount.validate() {
 		return false
@@ -258,11 +279,7 @@ func validCompletedTokenUsage(usage TokenUsage, usageKnown bool) bool {
 	var attempts uint32
 	var input, output, cached, estimate uint64
 	for index, stage := range stages {
-		bound := uint32(1 + gateway.MaxRateLimitRetries)
-		if index == 2 {
-			bound *= review.MaxAuthoredChecks
-		}
-		if stage.RouteAttempts < 1 || stage.RouteAttempts > bound || !stage.validate() {
+		if stage.RouteAttempts < 1 || stage.RouteAttempts > bounds[index] || !stage.validate() {
 			return false
 		}
 		attempts += stage.RouteAttempts

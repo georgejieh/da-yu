@@ -375,7 +375,7 @@ func TestLocalModelSessionCapacityAndTimingRemainBounded(t *testing.T) {
 }
 
 func TestLocalModelSessionCannotReceiveForgeOrCustomHandlerCapabilities(t *testing.T) {
-	allowed := map[string]bool{"TenantID": true, "RepositoryID": true, "Repository": true, "ObjectsRoot": true, "OverlayObjectsRoot": true, "UncommittedHead": true, "ObjectStoreProfile": true, "ObjectAlgorithm": true, "Inventory": true, "Policy": true, "Egress": true, "Credentials": true, "Clock": true, "Timeout": true, "ArtifactCapacity": true, "RenewalInterval": true, "Retention": true, "RetainedMemoryInput": true, "GenerationSanitizer": true, "VerificationSanitizer": true, "ModelHTTPClient": true, "ModelHTTPClientIdentity": true, "IndexContext": true, "Scanner": true, "CheckRuns": true, "AnswerRetry": true, "Progress": true, "ReviewerNote": true, "Tokens": true, "BudgetTokens": true, "ModelCheckFrameworks": true, "PolicyTree": true, "PathFilters": true, "PathInstructions": true, "Learnings": true, "LinkedIssues": true, "LinkedIssuesNotListed": true, "NoPreExisting": true}
+	allowed := map[string]bool{"TenantID": true, "RepositoryID": true, "Repository": true, "ObjectsRoot": true, "OverlayObjectsRoot": true, "UncommittedHead": true, "ObjectStoreProfile": true, "ObjectAlgorithm": true, "Inventory": true, "Policy": true, "Egress": true, "Credentials": true, "Clock": true, "Timeout": true, "ArtifactCapacity": true, "RenewalInterval": true, "Retention": true, "RetainedMemoryInput": true, "GenerationSanitizer": true, "VerificationSanitizer": true, "ModelHTTPClient": true, "ModelHTTPClientIdentity": true, "IndexContext": true, "Scanner": true, "CheckRuns": true, "AnswerRetry": true, "Progress": true, "ReviewerNote": true, "Tokens": true, "BudgetTokens": true, "ModelCheckFrameworks": true, "PolicyTree": true, "PathFilters": true, "PathInstructions": true, "Learnings": true, "LinkedIssues": true, "LinkedIssuesNotListed": true, "NoPreExisting": true, "CustomChecks": true}
 	options := reflect.TypeOf(localreview.SessionOptions{})
 	// The policy-approved transport is a plain identity-bound HTTP client, not a handler.
 	if field, ok := options.FieldByName("ModelHTTPClient"); !ok || field.Type != reflect.TypeOf((*http.Client)(nil)) {
@@ -448,6 +448,11 @@ func TestLocalModelSessionCannotReceiveForgeOrCustomHandlerCapabilities(t *testi
 	// client or a token.
 	if linked, ok := options.FieldByName("LinkedIssues"); !ok || linked.Type != reflect.TypeOf([]localreview.LinkedIssue(nil)) {
 		t.Fatal("linked issues option must remain a list of issues read")
+	}
+	// The custom checks carry only names, modes, text and globs read from the
+	// policy tree.
+	if checks, ok := options.FieldByName("CustomChecks"); !ok || checks.Type != reflect.TypeOf([]localreview.CustomCheckConfig(nil)) {
+		t.Fatal("custom checks option must remain a list of configured checks")
 	}
 	// No pre-existing only changes how findings are classified.
 	if field, ok := options.FieldByName("NoPreExisting"); !ok || field.Type != reflect.TypeOf(false) {

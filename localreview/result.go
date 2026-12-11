@@ -133,6 +133,9 @@ type resultWire struct {
 	// ModelWrittenChecks are the checker's tests the sandbox kept (see
 	// WithModelWrittenChecks); they never change the status or disposition.
 	ModelWrittenChecks *ModelWrittenChecks `json:"model_written_checks,omitempty"`
+	// CustomChecks are the outcomes of the review config's checks (see
+	// WithCustomChecks); a failed error-mode check makes the result blocked.
+	CustomChecks []CustomCheck `json:"custom_checks,omitempty"`
 	// ReviewConfig says how the review used the repository's config file
 	// (see WithReviewConfig); it never changes the status or disposition.
 	ReviewConfig *ReviewConfig `json:"review_config,omitempty"`
@@ -548,9 +551,11 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 	// gateway.MaxRateLimitRetries times for each of its two model tasks. An
 	// answer retry takes one of those retries, and after a wrong-shape answer
 	// it adds one more rejection event. Each of at most
-	// review.MaxAuthoredChecks check authoring requests adds a selection, and
-	// a claim, a completion and a settlement for it and each of its retries.
-	auditLimit, maximumAudit := uint16(64), 16+2*3*gateway.MaxRateLimitRetries+1+review.MaxAuthoredChecks*(1+3*(1+gateway.MaxRateLimitRetries))
+	// review.MaxAuthoredChecks check authoring requests and of at most
+	// review.MaxCustomCheckRequests custom checks requests adds a selection,
+	// and a claim, a completion and a settlement for it and each of its
+	// retries.
+	auditLimit, maximumAudit := uint16(96), 16+2*3*gateway.MaxRateLimitRetries+1+(review.MaxAuthoredChecks+review.MaxCustomCheckRequests)*(1+3*(1+gateway.MaxRateLimitRetries))
 	if s.investigation != nil {
 		auditLimit, maximumAudit = 1000, 1000
 	}
@@ -789,8 +794,9 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 			recorded[execution.Authorization().Identity()] = recordedAttempt{execution.Outcome().Usage(), execution.Reconciliation().ActualCost(), tokenStageVerification}
 		}
 		// A direct run claims the generation attempt, whose authorization its
-		// recorded input names, then the verification attempt, then any check
-		// authoring attempts; a retry of any of them sends its request again.
+		// recorded input names, then the verification attempt, then any custom
+		// checks and check authoring attempts; a retry of any of them sends its
+		// request again.
 		stageOf := func(authorization string) tokenStage {
 			switch {
 			case generationAuthorization == "":
@@ -799,6 +805,8 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 				return tokenStageGeneration
 			case s.routeFailures.writesCheck(authorization):
 				return tokenStageCheckWriting
+			case s.routeFailures.asksCustomChecks(authorization):
+				return tokenStageCustomChecks
 			default:
 				return tokenStageVerification
 			}
@@ -1046,6 +1054,9 @@ func RenderResultWithOptions(writer io.Writer, r Result, options RenderOptions) 
 		return ErrInvalidResult
 	}
 	for _, line := range CheckRegressionsText(report.CheckRegressions, report.RunStatus == "succeeded") {
+		buffer.WriteString(line)
+	}
+	for _, line := range CustomChecksText(report.CustomChecks) {
 		buffer.WriteString(line)
 	}
 	for _, line := range WalkthroughText(report.Walkthrough) {
