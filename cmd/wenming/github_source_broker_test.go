@@ -39,6 +39,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/githubruntime"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 const (
@@ -80,7 +81,7 @@ func newDaemonBrokerFixture(t *testing.T) *daemonBrokerFixture {
 	pin := sha256.Sum256(public)
 	f := &daemonBrokerFixture{
 		key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}),
-		pin: hex.EncodeToString(pin[:]), started: time.Now().UTC().Truncate(time.Second),
+		pin: hex.EncodeToString(pin[:]), started: wallclock.Now().Truncate(time.Second),
 	}
 	f.expires = f.started.Add(time.Hour)
 	f.blob = fixtureGitObject("blob", []byte(daemonFixtureContent))
@@ -133,7 +134,7 @@ func (f *daemonBrokerFixture) checkJWT(r *http.Request) bool {
 		return false
 	}
 	captured := iat + 60
-	if exp != captured+300 || captured < f.started.Unix() || captured > time.Now().Unix() {
+	if exp != captured+300 || captured < f.started.Unix() || captured > wallclock.Now().Unix() {
 		return false
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
@@ -409,7 +410,7 @@ func executeDaemonSourceFixture(t *testing.T, d *daemon, source *githubSourceRun
 	if completion.Validate() != nil || completion.Status() != controlplane.TaskCompletionSucceeded {
 		t.Fatalf("native source completion: %s", completion.Failure())
 	}
-	now := time.Now().UTC()
+	now := wallclock.Now()
 	output, err := d.artifactStore.Get(context.Background(), scope, completion.OutputIdentity(), now)
 	if err != nil {
 		t.Fatal(err)
@@ -557,7 +558,7 @@ func TestDaemonSourceConsumesBrokerIssuedInstallationToken(t *testing.T) {
 				t.Fatal("source validation consumed a credential or performed HTTP")
 			}
 			for _, commit := range []string{strings.Repeat("a", 40), strings.Repeat("b", 40)} {
-				executeDaemonSourceFixture(t, d, source, commit, time.Now().UTC().Truncate(time.Millisecond))
+				executeDaemonSourceFixture(t, d, source, commit, wallclock.Now().Truncate(time.Millisecond))
 				readMu.Lock()
 				keyReads = reads["DA_YU_GITHUB_APP_PRIVATE_KEY"]
 				publicationReads = reads["DA_YU_GITHUB_PUBLICATION_TOKEN"]
