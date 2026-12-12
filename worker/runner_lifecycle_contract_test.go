@@ -10,6 +10,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 type cancelAfterClaimControl struct {
@@ -47,7 +48,7 @@ func TestRunnerDrainsAlreadyStartedNonCooperativeWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+			if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 				t.Fatal(err)
 			}
 			local, err := NewLocalControl(journal, workerSystemClock{}, "worker-drain")
@@ -129,7 +130,7 @@ func TestRunnerClaimCancellationSuppressesHandlerStart(t *testing.T) {
 			plan := workerPlan(t, scope, catalog)
 			journal := controlplane.NewMemoryRunJournal()
 			coordinator, _ := controlplane.NewCoordinator(journal)
-			if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+			if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 				t.Fatal(err)
 			}
 			local, _ := NewLocalControl(journal, workerSystemClock{}, "no-start-worker")
@@ -186,7 +187,7 @@ func TestRunnerLateCompletionCannotReviveCanceledJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	control, err := NewLocalControl(journal, workerSystemClock{}, "late-worker")
@@ -206,7 +207,7 @@ func TestRunnerLateCompletionCannotReviveCanceledJournal(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("handler did not start")
 	}
-	terminal, err := coordinator.CancelRun(context.Background(), plan, time.Now().UTC())
+	terminal, err := coordinator.CancelRun(context.Background(), plan, wallclock.Now())
 	if err != nil {
 		close(handler.release)
 		t.Fatal(err)
@@ -267,7 +268,7 @@ func TestForegroundRunnerRetriesOnlyDeterministicTaskThroughCoordinator(t *testi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	if _, err := coordinator.Open(ctx, plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(ctx, plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	control, err := NewLocalControl(journal, workerSystemClock{}, "retry-worker")
@@ -285,7 +286,7 @@ func TestForegroundRunnerRetriesOnlyDeterministicTaskThroughCoordinator(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _, err := finalizer.ReconcileRun(ctx, scope, time.Now().UTC())
+	state, _, err := finalizer.ReconcileRun(ctx, scope, wallclock.Now())
 	runtime, ok := state.Task("source")
 	if err != nil || state.Status() != controlplane.ReviewRunSucceeded || !ok || runtime.Attempts() != 2 || handler.calls.Load() != 2 {
 		t.Fatal("deterministic retry did not follow real coordinator attempt policy")

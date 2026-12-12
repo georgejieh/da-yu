@@ -9,6 +9,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 func TestLocalControlFileJournalGetRunRefusesActiveScope(t *testing.T) {
@@ -26,12 +27,12 @@ func TestLocalControlFileJournalGetRunRefusesActiveScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := workerPlan(t, scope, catalog)
+	plan := workerPlanWithLease(t, scope, catalog, 60_000)
 	coordinator, err := controlplane.NewCoordinator(journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	local, err := NewLocalControl(journal, workerSystemClock{}, "worker-gated")
@@ -88,12 +89,12 @@ func TestLocalControlFileJournalClaimAndConflictPreserveScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := workerPlan(t, scope, catalog)
+	plan := workerPlanWithLease(t, scope, catalog, 60_000)
 	coordinator, err := controlplane.NewCoordinator(journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	local, err := NewLocalControl(journal, workerSystemClock{}, "worker-gated")
@@ -135,12 +136,12 @@ func TestLocalControlFileJournalRenewCompleteReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := workerPlan(t, scope, catalog)
+	plan := workerPlanWithLease(t, scope, catalog, 60_000)
 	coordinator, err := controlplane.NewCoordinator(journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	local, err := NewLocalControl(journal, workerSystemClock{}, "worker-complete")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 type renewalBudgetError struct{}
@@ -40,7 +41,7 @@ func TestRunnerSettlesResourceFailureWhenRenewalBudgetIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+	state, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}

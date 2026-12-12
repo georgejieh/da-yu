@@ -93,7 +93,6 @@ func TestRequestsOfAReviewShareTheirPrefix(t *testing.T) {
 		defer cancel()
 		f, endpoint, policy, path := newInvestigationFixture(t, "", cancel)
 		writeInvestigationPolicy(t, path, policy)
-		f.args = replaceLocalGitChangeValue(f.args, "--timeout", "30s")
 		var stdout, stderr bytes.Buffer
 		if code := runWithContext(ctx, f.args, &stdout, &stderr); code != 4 {
 			t.Fatalf("exit=%d %s", code, stderr.String())

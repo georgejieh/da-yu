@@ -7,15 +7,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var queryProcessCycleTime = windows.NewLazySystemDLL("kernel32.dll").NewProc("QueryProcessCycleTime")
+var queryThreadCycleTime = windows.NewLazySystemDLL("kernel32.dll").NewProc("QueryThreadCycleTime")
 
-// processWork is the CPU cycles that all of the process's threads have used.
-// Unlike wall-clock time it does not grow while the process waits for a CPU
-// on a loaded machine, and unlike GetProcessTimes it is not counted in clock
-// ticks.
-func processWork(t testing.TB) uint64 {
+// cpuWork is the CPU cycles that the calling thread has used. Unlike
+// wall-clock time it does not grow while the thread waits for a CPU on a
+// loaded machine, other threads' work does not count, and unlike
+// GetThreadTimes it is not counted in clock ticks.
+func cpuWork(t testing.TB) uint64 {
 	var cycles uint64
-	if ok, _, err := queryProcessCycleTime.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&cycles))); ok == 0 {
+	if ok, _, err := queryThreadCycleTime.Call(uintptr(windows.CurrentThread()), uintptr(unsafe.Pointer(&cycles))); ok == 0 {
 		t.Fatal(err)
 	}
 	return cycles

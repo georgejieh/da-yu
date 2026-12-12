@@ -8,6 +8,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 func TestForegroundRunnerLocalControlRenewsAndFinalizes(t *testing.T) {
@@ -35,7 +36,7 @@ func TestForegroundRunnerLocalControlRenewsAndFinalizes(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := coordinator.Open(ctx, plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(ctx, plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	control, err := NewLocalControl(journal, workerSystemClock{}, "foreground-worker")
@@ -73,7 +74,7 @@ func TestForegroundRunnerLocalControlRenewsAndFinalizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, changed, err := finalizer.ReconcileRun(ctx, scope, time.Now().UTC())
+	state, changed, err := finalizer.ReconcileRun(ctx, scope, wallclock.Now())
 	if err != nil || !changed || state.Status() != controlplane.ReviewRunSucceeded || state.OutputIdentity() != strings.Repeat("e", 64) {
 		t.Fatal("actual finalizer did not produce the settled task result")
 	}

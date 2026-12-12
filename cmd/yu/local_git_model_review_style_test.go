@@ -73,7 +73,7 @@ func TestLocalGitInvestigationResultCarriesStyleAdvice(t *testing.T) {
 			f.objects, f.base, f.head = writeLocalGitChangeFixture(t, evidence.RevisionAlgorithmSHA1, base, head)
 			args := rmiReplaceFlag(f.args, "--objects-root", f.objects)
 			args = rmiReplaceFlag(args, "--base-revision-digest", f.base)
-			args = rmiReplaceFlag(replaceLocalGitChangeValue(rmiReplaceFlag(args, "--head-revision-digest", f.head), "--timeout", "30s"), "--format", "json")
+			args = rmiReplaceFlag(rmiReplaceFlag(args, "--head-revision-digest", f.head), "--format", "json")
 			var stdout, stderr bytes.Buffer
 			code := runWithContext(ctx, args, &stdout, &stderr)
 			var receipt struct {
