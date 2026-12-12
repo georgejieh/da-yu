@@ -461,6 +461,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
   state folder that another account can read is refused before anything is written to it. Review of
   a local Git repository and the GitHub source broker still run only on Linux. See
   [platforms](docs/platforms.md#what-works-today).
+- Changed and removed lines sent to a remote model are now scanned for secrets together with the
+  file around them, so a key whose first and last lines did not change can still be found and masked.
 
 ## 0.1.0-alpha.1 - 2026-11-26
 

@@ -141,7 +141,7 @@ func TestVerifierRouteBudgetIncludesFullReadablePayloadEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestVerificationDispatchAndOutputReadbackBindReadableContract(t *testing.T)
 		t.Fatal(err)
 	}
 	sanitizer := testsupport.NewCleanVerificationSanitizer()
-	sanitized, egressReceipt, err := sanitizer.SanitizeVerification(context.Background(), rawRequest, scope.Identity())
+	sanitized, egressReceipt, err := sanitizer.SanitizeVerification(context.Background(), rawRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestVerifierRouteBudgetDeclaredFloorAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

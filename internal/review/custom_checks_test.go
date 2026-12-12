@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/secretscan"
@@ -338,7 +339,7 @@ func TestCustomCheckTextIsSecretScannedBeforeEgress(t *testing.T) {
 	if _, found := maskedCheckRunsProjection(t, document, secret); found[FieldRoleCustomCheckText] != 1 || found[FieldRoleSourceContent] != 1 || len(found) != 2 {
 		t.Fatalf("the secret was not found in one check text and the removed lines: %v", found)
 	}
-	sanitized, _, err := newFixedVerificationRequestSanitizer(scanningClientFixture{regexp.MustCompile(regexp.QuoteMeta(secret))}).SanitizeVerification(context.Background(), raw, scope)
+	sanitized, _, err := newFixedVerificationRequestSanitizer(scanningClientFixture{pattern: regexp.MustCompile(regexp.QuoteMeta(secret))}).SanitizeVerification(context.Background(), raw, scope, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,14 +354,32 @@ func TestCustomCheckTextIsSecretScannedBeforeEgress(t *testing.T) {
 }
 
 // scanningClientFixture is a scan helper that finds each match of its
-// pattern in what it scans, as a secret, and masks it.
-type scanningClientFixture struct{ pattern *regexp.Regexp }
+// pattern in what it scans, as a secret, and masks it. It refuses a scan past
+// the helper's bounds as the helper does, and when scanned is set, records
+// each text it scans there.
+type scanningClientFixture struct {
+	pattern *regexp.Regexp
+	scanned *[]string
+}
 
 func (value scanningClientFixture) HelperSHA256() string { return strings.Repeat("b", 64) }
 func (value scanningClientFixture) Sanitize(_ context.Context, sources [][]byte) sanitizedScanProjection {
+	total := 0
+	for _, source := range sources {
+		if source == nil || len(source) > maximumSanitizedFieldBytes || !utf8.Valid(source) {
+			return fixedGenerationProjectionFixture{failure: secretscan.FailureInvalidInput}
+		}
+		total += len(source)
+	}
+	if len(sources) < 1 || len(sources) > maximumSanitizedFields || total > maximumSanitizedAggregateBytes {
+		return fixedGenerationProjectionFixture{failure: secretscan.FailureInvalidInput}
+	}
 	metadata := secretscan.ScanMetadata{Scanner: secretscan.ScannerName, ScannerVersion: secretscan.ScannerVersion, ScannerCommit: secretscan.ScannerCommit, RulesetIdentity: secretscan.RulesetIdentity, BuildProfile: secretscan.BuildProfile, HelperSHA256: value.HelperSHA256(), SourceCount: len(sources)}
 	projection := fixedGenerationProjectionFixture{complete: true, matches: []secretscan.Match{}}
 	for index, source := range sources {
+		if value.scanned != nil {
+			*value.scanned = append(*value.scanned, string(source))
+		}
 		metadata.ScannedByteCount += len(source)
 		masked := append([]byte(nil), source...)
 		for _, span := range value.pattern.FindAllIndex(source, -1) {
@@ -375,6 +394,9 @@ func (value scanningClientFixture) Sanitize(_ context.Context, sources [][]byte)
 			}
 		}
 		projection.sources = append(projection.sources, masked)
+	}
+	if len(projection.matches) > maximumSanitizedMatches {
+		return fixedGenerationProjectionFixture{failure: secretscan.FailureResourceLimit}
 	}
 	projection.initial, projection.residual = metadata, metadata
 	projection.initial.MatchCount = len(projection.matches)
@@ -404,7 +426,7 @@ func TestRemovedLinesAreSecretScannedInTheirBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := verification.ReviewScopeIdentity()
-	sanitized, receipt, err := newFixedVerificationRequestSanitizer(scanningClientFixture{pattern}).SanitizeVerification(context.Background(), raw, scope)
+	sanitized, receipt, err := newFixedVerificationRequestSanitizer(scanningClientFixture{pattern: pattern}).SanitizeVerification(context.Background(), raw, scope, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

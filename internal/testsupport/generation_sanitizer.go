@@ -3,6 +3,8 @@ package testsupport
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -20,7 +22,7 @@ func (CleanVerificationSanitizer) Identity() string             { return strings
 func (CleanVerificationSanitizer) ExpectedBinaryDigests() review.ScannerBinaryDigests {
 	return review.ScannerBinaryDigests{HelperSHA256: strings.Repeat("b", 64)}
 }
-func (value CleanVerificationSanitizer) SanitizeVerification(_ context.Context, raw provider.Request, scopeIdentity string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (value CleanVerificationSanitizer) SanitizeVerification(_ context.Context, raw provider.Request, scopeIdentity string, _ review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return cleanSanitizedRequest(raw, scopeIdentity, value.ExpectedBinaryDigests())
 }
 func (CleanGenerationSanitizer) PublicationContentScanner() review.PublicationContentScanner {
@@ -30,8 +32,64 @@ func (CleanGenerationSanitizer) Identity() string { return strings.Repeat("8", 6
 func (CleanGenerationSanitizer) ExpectedBinaryDigests() review.ScannerBinaryDigests {
 	return review.ScannerBinaryDigests{HelperSHA256: strings.Repeat("b", 64)}
 }
-func (value CleanGenerationSanitizer) SanitizeGeneration(_ context.Context, raw provider.Request, scopeIdentity string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (value CleanGenerationSanitizer) SanitizeGeneration(_ context.Context, raw provider.Request, scopeIdentity string, _ review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return cleanSanitizedRequest(raw, scopeIdentity, value.ExpectedBinaryDigests())
+}
+
+// FileCheckingGenerationSanitizer and FileCheckingVerificationSanitizer are
+// the clean sanitizers that first refuse a request unless its files hold
+// each source it sends at the source's lines, as a request sanitizer needs.
+type FileCheckingGenerationSanitizer struct{ CleanGenerationSanitizer }
+type FileCheckingVerificationSanitizer struct{ CleanVerificationSanitizer }
+
+func (value FileCheckingGenerationSanitizer) SanitizeGeneration(ctx context.Context, raw provider.Request, scopeIdentity string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	if err := checkSentFiles(ctx, raw, files); err != nil {
+		return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, err
+	}
+	return value.CleanGenerationSanitizer.SanitizeGeneration(ctx, raw, scopeIdentity, files)
+}
+
+func (value FileCheckingVerificationSanitizer) SanitizeVerification(ctx context.Context, raw provider.Request, scopeIdentity string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	if err := checkSentFiles(ctx, raw, files); err != nil {
+		return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, err
+	}
+	return value.CleanVerificationSanitizer.SanitizeVerification(ctx, raw, scopeIdentity, files)
+}
+
+// checkSentFiles fails unless files holds the text of each source raw sends
+// at its lines: the base file for removed_lines, the head file for any other.
+// A custom checks request reads no file.
+func checkSentFiles(ctx context.Context, raw provider.Request, files review.SanitizationFiles) error {
+	var wire struct {
+		Task    string `json:"task"`
+		Sources []struct {
+			Stage     string `json:"stage"`
+			Path      string `json:"path"`
+			StartLine int    `json:"start_line"`
+			Content   string `json:"content"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(raw.Payload(), &wire); err != nil || wire.Task == "custom_checks" {
+		return err
+	}
+	for _, source := range wire.Sources {
+		side := review.LineSideHead
+		if source.Stage == review.ContextStageRemovedLines.String() {
+			side = review.LineSideBase
+		}
+		if files == nil {
+			return errors.New("no files to scan the sent sources with")
+		}
+		content, err := files.File(ctx, side, source.Path)
+		if err != nil {
+			return err
+		}
+		lines := strings.SplitAfter(string(content), "\n")
+		if source.StartLine < 1 || source.StartLine > len(lines) || !strings.HasPrefix(strings.Join(lines[source.StartLine-1:], ""), source.Content) {
+			return fmt.Errorf("%s does not hold the sent text at line %d", source.Path, source.StartLine)
+		}
+	}
+	return nil
 }
 
 func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected review.ScannerBinaryDigests) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {

@@ -43,9 +43,11 @@ import (
 // host-derived. A custom checks request's sources are scanned as the
 // context's sources are, each removed_lines text as source content, and each
 // check's name and text as custom_check_text; its source IDs, changes, line
-// numbers, authorities and identities are host-derived. A source's base,
-// rebuilt from its content and removed_lines, is scanned too but not sent: a
-// secret found in it is masked in the removed_lines text it overlaps.
+// numbers, authorities and identities are host-derived. A custom checks
+// source's base, rebuilt from its content and removed_lines, is scanned too
+// but not sent: a secret found in it is masked in the removed_lines text it
+// overlaps. Every other request's sources are scanned the same way with the
+// files they are read from (see SanitizationFiles).
 const (
 	generationSanitizableWireShapeIdentity     = "d78a1ffe3157a8b4ca8be13a19a7344be59c5f30223cd36b1d879204ebd1379a"
 	verificationSanitizableWireShapeIdentity   = "79e3d22ac9712d2a5439e1852d50d4b78bcdf7dde60f9d63799f75c1736c797b"
@@ -106,11 +108,12 @@ type sanitizedRequestDocument struct {
 // sanitizedContext is a text that is scanned but not sent, so that a secret
 // that spans it is found, and the fields that are parts of it.
 type sanitizedContext struct {
-	text  string
+	text  []byte
 	parts []sanitizedContextPart
 }
 
-// sanitizedContextPart is a field that is a part of a context, from start.
+// sanitizedContextPart is a field that is a part of a context, from start,
+// which is negative when the field begins before the context.
 type sanitizedContextPart struct {
 	field, start int
 }
@@ -188,7 +191,7 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 					continue
 				}
 				base, starts := customCheckBase(*source)
-				rebuilt := sanitizedContext{text: base}
+				rebuilt := sanitizedContext{text: []byte(base)}
 				for blockIndex := range source.RemovedLines {
 					rebuilt.parts = append(rebuilt.parts, sanitizedContextPart{len(document.fields), starts[blockIndex]})
 					document.fields = append(document.fields, sanitizedFieldReference{FieldRoleSourceContent, &source.RemovedLines[blockIndex].Text})

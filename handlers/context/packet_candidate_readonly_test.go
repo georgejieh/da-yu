@@ -124,8 +124,8 @@ type changingIdentitySanitizer struct {
 }
 
 func (s *changingIdentitySanitizer) Identity() string { return s.identity }
-func (s *changingIdentitySanitizer) SanitizeGeneration(ctx context.Context, raw provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
-	request, receipt, err := s.CleanGenerationSanitizer.SanitizeGeneration(ctx, raw, scope)
+func (s *changingIdentitySanitizer) SanitizeGeneration(ctx context.Context, raw provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	request, receipt, err := s.CleanGenerationSanitizer.SanitizeGeneration(ctx, raw, scope, files)
 	s.identity = strings.Repeat("9", 64)
 	return request, receipt, err
 }
@@ -147,7 +147,7 @@ func TestBuildSanitizedPacketCandidateDoesNotGrantOrPersistInput(t *testing.T) {
 	if value, err := BuildSanitizedPacketCandidate(ctx, candidate, drifting, at); err == nil || value.SanitizerIdentity() != "" {
 		t.Fatal("sanitizer identity changed during scan but candidate was issued")
 	}
-	sanitizer := testsupport.NewCleanGenerationSanitizer()
+	sanitizer := testsupport.FileCheckingGenerationSanitizer{}
 	sanitized, err := BuildSanitizedPacketCandidate(ctx, candidate, sanitizer, at)
 	if err != nil {
 		t.Fatal(err)

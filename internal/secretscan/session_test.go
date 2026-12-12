@@ -1058,6 +1058,59 @@ func TestSessionScanLimit(t *testing.T) {
 	}
 }
 
+func TestReviewSessionMovesToANewHelperAtTheScanLimit(t *testing.T) {
+	helper := newSessionTestHelper(t)
+	settings := helper.settings(5 * time.Second)
+	settings.scanLimit = 3
+	var spawns atomic.Int32
+	settings.hooks.beforeStart = func() { spawns.Add(1) }
+	review, err := reviewOpener(settings)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < 4; index++ {
+		if projection := review.Sanitize(context.Background(), [][]byte{[]byte("clean")}); !projection.Complete() {
+			t.Fatalf("sanitize %d failed: %v", index, projection.Failure())
+		}
+	}
+	if result, err := review.Scan(context.Background(), [][]byte{[]byte("clean")}); err != nil || !result.Complete() {
+		t.Fatalf("scan after the sanitizations failed: %v", err)
+	}
+	if err := review.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if spawns.Load() != 4 {
+		t.Fatalf("helpers started = %d, want 4", spawns.Load())
+	}
+}
+
+func TestReviewSessionNeverReplacesAFailedHelper(t *testing.T) {
+	helper := newSessionTestHelper(t)
+	settings := helper.settings(5 * time.Second)
+	settings.scanLimit = 2
+	var spawns atomic.Int32
+	settings.hooks.beforeStart = func() { spawns.Add(1) }
+	review, err := reviewOpener(settings)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := review.Scan(context.Background(), [][]byte{[]byte("clean")}); err != nil || !result.Complete() {
+		t.Fatalf("first scan failed: %v", err)
+	}
+	if result, err := review.Scan(context.Background(), [][]byte{{0xff}}); result.Complete() || !errors.Is(err, errScanInput) {
+		t.Fatalf("invalid input was not refused: %v", err)
+	}
+	if projection := review.Sanitize(context.Background(), [][]byte{[]byte("clean")}); projection.Complete() {
+		t.Fatal("sanitize after a failure completed")
+	}
+	if err := review.Close(); !errors.Is(err, errScanInput) {
+		t.Fatalf("close did not report the failure: %v", err)
+	}
+	if spawns.Load() != 1 {
+		t.Fatalf("helpers started = %d, want 1", spawns.Load())
+	}
+}
+
 func TestSessionDeadlineIncludesStartAllowanceOnlyForTheFirstExchange(t *testing.T) {
 	spawned := time.Unix(1000, 0)
 	session := &Session{settings: sessionSettings{scanWatchdog: 6 * time.Second, startAllowance: 10 * time.Second}, spawned: spawned}

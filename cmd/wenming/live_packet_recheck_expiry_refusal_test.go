@@ -21,7 +21,7 @@ type failedOwnerExpirySanitizer struct {
 	expire func()
 }
 
-func (s failedOwnerExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (s failedOwnerExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string, _ review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	s.expire()
 	return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, errors.New("sanitizer refusal")
 }

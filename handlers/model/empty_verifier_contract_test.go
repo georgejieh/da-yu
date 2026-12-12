@@ -52,7 +52,7 @@ func TestVerificationHandlerEmptyCandidatesStillDispatchesIndependentVerifier(t 
 				t.Fatal(err)
 			}
 			sanitizer := testsupport.NewCleanVerificationSanitizer()
-			sanitized, _, err := sanitizer.SanitizeVerification(context.Background(), raw, scope.Identity())
+			sanitized, _, err := sanitizer.SanitizeVerification(context.Background(), raw, scope.Identity(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

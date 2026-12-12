@@ -398,7 +398,8 @@ func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutio
 	dispatchRequest := providerRequest
 	var err error
 	var sanitizedRequestArtifact, receiptArtifact artifact.Artifact
-	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeGeneration(ctx, providerRequest, request.Plan().Scope().Identity())
+	files := modelhandler.SnapshotSanitizationFiles(h.store, request.Plan().Scope(), assembly.BaseSnapshotArtifact, assembly.HeadSnapshotArtifact, at)
+	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeGeneration(ctx, providerRequest, request.Plan().Scope().Identity(), files)
 	if sanitizeErr != nil {
 		if ctx.Err() != nil {
 			return failure(controlplane.RunFailureCanceled)

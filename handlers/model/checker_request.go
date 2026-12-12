@@ -37,12 +37,15 @@ func newCheckerRequests(store artifact.Store, catalog gateway.RouteDispatcherCat
 
 // checkerRun is what the checker requests after one stored verification
 // share: the scope and retry delay of its run, the generation and
-// verification authorizations, and the stored verification.
+// verification authorizations, the stored verification, and the files the
+// sanitizer scans the sent sources with, none for custom checks, which
+// rebuild their own.
 type checkerRun struct {
 	scope               audit.ReviewScope
 	retryDelay          uint32
 	generation, checker gateway.RouteAttemptAuthorization
 	stored              artifact.Artifact
+	files               review.SanitizationFiles
 }
 
 // checkerAuthorize selects the route of one checker request, given the
@@ -73,7 +76,7 @@ func (c checkerRequests) send(ctx context.Context, run checkerRun, raw provider.
 	if err != nil {
 		return provider.Response{}, checkerRefused
 	}
-	sanitized, receipt, err := c.sanitizer.SanitizeVerification(ctx, raw, run.scope.Identity())
+	sanitized, receipt, err := c.sanitizer.SanitizeVerification(ctx, raw, run.scope.Identity(), run.files)
 	if err != nil {
 		return provider.Response{}, checkerRefused
 	}

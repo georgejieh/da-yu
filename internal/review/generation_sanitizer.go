@@ -37,10 +37,12 @@ func sanitizationError(failure secretscan.FailureClass) error {
 }
 
 // GenerationRequestSanitizer creates the closed generation egress authority.
+// SanitizeGeneration reads, from its SanitizationFiles, the files whose text
+// the request sends, and refuses the request when one cannot be read.
 type GenerationRequestSanitizer interface {
 	Identity() string
 	ExpectedBinaryDigests() ScannerBinaryDigests
-	SanitizeGeneration(context.Context, provider.Request, string) (SanitizedModelRequest, SanitizedEgressReceipt, error)
+	SanitizeGeneration(context.Context, provider.Request, string, SanitizationFiles) (SanitizedModelRequest, SanitizedEgressReceipt, error)
 }
 
 type sanitizedScanProjection interface {
@@ -116,7 +118,7 @@ func (value *FixedGenerationRequestSanitizer) ExpectedBinaryDigests() ScannerBin
 	return ScannerBinaryDigests{HelperSHA256: value.client.HelperSHA256()}
 }
 
-func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Context, raw provider.Request, reviewScopeIdentity string) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
+func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Context, raw provider.Request, reviewScopeIdentity string, files SanitizationFiles) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
 	if value == nil || value.client == nil || value.identity != deriveGenerationRequestSanitizerIdentity(value.ExpectedBinaryDigests()) || ctx == nil || ctx.Err() != nil {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailurePolicy)
 	}
@@ -127,16 +129,16 @@ func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Con
 	if !sanitizableFieldBounds(document) {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailureResourceLimit)
 	}
-	sources := make([][]byte, len(document.fields))
-	defer clearSanitizerSources(sources)
-	for index, field := range document.fields {
-		sources[index] = []byte(*field.value)
+	sources, derived, failure := contextMaskedSources(ctx, value.client, document, files, value.ExpectedBinaryDigests())
+	if failure != secretscan.FailureNone {
+		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(failure)
 	}
+	defer clearSanitizerSources(sources)
 	projection := value.client.Sanitize(ctx, sources)
 	if !projection.Complete() {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(projection.Failure())
 	}
-	return closeSanitizedProjection(raw, reviewScopeIdentity, document, sources, nil, projection, value.ExpectedBinaryDigests())
+	return closeSanitizedProjection(raw, reviewScopeIdentity, document, sources, derived, projection, value.ExpectedBinaryDigests())
 }
 
 func sanitizableFieldBounds(document sanitizedRequestDocument) bool {
@@ -159,7 +161,7 @@ func sanitizableFieldBounds(document sanitizedRequestDocument) bool {
 // derived matches together.
 func closeSanitizedProjection(raw provider.Request, reviewScopeIdentity string, document sanitizedRequestDocument, scanned [][]byte, derived [][]secretscan.Match, projection sanitizedScanProjection, expected ScannerBinaryDigests) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
 	initial, residual := projection.Initial(), projection.Residual()
-	if !expected.validate() || !validProjectionMetadata(initial, expected, len(document.fields)) || !validProjectionMetadata(residual, expected, len(document.fields)) || initial.ScannedByteCount != residual.ScannedByteCount || residual.MatchCount != 0 || len(scanned) != len(document.fields) || derived != nil && len(derived) != len(document.fields) {
+	if !expected.validate() || !validProjectionMetadata(initial, expected, len(document.fields)) || !validProjectionMetadata(residual, expected, len(document.fields)) || initial.ScannedByteCount != residual.ScannedByteCount || residual.MatchCount != 0 || len(scanned) != len(document.fields) || len(derived) != len(document.fields) {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
 	}
 	matchesByField := make([][]secretscan.Match, len(document.fields))
@@ -181,7 +183,7 @@ func closeSanitizedProjection(raw provider.Request, reviewScopeIdentity string, 
 			return SanitizedModelRequest{}, SanitizedEgressReceipt{}, ErrSanitizedEgressUnavailable
 		}
 		scanRedacted += redacted
-		if derived != nil && len(derived[index]) > 0 {
+		if len(derived[index]) > 0 {
 			own := len(matchesByField[index])
 			matchesByField[index] = slices.CompactFunc(slices.SortedFunc(slices.Values(append(matchesByField[index], derived[index]...)), compareReceiptMatches), func(left, right secretscan.Match) bool { return compareReceiptMatches(left, right) == 0 })
 			added += len(matchesByField[index]) - own

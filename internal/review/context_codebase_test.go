@@ -875,9 +875,9 @@ func TestCodebaseTextIsSecretScannedBeforeEgress(t *testing.T) {
 				}
 				var sanitized SanitizedModelRequest
 				if side == "finder" {
-					sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope)
+					sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 				} else {
-					sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope)
+					sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 				}
 				if err != nil {
 					t.Fatalf("%s: sanitize: %v", side, err)

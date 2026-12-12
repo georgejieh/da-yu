@@ -148,9 +148,9 @@ func TestReviewerNoteSecretNeverReachesAModelRequest(t *testing.T) {
 		}
 		var sanitized SanitizedModelRequest
 		if name == "generation" {
-			sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope)
+			sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 		} else {
-			sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope)
+			sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 		}
 		if err != nil {
 			t.Fatalf("%s: sanitize: %v", name, err)

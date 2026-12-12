@@ -162,7 +162,8 @@ func (h *VerificationHandler) Execute(ctx context.Context, task controlplane.Tas
 	if err != nil {
 		return generationFailure(controlplane.RunFailureInvalidInput)
 	}
-	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeVerification(ctx, verificationRequest, task.Plan().Scope().Identity())
+	files := contextSanitizationFiles(h.store, task.Plan().Scope(), generationContextArtifact, started)
+	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeVerification(ctx, verificationRequest, task.Plan().Scope().Identity(), files)
 	if sanitizeErr != nil {
 		if ctx.Err() != nil {
 			return generationFailure(controlplane.RunFailureCanceled)

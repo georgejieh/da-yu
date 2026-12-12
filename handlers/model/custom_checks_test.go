@@ -54,7 +54,7 @@ func evaluateWithAnswerRetry(t *testing.T, authorizer *customChecksAuthorizer, g
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
 	rawVerificationRequest, _ := verificationContext.ProviderRequest()
 	sanitizer := testsupport.NewCleanVerificationSanitizer()
-	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity())
+	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

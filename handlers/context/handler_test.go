@@ -142,7 +142,7 @@ type contextTestSanitizer = testsupport.CleanGenerationSanitizer
 
 type failingContextTestSanitizer struct{ contextTestSanitizer }
 
-func (failingContextTestSanitizer) SanitizeGeneration(context.Context, provider.Request, string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (failingContextTestSanitizer) SanitizeGeneration(context.Context, provider.Request, string, review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, review.ErrSanitizedEgressUnavailable
 }
 
@@ -200,7 +200,7 @@ func TestHandlerBuildsBoundGenerationAuthority(t *testing.T) {
 	authorizationCalls := 0
 	authorizedRequestIdentity := ""
 	authorizer := contextTestAuthorizer{identity: strings.Repeat("5", 64), calls: &authorizationCalls, requestIdentity: &authorizedRequestIdentity}
-	sanitizer := contextTestSanitizer{}
+	sanitizer := testsupport.FileCheckingGenerationSanitizer{}
 	contextTaskHandler, _ := NewHandler(store, contextTestClock{time.UnixMilli(230)}, authorizer, sanitizer)
 	contextTaskHandler, _ = contextTaskHandler.WithRepositoryContext(directReferenceIndex{}, review.DefaultContextBudget())
 	baseTask, _ := controlplane.NewTaskDefinition("source-base", controlplane.TaskAcquireSource, baseArtifact.Identity(), sourceTaskHandler.HandlerIdentity(), nil, 1, 1000, 30000, true)

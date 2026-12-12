@@ -70,7 +70,8 @@ func (w *CheckWriter) Write(ctx context.Context, scope audit.ReviewScope, retryD
 	if err != nil {
 		return nil, nil, ErrInvalidCheckWriter
 	}
-	run := checkerRun{scope: scope, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification}
+	files := contextSanitizationFiles(w.checker.store, scope, contextPacket, w.checker.clock.Now().UTC())
+	run := checkerRun{scope: scope, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification, files: files}
 	var checks []review.AuthoredCheck
 	for _, request := range requests {
 		check, reason := w.writeCheck(ctx, run, request)
