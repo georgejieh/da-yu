@@ -141,6 +141,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--model-checks` | Ask the checker, in one more request per finding, to write a test for each of the 3 highest-ranked confirmed findings that a test framework can check (at most 3 for a whole review set), and keep the tests that fail on head and pass, or cannot be built, on base. Needs the repository checks and never changes the status. See [model-written checks](repository-checks.md#model-written-checks). |
 | `--stop-on-stdin-close` | Stop the review, as Ctrl-C does, when standard input reaches end of file, so a program can cancel it by closing its input. The checks question is not asked. |
 | `--note TEXT`, `--note-file PATH` | Give both models a short note: what the change must do, or what to focus on. At most 4 KiB of UTF-8 text after trimming, with no control characters other than newline and tab. See [the reviewer note](local-model-review.md#the-reviewer-note). |
+| `--issue N\|OWNER/REPO#N\|URL` | Also read this GitHub issue as stated intent. Repeat it for more; a review reads at most 3 issues. Read before the issues the commit messages close. See [linked issues](local-model-review.md#linked-issues). |
+| `--no-issues` | Read no linked issue, not even the ones the commit messages close. It cannot be combined with `--issue`. |
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
@@ -178,7 +180,7 @@ location. See [review state](review-state.md).
 ### `yu discuss`
 
 ```text
-yu discuss [--review RECORD_ID] --finding RANK [--recheck] [--format text|json] [--directory PATH] MESSAGE
+yu discuss [--review RECORD_ID] --finding RANK [--recheck] [--learn [--learn-paths GLOB]...] [--format text|json] [--directory PATH] MESSAGE
 ```
 
 Asks the checker about one confirmed finding of a saved review, or gives it
@@ -191,6 +193,8 @@ cost. See [discussing a finding](local-model-review.md#discussing-a-finding).
 | `--review RECORD_ID` | The saved review. Default: the newest one in this repository's review history. |
 | `--finding RANK` | The finding's rank in that review, as its result lists it. |
 | `--recheck` | Ask the checker to check the finding again with your message in mind. Without it, the message is a question. The checker gives its verdict either way. |
+| `--learn` | Once the checker has answered, save MESSAGE as a [learning](learnings.md#save-one-from-a-discussion) for the finding's file. The output names it and where it applies; with `--format json` that goes to standard error. A save that fails prints one line and leaves the exit code as it was. |
+| `--learn-paths GLOB` | With `--learn`, the globs the learning applies to instead of the finding's file. Repeat it for each glob. |
 | `--format text\|json` | The output format. Default: `text`. `json` prints one document instead of the text; see [discussing a finding](local-model-review.md#discussing-a-finding). |
 | `--directory PATH` | The setup folder, when it is not the one `yu init` proposes. |
 
@@ -640,7 +644,7 @@ Prints the repository profile of a commit (default `HEAD`) of the checkout in th
 
 ### `yu codebase`
 
-Prints the structure of a commit (default `HEAD`) of the checkout in the current directory, from the [repository index](repository-index.md): its modules and their packages, the imports between them with levels and cycles, its generated, vendored and ignored areas, its CODEOWNERS owners, its features (HTTP routes, CLI commands, UI entries and program mains) and its public API. It builds the index first when the commit is not indexed. Nothing is run. Flags: `--commit REF`, `--format text|json` (default `text`), `--directory PATH`. The JSON document is described in [codebase](codebase.md).
+Prints the structure of a commit (default `HEAD`) of the checkout in the current directory, from the [repository index](repository-index.md): its modules and their packages, the imports between them with levels and cycles, its generated, vendored and ignored areas, its CODEOWNERS owners, its features (HTTP routes, CLI commands, UI entries and program mains), its public API and its conventions (naming styles, libraries, call markers and linter rules). It builds the index first when the commit is not indexed. Nothing is run. Flags: `--commit REF`, `--format text|json` (default `text`), `--directory PATH`. The JSON document is described in [codebase](codebase.md).
 
 ### `yu version`
 
