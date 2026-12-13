@@ -522,7 +522,7 @@ func TestActionManifestIsWellFormed(t *testing.T) {
 	text := string(data)
 	for _, want := range []string{
 		"using: composite", "branding:", "set -euo pipefail", "pull_request_target",
-		"output-file:", "exit-code:", "finding-count:", "run-succeeded:", "reviewdog-file:",
+		"output-file:", "exit-code:", "finding-count:", "checks-failed:", "run-succeeded:", "reviewdog-file:",
 		"--exit-code-policy findings", "install.sh", "install.ps1", "DA_YU_PROVIDER_OLLAMA_CLOUD",
 		"DA_YU_PROVIDER_OPENROUTER", "fetch-depth: 0", "linked-issues:", "--no-issues", `-H @"$YU_TMP/github-header"`,
 	} {

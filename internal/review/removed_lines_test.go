@@ -3,8 +3,11 @@ package review
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +17,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/memory"
 	"github.com/georgejieh/da-yu/internal/provider"
+	"github.com/georgejieh/da-yu/internal/secretscan"
 )
 
 // The removed zero guard: base "calc.go" lines 4-6 are deleted, so the head
@@ -87,6 +91,447 @@ func removedGuardPacket(t *testing.T, removedText string) (ContextPacket, Review
 		t.Fatal(err)
 	}
 	return packet, snapshot, request.Payload(), window, removed
+}
+
+// A key in keys/a.pem: its armor lines and its body, which the armor lines
+// must surround for the key to be found.
+const (
+	removedKeyPath   = "keys/a.pem"
+	removedKeyHeader = "-----BEGIN PRIVATE KEY-----\n"
+	removedKeyBody   = "ZmFrZS1rZXktYm9keS1saW5lLW9uZQ==\nZmFrZS1rZXktYm9keS1saW5lLXR3bw==\n"
+	removedKeyFooter = "-----END PRIVATE KEY-----\n"
+)
+
+var removedKeyPattern = regexp.MustCompile(`-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]{16,}-----END PRIVATE KEY-----`)
+
+// removedLinesRequest is the generation request of a change that deletes
+// base lines start to end of removedKeyPath: the head file whole as the
+// deletion point's context, and the deleted lines as a removed_lines source.
+func removedLinesRequest(t *testing.T, base, head string, start, end int) (ContextPacket, ReviewSnapshot, provider.Request, ContextSource, ContextSource) {
+	t.Helper()
+	reviewScope, err := audit.NewReviewScope("tenant", "repository", "review-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memoryScope, err := memory.NewScope("tenant", "repository", "actor", memory.RefVisibilityExact, strings.Repeat("a", 64), []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := boundSource(t, ContextStageChangedHunk, removedKeyPath, head, 1, strings.Count(head, "\n"))
+	removed := boundSource(t, ContextStageRemovedLines, removedKeyPath, base, start, end)
+	snapshot, err := NewReviewSnapshot("workspace", strings.Repeat("b", 64), []evidence.SourceRange{window.EvidenceItem().SourceRange()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, _ := memory.NewLexicalQuery(memoryScope, removedKeyPath, nil, nil, time.UnixMilli(200), 5)
+	retrieval, err := memory.NewLexicalIndex().Search(context.Background(), memoryScope, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, _ := NewContextLimits(1<<20, 5)
+	packet, err := NewContextPacketWithAccounting(reviewScope, memoryScope, snapshot, ContextTaskCandidateGeneration, []ContextSource{removed, window}, []memory.LexicalRetrieval{retrieval}, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := packet.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return packet, snapshot, request, window, removed
+}
+
+// testFiles holds fixed files by side and path; each read returns a copy.
+type testFiles map[LineSide]map[string]string
+
+func (files testFiles) File(_ context.Context, side LineSide, path string) ([]byte, error) {
+	content, found := files[side][path]
+	if !found {
+		return nil, errors.New("no such file")
+	}
+	return []byte(content), nil
+}
+
+// sentLinesFiles holds only the lines a request sends: each source's lines at
+// their line numbers in its file, and empty lines elsewhere.
+func sentLinesFiles(t *testing.T, payload []byte) testFiles {
+	t.Helper()
+	var wire struct {
+		Sources []contextSourceWire `json:"sources"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatal(err)
+	}
+	lines := map[LineSide]map[string][]string{LineSideBase: {}, LineSideHead: {}}
+	for _, source := range wire.Sources {
+		side := LineSideHead
+		if source.Stage == ContextStageRemovedLines.String() {
+			side = LineSideBase
+		}
+		file := lines[side][source.Path]
+		for index, line := range strings.SplitAfter(source.Content, "\n") {
+			if line == "" {
+				continue
+			}
+			at := source.StartLine - 1 + index
+			for len(file) <= at {
+				file = append(file, "\n")
+			}
+			if file[at] != "\n" && file[at] != line {
+				t.Fatalf("two texts at %s:%d", source.Path, at+1)
+			}
+			file[at] = line
+		}
+		lines[side][source.Path] = file
+	}
+	files := testFiles{LineSideBase: {}, LineSideHead: {}}
+	for side, paths := range lines {
+		for path, file := range paths {
+			files[side][path] = strings.Join(file, "")
+		}
+	}
+	return files
+}
+
+// sentSpan is the text a request sends from lines start to end of a file:
+// a changed_hunk of a head file, or a removed_lines of a base file.
+type sentSpan struct {
+	side             LineSide
+	path, file, text string
+	start, end       int
+}
+
+// spanAt is the span that sends text from the file before+text+after; before
+// and text end at line ends unless nothing follows them.
+func spanAt(side LineSide, path, before, text, after string) sentSpan {
+	start := strings.Count(before, "\n") + 1
+	return sentSpan{side: side, path: path, file: before + text + after, text: text, start: start, end: start + strings.Count(strings.TrimSuffix(text, "\n"), "\n")}
+}
+
+// spanFiles holds the file of each span; spans of one file share it.
+func spanFiles(t *testing.T, spans ...sentSpan) testFiles {
+	t.Helper()
+	files := testFiles{LineSideBase: {}, LineSideHead: {}}
+	for _, span := range spans {
+		if file, found := files[span.side][span.path]; found && file != span.file {
+			t.Fatalf("two files at %s", span.path)
+		}
+		files[span.side][span.path] = span.file
+	}
+	return files
+}
+
+// spanRequest is the generation request that sends spans as source-1,
+// source-2 and so on.
+func spanRequest(t *testing.T, spans ...sentSpan) (ContextPacket, ReviewSnapshot, provider.Request) {
+	t.Helper()
+	reviewScope, err := audit.NewReviewScope("tenant", "repository", "review-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memoryScope, err := memory.NewScope("tenant", "repository", "actor", memory.RefVisibilityExact, strings.Repeat("a", 64), []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources []ContextSource
+	var ranges []evidence.SourceRange
+	for index, span := range spans {
+		sourceRange, err := evidence.NewSourceRange(span.path, span.start, span.end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256([]byte(span.text))
+		item, err := evidence.NewEvidenceItem("source-"+itoa(index+1), evidence.EvidenceKindSource, hex.EncodeToString(digest[:]), sourceRange)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage := ContextStageRemovedLines
+		if span.side == LineSideHead {
+			stage = ContextStageChangedHunk
+			ranges = append(ranges, sourceRange)
+		}
+		source, err := NewContextSource(stage, memory.TaintRepositoryControlled, item, []byte(span.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, source)
+	}
+	snapshot, err := NewReviewSnapshot("workspace", strings.Repeat("b", 64), ranges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, _ := memory.NewLexicalQuery(memoryScope, spans[0].path, nil, nil, time.UnixMilli(200), 5)
+	retrieval, err := memory.NewLexicalIndex().Search(context.Background(), memoryScope, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, _ := NewContextLimits(1<<20, 5)
+	packet, err := NewContextPacketWithAccounting(reviewScope, memoryScope, snapshot, ContextTaskCandidateGeneration, sources, []memory.LexicalRetrieval{retrieval}, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := packet.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return packet, snapshot, request
+}
+
+// verificationRequest is the verification request of the generation request
+// raw with one candidate at line of the head source anchor.
+func verificationRequest(t *testing.T, packet ContextPacket, snapshot ReviewSnapshot, raw provider.Request, anchor string, line int) provider.Request {
+	t.Helper()
+	document := `{"schema_version":2,"candidates":[{"title":"Key changed","claim":"The key is no longer whole.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + anchor + `","start_line":` + itoa(line) + `,"end_line":` + itoa(line) + `},"evidence_ids":["` + anchor + `"]}]}`
+	candidates, err := ParseContextCandidateBatch(v7Response(t, document), raw.Payload(), snapshot, packet.EvidenceItems())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verification, err := NewVerificationRequestContext(raw.Payload(), packet.Identity(), packet.ReviewScopeIdentity(), packet.MemoryScopeIdentity(), packet.MemoryIdentity(), snapshot, packet.EvidenceItems(), candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := verification.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}
+
+// sanitizeRequest sanitizes a generation request with the generation
+// sanitizer and any other with the verification sanitizer.
+func sanitizeRequest(client sanitizedScanClient, raw provider.Request, scope string, files SanitizationFiles) (SanitizedModelRequest, SanitizedEgressReceipt, error) {
+	var header struct {
+		Contract string `json:"contract"`
+	}
+	if json.Unmarshal(raw.Payload(), &header) == nil && header.Contract == "da-yu/review-context-packet" {
+		return newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope, files)
+	}
+	return newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope, files)
+}
+
+// A key whose armor lines the head keeps and whose body it deletes is masked
+// in the removed lines that the main review's generation and verification
+// requests send, though the removed lines alone do not show it. A request
+// whose files are missing, or do not hold the text it sends at its lines, is
+// refused, on either side.
+func TestRemovedLinesAreSecretScannedWithTheBaseAroundThem(t *testing.T) {
+	base, head := "# key\n"+removedKeyHeader+removedKeyBody+removedKeyFooter, "# key\n"+removedKeyHeader+removedKeyFooter
+	packet, snapshot, raw, window, removed := removedLinesRequest(t, base, head, 3, 4)
+	if string(removed.Content()) != removedKeyBody || removedKeyPattern.Match(removed.Content()) || removedKeyPattern.Match(window.Content()) {
+		t.Fatal("the fixture does not delete the key's body alone")
+	}
+	scope := packet.ReviewScopeIdentity()
+	client := scanningClientFixture{pattern: removedKeyPattern}
+	files := testFiles{LineSideBase: {removedKeyPath: base}, LineSideHead: {removedKeyPath: head}}
+	verificationRaw := verificationRequest(t, packet, snapshot, raw, window.ReferenceID(), 2)
+	for name, raw := range map[string]provider.Request{"generation": raw, "verification": verificationRaw} {
+		sanitized, receipt, err := sanitizeRequest(client, raw, scope, files)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		inner := string(sanitized.request.Payload())
+		if strings.Contains(inner, "ZmFrZS1rZXkt") || !strings.Contains(inner, `"content":"********************************\n********************************\n"`) {
+			t.Fatalf("%s: the removed body was not masked: %s", name, inner)
+		}
+		if receipt.RedactedByteCount() != 64 || validateSanitizedRequestProjection(raw, sanitized, receipt) != nil {
+			t.Fatalf("%s: the receipt does not reproduce the masking: %d redacted", name, receipt.RedactedByteCount())
+		}
+		for refused, wrong := range map[string]SanitizationFiles{
+			"no files":      nil,
+			"no base":       testFiles{LineSideHead: {removedKeyPath: head}},
+			"no head":       testFiles{LineSideBase: {removedKeyPath: base}},
+			"another base":  testFiles{LineSideBase: {removedKeyPath: head}, LineSideHead: {removedKeyPath: head}},
+			"another head":  testFiles{LineSideBase: {removedKeyPath: base}, LineSideHead: {removedKeyPath: "# moved\n" + head}},
+			"sides swapped": testFiles{LineSideBase: {removedKeyPath: head}, LineSideHead: {removedKeyPath: base}},
+		} {
+			if _, _, err := sanitizeRequest(client, raw, scope, wrong); err == nil {
+				t.Fatalf("%s, %s: the request was sent", name, refused)
+			}
+		}
+	}
+}
+
+// Text that shows a whole key is masked as it is when the files hold only the
+// sent lines, and a request with no secret in its files is sent byte for
+// byte as it was built, for generation and verification alike.
+func TestFilesAroundSentTextLeaveOtherMaskingUnchanged(t *testing.T) {
+	key := removedKeyHeader + removedKeyBody + removedKeyFooter
+	for name, test := range map[string]struct {
+		base, head string
+		start, end int
+		redacted   int
+	}{
+		"whole key removed": {"# key\n" + key + "# end\n", "# key\n# end\n", 2, 5, len(strings.ReplaceAll(strings.TrimSuffix(key, "\n"), "\n", ""))},
+		"no secret":         {"a\nb\nc\n", "a\nc\n", 2, 2, 0},
+	} {
+		packet, snapshot, raw, window, _ := removedLinesRequest(t, test.base, test.head, test.start, test.end)
+		scope := packet.ReviewScopeIdentity()
+		client := scanningClientFixture{pattern: removedKeyPattern}
+		files := testFiles{LineSideBase: {removedKeyPath: test.base}, LineSideHead: {removedKeyPath: test.head}}
+		for kind, raw := range map[string]provider.Request{"generation": raw, "verification": verificationRequest(t, packet, snapshot, raw, window.ReferenceID(), 1)} {
+			alone, aloneReceipt, err := sanitizeRequest(client, raw, scope, sentLinesFiles(t, raw.Payload()))
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, kind, err)
+			}
+			sanitized, receipt, err := sanitizeRequest(client, raw, scope, files)
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, kind, err)
+			}
+			if !bytes.Equal(sanitized.request.Payload(), alone.request.Payload()) || receipt.Identity() != aloneReceipt.Identity() || receipt.RedactedByteCount() != test.redacted || strings.Contains(string(sanitized.request.Payload()), "ZmFrZS1rZXkt") {
+				t.Fatalf("%s %s: the files changed the request or receipt: %d redacted", name, kind, receipt.RedactedByteCount())
+			}
+			if test.redacted == 0 && !bytes.Equal(sanitized.request.Payload(), raw.Payload()) {
+				t.Fatalf("%s %s: a request with no secret changed", name, kind)
+			}
+		}
+	}
+}
+
+// Text a request sends is masked where a secret it shows only part of is
+// found whole in the file around it, on either side and whatever the file's
+// size, encoding and line endings. A file too large to scan whole is scanned
+// in windows that reach fileContextReachBytes past each edge of the text,
+// cut at bytes, not lines.
+func TestSentTextIsMaskedWithTheFileAroundIt(t *testing.T) {
+	header, body, footer := removedKeyHeader, removedKeyBody, removedKeyFooter
+	filler := func(size int) string { return strings.Repeat("x = 1\n", size/6) }
+	// keyLines are key body lines the tests do not look for in what is sent.
+	keyLines := func(size int) string { return strings.Repeat(strings.Repeat("Q", 31)+"\n", size/32) }
+	crlf := func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") }
+	// The window around a text that starts after split begins inside its
+	// three-byte character.
+	split := filler(200<<10) + "世" + strings.Repeat("x\n", (fileContextReachBytes-2-len(header))/2) + header
+	for name, span := range map[string]sentSpan{
+		"removed body, armor kept":     spanAt(LineSideBase, removedKeyPath, "# key\n"+header, body, footer),
+		"new body, armor kept":         spanAt(LineSideHead, removedKeyPath, "# key\n"+header, body, footer),
+		"text at line 1":               spanAt(LineSideBase, removedKeyPath, "", header+body[:33], body[33:]+footer+"# end\n"),
+		"no newline at the end":        spanAt(LineSideHead, removedKeyPath, "# key\n"+header, body+strings.TrimSuffix(footer, "\n"), ""),
+		"CRLF":                         spanAt(LineSideHead, removedKeyPath, crlf("# key\n"+header), crlf(body), crlf(footer)),
+		"invalid UTF-8 and NUL before": spanAt(LineSideHead, "keys/a.bin", "\xff\xfe\x00\x01 data\n"+header, body, footer),
+		"long line before":             spanAt(LineSideBase, removedKeyPath, strings.Repeat("a", 100<<10)+header, body, footer+filler(200<<10)),
+		"window edge in a character":   spanAt(LineSideBase, removedKeyPath, split, body, footer+filler(10<<10)),
+		"large text, full reach":       spanAt(LineSideHead, removedKeyPath, filler(100<<10)+header+keyLines(56<<10), body+footer+filler(150<<10)+header+body, keyLines(56<<10)+footer+filler(100<<10)),
+	} {
+		if removedKeyPattern.MatchString(span.text) {
+			t.Fatalf("%s: the text shows the whole key", name)
+		}
+		packet, _, raw := spanRequest(t, span)
+		var scanned []string
+		sanitized, receipt, err := sanitizeRequest(scanningClientFixture{pattern: removedKeyPattern, scanned: &scanned}, raw, packet.ReviewScopeIdentity(), spanFiles(t, span))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if inner := string(sanitized.request.Payload()); strings.Contains(inner, "ZmFrZS1rZXkt") || strings.Contains(inner, "PRIVATE KEY") || receipt.RedactedByteCount() == 0 || validateSanitizedRequestProjection(raw, sanitized, receipt) != nil {
+			t.Fatalf("%s: the key was not masked: %s", name, inner)
+		}
+		if len(span.file) > maximumSanitizedFieldBytes && slices.Contains(scanned, span.file) {
+			t.Fatalf("%s: a file too large to scan whole was scanned whole", name)
+		}
+	}
+}
+
+// Two texts of one file small enough to scan whole are scanned with it in one
+// text, once.
+func TestTextsOfOneFileShareOneScanOfIt(t *testing.T) {
+	file := "# key\n" + removedKeyHeader + removedKeyBody + removedKeyFooter
+	first := spanAt(LineSideHead, removedKeyPath, "# key\n", removedKeyHeader, removedKeyBody+removedKeyFooter)
+	second := spanAt(LineSideHead, removedKeyPath, "# key\n"+removedKeyHeader+removedKeyBody, removedKeyFooter, "")
+	packet, _, raw := spanRequest(t, first, second)
+	var scanned []string
+	sanitized, receipt, err := sanitizeRequest(scanningClientFixture{pattern: removedKeyPattern, scanned: &scanned}, raw, packet.ReviewScopeIdentity(), spanFiles(t, first, second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner := string(sanitized.request.Payload()); strings.Contains(inner, "PRIVATE KEY") || validateSanitizedRequestProjection(raw, sanitized, receipt) != nil {
+		t.Fatalf("the armor lines were not masked: %s", inner)
+	}
+	whole := 0
+	for _, text := range scanned {
+		if text == file {
+			whole++
+		}
+	}
+	if whole != 1 {
+		t.Fatalf("the file was scanned whole %d times", whole)
+	}
+}
+
+// Files too large to scan in one scan together are scanned in as many scans
+// as the scan bounds need.
+func TestFilesAroundSentTextAreScannedWithinTheScanBounds(t *testing.T) {
+	var spans []sentSpan
+	for index := range 9 {
+		spans = append(spans, spanAt(LineSideHead, "f"+itoa(index)+".go", "", "package f\n", strings.Repeat("y = 2\n", (250<<10)/6)))
+	}
+	packet, _, raw := spanRequest(t, spans...)
+	var scanned []string
+	if _, _, err := sanitizeRequest(scanningClientFixture{pattern: removedKeyPattern, scanned: &scanned}, raw, packet.ReviewScopeIdentity(), spanFiles(t, spans...)); err != nil {
+		t.Fatalf("the files were not scanned within the scan bounds: %v", err)
+	}
+	for _, span := range spans {
+		if !slices.Contains(scanned, span.file) {
+			t.Fatalf("%s was not scanned", span.path)
+		}
+	}
+}
+
+// A scan of several files that finds more secrets than one scan may report
+// is repeated for each file alone; a file that alone holds more is refused.
+func TestFileScanPastTheMatchBoundIsSplitOrRefused(t *testing.T) {
+	client := scanningClientFixture{pattern: regexp.MustCompile(`k`)}
+	span := func(path string, count int) sentSpan {
+		return spanAt(LineSideHead, path, "", "x\n", strings.Repeat("k\n", count))
+	}
+	both := []sentSpan{span("a.txt", maximumSanitizedMatches*2/3), span("b.txt", maximumSanitizedMatches*2/3)}
+	packet, _, raw := spanRequest(t, both...)
+	if _, _, err := sanitizeRequest(client, raw, packet.ReviewScopeIdentity(), spanFiles(t, both...)); err != nil {
+		t.Fatalf("files that each fit the match bound were refused: %v", err)
+	}
+	one := span("a.txt", maximumSanitizedMatches+1)
+	packet, _, raw = spanRequest(t, one)
+	if _, _, err := sanitizeRequest(client, raw, packet.ReviewScopeIdentity(), spanFiles(t, one)); SanitizedEgressFailure(err) != secretscan.FailureResourceLimit {
+		t.Fatalf("a file past the match bound was not refused for it: %v", err)
+	}
+}
+
+// Check authoring and discussion requests send the generation's sources and
+// are scanned with the files around them in the same way.
+func TestCheckAuthoringAndDiscussionTextIsScannedWithItsFiles(t *testing.T) {
+	verification, findings := checkAuthoringFixture(t)
+	authoring, _, err := CheckAuthoringRequests(verification, findings, []string{TestFrameworkGo}, []string{findings.Findings()[0].Identity()})
+	if err != nil || len(authoring) != 1 {
+		t.Fatalf("check authoring requests: %v", err)
+	}
+	authoringRaw, err := authoring[0].ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation, _, _, discussion := discussionFixture(t, mustDiscussion(t, "Is the value checked anywhere?", false))
+	discussionRaw, err := discussion.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := scanningClientFixture{pattern: regexp.MustCompile(`SECRET-start\nline ten`)}
+	for name, test := range map[string]struct {
+		raw   provider.Request
+		scope string
+	}{
+		"check authoring": {authoringRaw, verification.ReviewScopeIdentity()},
+		"discussion":      {discussionRaw, generation.ReviewScopeIdentity()},
+	} {
+		files := sentLinesFiles(t, test.raw.Payload())
+		files[LineSideHead]["internal/example.go"] = strings.Repeat("\n", 8) + "SECRET-start\nline ten\n"
+		sanitized, receipt, err := sanitizeRequest(client, test.raw, test.scope, files)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if inner := string(sanitized.request.Payload()); strings.Contains(inner, "line ten") || validateSanitizedRequestProjection(test.raw, sanitized, receipt) != nil {
+			t.Fatalf("%s: the line was not masked: %s", name, inner)
+		}
+		delete(files[LineSideHead], "internal/example.go")
+		if _, _, err := sanitizeRequest(client, test.raw, test.scope, files); err == nil {
+			t.Fatalf("%s: the request was sent without its file", name)
+		}
+	}
 }
 
 func sourceWires(t *testing.T, payload []byte) map[string]contextSourceWire {
@@ -212,7 +657,7 @@ func TestVerifierReceivesRemovedLinesAtADeletionPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifier := request.Payload()
-	if string(modelContractFields(t, verifier)["schema_version"]) != "18" {
+	if string(modelContractFields(t, verifier)["schema_version"]) != "19" {
 		t.Fatal("verifier request for a removed_lines context is not version 9")
 	}
 	requireRemovedLinesSource(t, "verification", verifier, removed, []string{})

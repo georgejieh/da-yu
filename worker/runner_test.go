@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"strings"
 	"sync"
 	"testing"
@@ -24,18 +25,18 @@ func (c *coordinatorControl) GetRunPlan(context.Context, audit.ReviewScope) (con
 	return c.plan, nil
 }
 func (c *coordinatorControl) ClaimTask(ctx context.Context, _ audit.ReviewScope, key, handler string) (controlplane.TaskLease, error) {
-	lease, _, err := c.coordinator.ClaimTask(ctx, c.plan, key, handler, "worker-1", time.Now().UTC())
+	lease, _, err := c.coordinator.ClaimTask(ctx, c.plan, key, handler, "worker-1", wallclock.Now())
 	return lease, err
 }
 func (c *coordinatorControl) RenewTaskLease(ctx context.Context, _ audit.ReviewScope, lease controlplane.TaskLease) (controlplane.TaskLease, error) {
-	renewed, _, err := c.coordinator.RenewTaskLease(ctx, c.plan, lease, time.Now().UTC())
+	renewed, _, err := c.coordinator.RenewTaskLease(ctx, c.plan, lease, wallclock.Now())
 	c.mu.Lock()
 	c.renews++
 	c.mu.Unlock()
 	return renewed, err
 }
 func (c *coordinatorControl) CompleteTask(ctx context.Context, _ audit.ReviewScope, lease controlplane.TaskLease, completion controlplane.TaskCompletion) (controlplane.ReviewRunReceipt, error) {
-	state, err := c.coordinator.CompleteTask(ctx, c.plan, lease, completion, time.Now().UTC())
+	state, err := c.coordinator.CompleteTask(ctx, c.plan, lease, completion, wallclock.Now())
 	c.mu.Lock()
 	c.completes++
 	c.mu.Unlock()
@@ -68,7 +69,7 @@ func TestRunnerClaimsRenewsExecutesAndCompletesExactTask(t *testing.T) {
 	task, _ := controlplane.NewTaskDefinition("source", controlplane.TaskAcquireSource, strings.Repeat("a", 64), handler.identity, nil, 2, 100, 1000, true)
 	plan, _ := controlplane.NewReviewRunPlan(scope, strings.Repeat("b", 64), strings.Repeat("c", 64), controlplane.ReviewRunAdvisory, []controlplane.TaskDefinition{task})
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
-	state, _ := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+	state, _ := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 	_, _ = coordinator.Advance(context.Background(), plan, state.LastOccurredAt().Add(time.Millisecond))
 	control := &coordinatorControl{coordinator: coordinator, plan: plan}
 	catalog, _ := controlplane.NewTaskHandlerCatalog([]controlplane.TaskHandler{handler})
@@ -107,21 +108,29 @@ func workerFixture(t *testing.T, scope audit.ReviewScope) (*coordinatorControl, 
 	catalog, _ := controlplane.NewTaskHandlerCatalog([]controlplane.TaskHandler{handler})
 	plan := workerPlan(t, scope, catalog)
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
-	state, _ := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+	state, _ := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 	_, _ = coordinator.Advance(context.Background(), plan, state.LastOccurredAt().Add(time.Millisecond))
 	return &coordinatorControl{coordinator: coordinator, plan: plan}, catalog
 }
 func workerPlan(t *testing.T, scope audit.ReviewScope, catalog controlplane.TaskHandlerCatalog) controlplane.ReviewRunPlan {
 	t.Helper()
+	return workerPlanWithLease(t, scope, catalog, 1000)
+}
+
+// workerPlanWithLease is workerPlan with a lease of leaseMillis, for a test on
+// the system clock that must not see its lease expire while the file journal
+// syncs.
+func workerPlanWithLease(t *testing.T, scope audit.ReviewScope, catalog controlplane.TaskHandlerCatalog, leaseMillis uint32) controlplane.ReviewRunPlan {
+	t.Helper()
 	handler, _ := catalog.Resolve(strings.Repeat("d", 64))
-	task, _ := controlplane.NewTaskDefinition("source", controlplane.TaskAcquireSource, strings.Repeat("a", 64), handler.HandlerIdentity(), nil, 2, 100, 1000, true)
+	task, _ := controlplane.NewTaskDefinition("source", controlplane.TaskAcquireSource, strings.Repeat("a", 64), handler.HandlerIdentity(), nil, 2, 100, leaseMillis, true)
 	plan, _ := controlplane.NewReviewRunPlan(scope, strings.Repeat("b", 64), strings.Repeat("c", 64), controlplane.ReviewRunAdvisory, []controlplane.TaskDefinition{task})
 	return plan
 }
 
 type workerSystemClock struct{}
 
-func (workerSystemClock) Now() time.Time { return time.Now().UTC() }
+func (workerSystemClock) Now() time.Time { return wallclock.Now() }
 func TestRepositorySupervisorDiscoversAndExecutesLocalRuns(t *testing.T) {
 	journal := controlplane.NewMemoryRunJournal()
 	scope, _ := audit.NewReviewScope("tenant-a", "repo-a", "run-local")
@@ -129,7 +138,7 @@ func TestRepositorySupervisorDiscoversAndExecutesLocalRuns(t *testing.T) {
 	catalog, _ := controlplane.NewTaskHandlerCatalog([]controlplane.TaskHandler{handler})
 	plan := workerPlan(t, scope, catalog)
 	coordinator, _ := controlplane.NewCoordinator(journal)
-	_, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+	_, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +183,7 @@ func TestRunnerConvertsHandlerPanicToTypedFailure(t *testing.T) {
 	task, _ := controlplane.NewTaskDefinition("source", controlplane.TaskAcquireSource, strings.Repeat("a", 64), handler.identity, nil, 2, 100, 1000, true)
 	plan, _ := controlplane.NewReviewRunPlan(scope, strings.Repeat("b", 64), strings.Repeat("c", 64), controlplane.ReviewRunAdvisory, []controlplane.TaskDefinition{task})
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
-	state, _ := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+	state, _ := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 	_, _ = coordinator.Advance(context.Background(), plan, state.LastOccurredAt().Add(time.Millisecond))
 	control := &coordinatorControl{coordinator: coordinator, plan: plan}
 	catalog, _ := controlplane.NewTaskHandlerCatalog([]controlplane.TaskHandler{handler})
@@ -199,14 +208,14 @@ type notificationCoordinatorControl struct {
 
 func (c *notificationCoordinatorControl) ClaimTaskNotification(ctx context.Context, scope audit.ReviewScope, wait, duration time.Duration) (controlplane.TaskNotificationLease, bool, error) {
 	c.claims++
-	if _, _, err := c.scheduler.ReconcileRun(ctx, scope, time.Now().UTC()); err != nil {
+	if _, _, err := c.scheduler.ReconcileRun(ctx, scope, wallclock.Now()); err != nil {
 		return controlplane.TaskNotificationLease{}, false, err
 	}
-	return c.queue.ClaimTaskNotification(ctx, scope, "worker-1", time.Now().UTC(), duration)
+	return c.queue.ClaimTaskNotification(ctx, scope, "worker-1", wallclock.Now(), duration)
 }
 func (c *notificationCoordinatorControl) AcknowledgeTaskNotification(ctx context.Context, _ audit.ReviewScope, lease controlplane.TaskNotificationLease) error {
 	c.acks++
-	return c.queue.AcknowledgeTaskNotification(ctx, lease, time.Now().UTC())
+	return c.queue.AcknowledgeTaskNotification(ctx, lease, wallclock.Now())
 }
 func TestRunnerUsesNotificationBeforePollingFallback(t *testing.T) {
 	scope, _ := audit.NewReviewScope("tenant-a", "repo-a", "run-notified")
@@ -215,7 +224,7 @@ func TestRunnerUsesNotificationBeforePollingFallback(t *testing.T) {
 	plan, _ := controlplane.NewReviewRunPlan(scope, strings.Repeat("b", 64), strings.Repeat("c", 64), controlplane.ReviewRunAdvisory, []controlplane.TaskDefinition{task})
 	journal := controlplane.NewMemoryRunJournal()
 	coordinator, _ := controlplane.NewCoordinator(journal)
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	queue := controlplane.NewMemoryTaskNotificationQueue()

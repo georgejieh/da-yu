@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/georgejieh/da-yu/diagnostics"
+	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/runtimeconfig"
@@ -26,12 +27,14 @@ type reviewView struct {
 	regressions *localreview.CheckRegressions
 	// modelChecks are the checker's kept tests, shown under their findings.
 	modelChecks *localreview.ModelWrittenChecks
-	finished    bool
-	walkthrough *localreview.Walkthrough
-	ranked      []localreview.MergedFinding
-	set         bool
-	omitted     uint32
-	zdrOff      bool
+	// customChecks are the outcomes of the review config's checks.
+	customChecks []localreview.CustomCheck
+	finished     bool
+	walkthrough  *localreview.Walkthrough
+	ranked       []localreview.MergedFinding
+	set          bool
+	omitted      uint32
+	zdrOff       bool
 	// costMicroUSD is the reported cost of every reviewer, when costKnown.
 	costMicroUSD uint64
 	costKnown    bool
@@ -56,7 +59,7 @@ type reviewViewMember struct {
 }
 
 func singleReviewView(report localreview.Report) *reviewView {
-	view := &reviewView{status: report.Status, ci: report.CIDisposition, regressions: report.CheckRegressions, modelChecks: report.ModelWrittenChecks, finished: report.RunStatus == "succeeded", walkthrough: report.Walkthrough, ranked: report.Ranked}
+	view := &reviewView{status: report.Status, ci: report.CIDisposition, regressions: report.CheckRegressions, modelChecks: report.ModelWrittenChecks, customChecks: report.CustomChecks, finished: report.RunStatus == "succeeded", walkthrough: report.Walkthrough, ranked: report.Ranked}
 	if !view.finished && report.Failure != "" {
 		view.failure, view.hint = localreview.FailureLine(report.Failure, report.FailureTask, report.FailureDetail), report.FailureHint
 	}
@@ -101,7 +104,7 @@ func (v *reviewView) finders(group localreview.MergedFinding) []reviewapp.Route 
 }
 
 func setReviewView(set modelReviewSetWire) *reviewView {
-	view := &reviewView{status: set.Status, ci: set.CI, selected: set.Summary.MembersSelected, regressions: set.CheckRegressions, modelChecks: set.ModelWrittenChecks, finished: set.Complete, ranked: set.rankedGroups(), set: true, costKnown: true}
+	view := &reviewView{status: set.Status, ci: set.CI, selected: set.Summary.MembersSelected, regressions: set.CheckRegressions, modelChecks: set.ModelWrittenChecks, customChecks: set.CustomChecks, finished: set.Complete, ranked: set.rankedGroups(), set: true, costKnown: true}
 	if set.Walkthrough != nil {
 		view.walkthrough = &set.Walkthrough.Walkthrough
 	}
@@ -160,6 +163,7 @@ func (v *reviewView) render(p outPrinter, code int, options localreview.RenderOp
 		p.detail("The findings come only from the reviewers that finished, so this is not a clean result.", initToneBody)
 	}
 	v.renderRegressions(p)
+	v.renderCustomChecks(p)
 	options.Ignored = v.ignored
 	confirmed, preExisting, hidden := localreview.FindingSections(v.ranked, options)
 	for _, group := range confirmed {
@@ -211,6 +215,10 @@ func (v *reviewView) verdict(p outPrinter, code int) outRow {
 		row.value = findings
 	case v.status == "no_candidates" && v.regressions != nil:
 		row.value = "No model finding, but check regressions"
+	case v.status == "no_candidates" && localreview.CustomChecksFailed(v.customChecks):
+		row.value = "No model finding, but a custom check failed"
+	case v.status == "no_candidates" && localreview.CustomChecksBlock(v.customChecks):
+		row.mark, row.value = p.wait, "No model finding, but a custom check could not be evaluated"
 	case v.status == "no_candidates" && v.ci == "blocked" && v.incremental != nil:
 		row.value = "No new problem found, but findings carried from your last review block"
 	case v.status == "no_candidates":
@@ -287,6 +295,36 @@ func renderCarriedFinding(p outPrinter, value localreview.CarriedFinding) {
 	}
 	for _, part := range initFit(hang+strings.Join(where, " · "), initWidth) {
 		p.sayVerbatim(p.style.paint(initToneDim, part))
+	}
+}
+
+// renderCustomChecks lists the review config's checks: the count, then
+// each check that applied, failed ones first marked bad.
+func (v *reviewView) renderCustomChecks(p outPrinter) {
+	if len(v.customChecks) == 0 {
+		return
+	}
+	p.sayVerbatim("")
+	mark := p.ok
+	switch {
+	case localreview.CustomChecksBlock(v.customChecks):
+		mark = p.bad
+	case slices.ContainsFunc(v.customChecks, func(check localreview.CustomCheck) bool {
+		return check.Status != review.CustomCheckPassed && check.Status != localreview.CustomCheckNotApplicable
+	}):
+		mark = p.wait
+	}
+	p.rows(outRow{mark: mark, value: "Checks: " + localreview.CustomChecksSummary(v.customChecks)})
+	p.detail("From "+localreview.ReviewConfigPath+", answered by the checker.", initToneDim)
+	for _, check := range v.customChecks {
+		if check.Status == localreview.CustomCheckNotApplicable {
+			continue
+		}
+		tone := initToneBody
+		if check.Status == review.CustomCheckPassed {
+			tone = initToneDim
+		}
+		p.detail(reviewViewText(localreview.CustomCheckSentence(check)), tone)
 	}
 }
 

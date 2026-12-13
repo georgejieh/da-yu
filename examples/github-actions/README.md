@@ -69,6 +69,7 @@ GitHub-hosted `ubuntu-24.04` runner. See
 | `output-file` | Absolute path of the output file. |
 | `exit-code` | The exit status of `yu review`. See [exit codes](../../docs/exit-codes.md). |
 | `finding-count` | The number of verified findings. SARIF only. |
+| `checks-failed` | The number of [custom checks](../../docs/config.md#checks) that failed. A check that could not be evaluated is not counted, so `0` does not mean that every check passed. SARIF and JSON only. |
 | `run-succeeded` | `true` when the SARIF run status is `succeeded`. SARIF only. |
 | `reviewdog-file` | A copy of the SARIF with message text escaped for GitHub Markdown, for reviewdog. Empty unless the output is valid SARIF. |
 
@@ -103,7 +104,8 @@ GitHub-hosted `ubuntu-24.04` runner. See
 - It writes the job summary. For SARIF, `action/yu-markdown.jq` escapes
   finding text, fix guidance and paths, so model output cannot open a link,
   mention anyone or inject HTML. A repository test checks the module against
-  Da Yu's Markdown renderer.
+  Da Yu's Markdown renderer. With custom checks, the summary counts them by
+  status, such as `Checks: 2 passed, 1 failed.`, and lists the failed ones.
 - It writes the escaped copy of the SARIF for reviewdog next to the output file.
   The example workflow installs reviewdog and posts the comments, as before.
 - It fails the job from the review status, after the summary is written.

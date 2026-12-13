@@ -87,7 +87,6 @@ func runConfigCheck(ctx context.Context, args []string, stdout, stderr io.Writer
 	case err != nil:
 		return commandFail(stderr, 1, "config check", fmt.Sprintf("%s could not be read: %v.", name, err))
 	}
-	code := 0
 	if !found {
 		fmt.Fprintf(stdout, "There is no %s, so reviews use the defaults.\n", name)
 	} else {
@@ -97,15 +96,11 @@ func runConfigCheck(ctx context.Context, args []string, stdout, stderr io.Writer
 			changed, changedNote = branchChangedFiles(ctx, checkout)
 		}
 		writeConfigSections(stdout, name, config, changed, changedNote)
-		if len(config.Checks) > 0 {
-			fmt.Fprintf(stdout, "Reviews refuse this file: it %s.\n", configChecksRefusal)
-			code = 2
-		}
 	}
 	if file == "" && ref == "" {
 		fmt.Fprintln(stdout, policyVersionLine(ctx, checkout, data, found))
 	}
-	return code
+	return 0
 }
 
 // writeConfigSections prints each setting of a valid config: the strictness,

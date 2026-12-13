@@ -31,16 +31,9 @@ type CheckAuthoringAuthorizer interface {
 // sanitized, authorized, claimed, recorded and settled as a verification
 // request is, and none ever changes the stored verification.
 type CheckWriter struct {
-	store      artifact.Store
-	catalog    gateway.RouteDispatcherCatalog
-	ledger     audit.Ledger
+	checker    checkerRequests
 	authorizer CheckAuthoringAuthorizer
-	clock      artifact.Clock
-	sanitizer  review.VerificationRequestSanitizer
-	expected   review.ScannerBinaryDigests
 	frameworks []string
-	// wait waits out a rate-limit retry delay; nil waits on a timer.
-	wait routeWait
 }
 
 // NewCheckWriter binds the routing, dispatch, audit and storage authority of
@@ -48,39 +41,27 @@ type CheckWriter struct {
 // the test frameworks whose checks ran on head.
 func NewCheckWriter(store artifact.Store, catalog gateway.RouteDispatcherCatalog, ledger audit.Ledger, authorizer CheckAuthoringAuthorizer, clock artifact.Clock, sanitizer review.VerificationRequestSanitizer, frameworks []string) (*CheckWriter, error) {
 	sorted, err := review.CheckFrameworks(frameworks)
-	if err != nil || nilInterface(store) || catalog.Validate() != nil || nilInterface(ledger) || nilInterface(authorizer) || nilInterface(clock) || nilInterface(sanitizer) || !validDigest(sanitizer.Identity()) {
+	checker, ok := newCheckerRequests(store, catalog, ledger, clock, sanitizer)
+	if err != nil || !ok || nilInterface(authorizer) {
 		return nil, ErrInvalidCheckWriter
 	}
-	return &CheckWriter{store: store, catalog: catalog, ledger: ledger, authorizer: authorizer, clock: clock, sanitizer: sanitizer, expected: sanitizer.ExpectedBinaryDigests(), frameworks: sorted}, nil
-}
-
-// checkAuthoringRun is what the check authoring requests of one stored
-// verification share: the scope, lease clock and retry delay of its run, the
-// generation and verification authorizations, and the stored verified
-// finding set.
-type checkAuthoringRun struct {
-	scope               audit.ReviewScope
-	clock               controlplane.LeaseClock
-	retryDelay          uint32
-	generation, checker gateway.RouteAttemptAuthorization
-	stored              artifact.Artifact
+	return &CheckWriter{checker: checker, authorizer: authorizer, frameworks: sorted}, nil
 }
 
 // Write reads the stored verification of a finished run, its verified
 // finding set and the generation result, input and context it rests on, and
 // asks for a test of each verified finding named by findings, in that order,
 // at most review.MaxAuthoredChecks. It reads, stores and records on the run's
-// lease clock, run. retryDelayMilliseconds is the verification task's
-// rate-limit retry delay. It returns the tests and the
-// findings whose test was not written, with why. It fails, before any request
-// is sent, only when the stored verification cannot be read or findings
-// cannot be asked for.
-func (w *CheckWriter) Write(ctx context.Context, run *controlplane.RunClock, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, findings []string) ([]review.AuthoredCheck, []review.UnwrittenCheck, error) {
+// lease clock, runClock. retryDelayMilliseconds is the verification task's
+// rate-limit retry delay. It returns the tests and the findings whose test
+// was not written, with why. It fails, before any request is sent, only when
+// the stored verification cannot be read or findings cannot be asked for.
+func (w *CheckWriter) Write(ctx context.Context, runClock *controlplane.RunClock, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, findings []string) ([]review.AuthoredCheck, []review.UnwrittenCheck, error) {
 	if w == nil || nilInterface(ctx) || scope.Validate() != nil || verification.Scope().Identity() != scope.Identity() {
 		return nil, nil, ErrInvalidCheckWriter
 	}
-	clock := controlplane.NewLeaseClock(run, w.clock)
-	stored, err := ParseStoredVerificationResultArtifact(ctx, w.store, clock.Now().UTC(), verification, generation, input, contextPacket)
+	clock := controlplane.NewLeaseClock(runClock, w.checker.clock)
+	stored, err := ParseStoredVerificationResultArtifact(ctx, w.checker.store, clock.Now().UTC(), verification, generation, input, contextPacket)
 	if err != nil {
 		return nil, nil, ErrInvalidCheckWriter
 	}
@@ -92,10 +73,11 @@ func (w *CheckWriter) Write(ctx context.Context, run *controlplane.RunClock, sco
 	if err != nil {
 		return nil, nil, ErrInvalidCheckWriter
 	}
-	authoring := checkAuthoringRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification}
+	files := contextSanitizationFiles(w.checker.store, scope, contextPacket, clock.Now().UTC())
+	run := checkerRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification, files: files}
 	var checks []review.AuthoredCheck
 	for _, request := range requests {
-		check, reason := w.writeCheck(ctx, authoring, request)
+		check, reason := w.writeCheck(ctx, run, request)
 		if reason != "" {
 			unwritten = append(unwritten, review.UnwrittenCheck{FindingIdentity: request.FindingIdentity(), Reason: reason, Discarded: reason != review.CheckNotPossible})
 			continue
@@ -105,62 +87,23 @@ func (w *CheckWriter) Write(ctx context.Context, run *controlplane.RunClock, sco
 	return checks, unwritten, nil
 }
 
-// writeCheck sanitizes one check authoring request as every verification
-// request is sanitized, sends it on the verification's route under its own
-// authorization, claim, dispatch record and cost settlement, and reads the
-// test. It returns why no test was written instead when any step fails.
-func (w *CheckWriter) writeCheck(ctx context.Context, run checkAuthoringRun, request review.CheckAuthoringRequestContext) (review.AuthoredCheck, string) {
-	started := run.clock.Now().UTC()
-	if ctx.Err() != nil || started.UnixMilli() <= 0 {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
+// writeCheck sends one check authoring request and reads the test. It
+// returns why no test was written instead when any step fails.
+func (w *CheckWriter) writeCheck(ctx context.Context, run checkerRun, request review.CheckAuthoringRequestContext) (review.AuthoredCheck, string) {
 	raw, err := request.ProviderRequest()
 	if err != nil {
 		return review.AuthoredCheck{}, review.CheckRefused
 	}
-	rawArtifact, err := artifact.New(run.scope, artifact.KindContextPacket, "application/json", run.stored.Classification(), artifact.OriginHost, run.stored.Protection(), []string{run.stored.Identity()}, raw.Payload(), started, run.stored.ExpiresAt())
-	if err != nil {
+	response, outcome := w.checker.send(ctx, run, raw, w.authorizer.AuthorizeCheckAuthoring, nil)
+	switch outcome {
+	case checkerRefused:
 		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	sanitized, receipt, err := w.sanitizer.SanitizeVerification(ctx, raw, run.scope.Identity())
-	if err != nil {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	requestArtifact, receiptArtifact, err := review.NewSanitizedEgressArtifacts(rawArtifact, sanitized, receipt, w.expected, started)
-	if err != nil {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	for _, value := range []artifact.Artifact{rawArtifact, requestArtifact, receiptArtifact} {
-		if _, err := w.store.Put(ctx, value, started); err != nil {
-			return review.AuthoredCheck{}, review.CheckRefused
-		}
-	}
-	dispatchRequest, err := sanitized.ProviderRequest()
-	if err != nil {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	proof, err := newRawRequestDispatchProof(rawArtifact, requestArtifact, receiptArtifact, w.expected)
-	if err == nil {
-		proof, err = bindSanitizedDispatchProofScope(proof, run.scope)
-	}
-	if err != nil {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	authorization, err := w.authorizer.AuthorizeCheckAuthoring(ctx, run.scope, dispatchRequest, run.generation, run.checker, started)
-	if _, over := gateway.RouteContextShortfallOf(err); over {
+	case checkerOverCeiling:
 		return review.AuthoredCheck{}, review.CheckOverCeiling
-	}
-	if err != nil || authorization.Validate() != nil || authorization.RequestIdentity() != dispatchRequest.Identity() || authorization.ReviewScopeIdentity() != run.scope.Identity() || authorization.RouteRecordIdentity() != run.checker.RouteRecordIdentity() {
-		return review.AuthoredCheck{}, review.CheckRefused
-	}
-	send := func(ctx context.Context, authorization gateway.RouteAttemptAuthorization) (gateway.RouteDispatchResult, error) {
-		return dispatchAuthorizedSanitizedRouteFromCatalog(ctx, w.catalog, authorization, dispatchRequest, proof)
-	}
-	attempt, _, settled := settleRoute(ctx, run.scope, run.retryDelay, w.ledger, run.clock, w.wait, authorization, started, send)
-	if !settled || attempt.result.Status() == gateway.RouteDispatchFailed {
+	case checkerNoAnswer:
 		return review.AuthoredCheck{}, review.CheckNoAnswer
 	}
-	check, err := review.ParseCheckAuthoringAnswer(attempt.result.Response(), request)
+	check, err := review.ParseCheckAuthoringAnswer(response, request)
 	switch {
 	case errors.Is(err, review.ErrCheckNotPossible):
 		return review.AuthoredCheck{}, review.CheckNotPossible

@@ -21,6 +21,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/spending"
 )
@@ -297,7 +298,7 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 		return refuse(3, "this setup's review cannot discuss a finding: it does not run as a direct review. Nothing was sent.", "yu doctor")
 	}
 	fmt.Fprintf(notices, "Each message sends the review's selected source, the finding and your message to %s.\n", repo.setup.destination())
-	execution, cancel := context.WithTimeout(ctx, options.timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	inputs, status := prepareLocalModelReview(execution, &options, repository, base, head, notices)
 	defer inputs.index.close()

@@ -160,7 +160,10 @@ type Review struct {
 	Findings    []Finding    `json:"findings"`
 	Regressions []Regression `json:"regressions,omitempty"`
 	ModelChecks []ModelCheck `json:"model_checks,omitempty"`
-	Omitted     uint32       `json:"omitted,omitempty"`
+	// Checks are the outcomes of the repository's custom checks, in config
+	// order; empty in older records and without checks.
+	Checks  []Check `json:"checks,omitempty"`
+	Omitted uint32  `json:"omitted,omitempty"`
 	// Excluded lists the changed files the repository's review config left
 	// out of the review, with the glob that matched each; ExcludedNotListed
 	// counts the ones the review did not list.
@@ -452,6 +455,54 @@ type ModelCheck struct {
 	Path    string   `json:"path"`
 	Content string   `json:"content"`
 	Tests   []string `json:"tests"`
+}
+
+// Check is a custom check's outcome: its name, its mode (error or warning),
+// its status (passed, failed, inconclusive, could_not_evaluate or
+// not_applicable), the reason on one line, and the lines it cites as
+// "PATH:START-END", followed by " (removed)" for base lines of a removed
+// file. Blocking is set when it keeps CI from passing.
+type Check struct {
+	Name     string   `json:"name"`
+	Mode     string   `json:"mode"`
+	Status   string   `json:"status"`
+	Reason   string   `json:"reason,omitempty"`
+	Evidence []string `json:"evidence,omitempty"`
+	Blocking bool     `json:"blocking,omitempty"`
+}
+
+// checkStatuses is the order ChecksSummary counts the statuses in.
+var checkStatuses = []string{"passed", "failed", "inconclusive", "could_not_evaluate", "not_applicable"}
+
+// ChecksSummary counts checks by status, such as "3 passed, 1 failed".
+func ChecksSummary(checks []Check) string {
+	counts := map[string]int{}
+	for _, check := range checks {
+		counts[check.Status]++
+	}
+	var parts []string
+	for _, status := range checkStatuses {
+		if counts[status] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[status], strings.ReplaceAll(status, "_", " ")))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// CheckText words one check: name, mode, status, whether it blocks CI, the
+// reason and the lines it cites.
+func CheckText(check Check) string {
+	text := check.Name + " (" + check.Mode + "): " + strings.ReplaceAll(check.Status, "_", " ")
+	if check.Blocking {
+		text += ", blocks CI"
+	}
+	if check.Reason != "" {
+		text += "; " + check.Reason
+	}
+	if len(check.Evidence) > 0 {
+		text += " (" + strings.Join(check.Evidence, ", ") + ")"
+	}
+	return text
 }
 
 // The kinds of review, as ReviewRequest and Review name them.

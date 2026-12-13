@@ -25,6 +25,7 @@ import (
 	"github.com/georgejieh/da-yu/controlplane"
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
 	"github.com/georgejieh/da-yu/internal/evidence"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/webhook"
 )
 
@@ -184,7 +185,7 @@ func plannerBrokerBoundaryPrepare(t *testing.T, d *daemon) controlplane.ReviewRu
 		if !found {
 			t.Fatal("prepared source task missing")
 		}
-		value, err := d.artifactStore.Get(context.Background(), plan.Scope(), task.InputIdentity(), time.Now().UTC())
+		value, err := d.artifactStore.Get(context.Background(), plan.Scope(), task.InputIdentity(), wallclock.Now())
 		if err != nil || value.Validate() != nil || value.Kind() != artifact.KindTaskInput || value.Origin() != artifact.OriginHost || value.Classification() != artifact.ClassificationRestricted || value.Protection() != artifact.ProtectionProcessPrivate || value.Scope().Identity() != plan.Scope().Identity() || !value.CreatedAt().Equal(stored[0].Receipt().AcceptedAt()) || !value.ExpiresAt().Equal(value.CreatedAt().Add(24*time.Hour)) || !reflect.DeepEqual(value.Provenance(), []string{stored[0].Delivery().Identity()}) {
 			t.Fatal("prepared source input lost protected delivery binding")
 		}
@@ -206,7 +207,7 @@ func plannerBrokerBoundaryClaim(t *testing.T, d *daemon, plan controlplane.Revie
 	if !found {
 		t.Fatal("source task missing")
 	}
-	lease, claimed, err := coordinator.ClaimTask(context.Background(), plan, key, task.HandlerIdentity(), "planner-broker-boundary", time.Now().UTC())
+	lease, claimed, err := coordinator.ClaimTask(context.Background(), plan, key, task.HandlerIdentity(), "planner-broker-boundary", wallclock.Now())
 	if err != nil || !claimed {
 		t.Fatalf("claim actual prepared source task: %v", err)
 	}
@@ -246,7 +247,7 @@ func plannerBrokerBoundaryCheckPlan(t *testing.T, d *daemon, plan controlplane.R
 		if task.Kind() != controlplane.TaskAcquireSource || task.HandlerIdentity() != handlerIdentity {
 			t.Fatal("prepared source task does not bind the selected handler")
 		}
-		value, err := d.artifactStore.Get(context.Background(), plan.Scope(), task.InputIdentity(), time.Now().UTC())
+		value, err := d.artifactStore.Get(context.Background(), plan.Scope(), task.InputIdentity(), wallclock.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +266,7 @@ func plannerBrokerBoundaryCheckOutput(t *testing.T, d *daemon, request controlpl
 	if completion.Validate() != nil || completion.Status() != controlplane.TaskCompletionSucceeded {
 		t.Fatalf("actual prepared source completion: %s", completion.Failure())
 	}
-	now := time.Now().UTC()
+	now := wallclock.Now()
 	value, err := d.artifactStore.Get(context.Background(), request.Plan().Scope(), completion.OutputIdentity(), now)
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +386,7 @@ func TestPlannerBrokerBoundaryMountedPreparedSource(t *testing.T) {
 			completion := owner.handler.Execute(ctx, request)
 			cancel()
 			plannerBrokerBoundaryCheckOutput(t, d, request, completion, inputs[index])
-			if _, err := coordinator.CompleteTask(context.Background(), plan, request.Lease(), completion, time.Now().UTC()); err != nil {
+			if _, err := coordinator.CompleteTask(context.Background(), plan, request.Lease(), completion, wallclock.Now()); err != nil {
 				t.Fatal(err)
 			}
 		}

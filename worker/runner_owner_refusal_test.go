@@ -9,6 +9,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // ownerRefusalHandler settles its own context task within the lease.
@@ -30,7 +31,7 @@ func (h *ownerRefusalHandler) ExecuteAndSettle(ctx context.Context, request cont
 	if err != nil {
 		return err
 	}
-	_, err = h.coordinator.CompleteTask(ctx, h.plan, request.Lease(), completion, time.Now().UTC())
+	_, err = h.coordinator.CompleteTask(ctx, h.plan, request.Lease(), completion, wallclock.Now())
 	return err
 }
 
@@ -51,23 +52,23 @@ func ownerRefusalRunner(t *testing.T, settle func(controlplane.ReviewRunPlan, co
 	}
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
 	handler.coordinator, handler.plan = coordinator, plan
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	for _, prerequisite := range []controlplane.TaskDefinition{source, build} {
-		if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+		if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
-		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", time.Now().UTC())
+		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", wallclock.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
 		success, _ := controlplane.NewTaskSuccess(strings.Repeat("e", 64))
-		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, time.Now().UTC()); err != nil {
+		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	runner, err := New(&coordinatorControl{coordinator: coordinator, plan: plan}, catalog, Options{Scope: scope, PollInterval: time.Second, RenewalInterval: time.Second, ExecutionTimeout: 30 * time.Second})

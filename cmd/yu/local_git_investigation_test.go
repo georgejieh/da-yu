@@ -118,7 +118,7 @@ func (e *investigationEndpoint) serve(t *testing.T, w http.ResponseWriter, r *ht
 	if e.mode == "removed file" {
 		output = investigationRemovedFileResult(t, wire.Model, p)
 	} else if p.Task == "candidate_verification" {
-		if wire.Model != "model-b" || p.Version != 18 || len(p.Candidates) != 1 || p.GenerationContext == "" {
+		if wire.Model != "model-b" || p.Version != 19 || len(p.Candidates) != 1 || p.GenerationContext == "" {
 			t.Error("independent verifier lost candidate lineage")
 		}
 		ids := []string{}
@@ -310,7 +310,7 @@ func investigationRemovedFileResult(t *testing.T, model string, p investigationP
 		return map[string]any{}
 	}
 	if p.Task == "candidate_verification" {
-		if model != "model-b" || p.Version != 18 || len(p.Candidates) != 1 {
+		if model != "model-b" || p.Version != 19 || len(p.Candidates) != 1 {
 			t.Error("independent verifier lost the removed-file candidate")
 		}
 		return map[string]any{"schema_version": 1, "verdicts": []any{map[string]any{"candidate_id": p.Candidates[0].ID, "outcome": "verified", "severity": "high", "rationale": "The removed lines define Helper.", "evidence_ids": []string{gone.ID}}}}
@@ -427,13 +427,13 @@ func newInvestigationFixtureWithWindow(t *testing.T, mode string, cancel context
 	if err := os.WriteFile(f.policyPath, localModelJSON(t, policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	limits := map[string]any{"contract": "da-yu/investigation-policy", "schema_version": 1, "profile": "snapshot-read-v1", "max_model_turns": 5, "max_tool_calls": 3, "max_returned_bytes": 32768, "max_scanned_bytes": 65536, "max_files": 16, "max_lines_per_read": 20, "max_matches": 8, "max_result_bytes": 8192, "max_cost_micro_usd": 0, "timeout_milliseconds": 5000}
+	limits := map[string]any{"contract": "da-yu/investigation-policy", "schema_version": 1, "profile": "snapshot-read-v1", "max_model_turns": 5, "max_tool_calls": 3, "max_returned_bytes": 32768, "max_scanned_bytes": 65536, "max_files": 16, "max_lines_per_read": 20, "max_matches": 8, "max_result_bytes": 8192, "max_cost_micro_usd": 0, "timeout_milliseconds": 30000}
 	if costed {
 		limits["max_cost_micro_usd"] = 100000
 	}
 	path := filepath.Join(filepath.Dir(f.policyPath), "investigation.json")
 	f.args = append([]string{"local-git", "model-review"}, localGitChangeArgs(f.objects, evidence.RevisionAlgorithmSHA1, f.base, f.head)...)
-	f.args = append(f.args, "--tenant", "tenant-local", "--repository", "repository-local", "--route-inventory", f.inventoryPath, "--runtime-policy", f.policyPath, "--egress", "local-only", "--timeout", "5s", "--format", "json", "--investigation-policy", path)
+	f.args = append(f.args, "--tenant", "tenant-local", "--repository", "repository-local", "--route-inventory", f.inventoryPath, "--runtime-policy", f.policyPath, "--egress", "local-only", "--timeout", "30s", "--format", "json", "--investigation-policy", path)
 	return f, e, limits, path
 }
 func writeInvestigationPolicy(t *testing.T, path string, policy map[string]any) {
@@ -458,7 +458,6 @@ func TestLocalGitInvestigationReadsUnselectedSnapshotAndVerifies(t *testing.T) {
 	defer cancel()
 	f, endpoint, policy, path := newInvestigationFixture(t, "", cancel)
 	writeInvestigationPolicy(t, path, policy)
-	f.args = replaceLocalGitChangeValue(f.args, "--timeout", "30s")
 	var stdout, stderr bytes.Buffer
 	code := runWithContext(ctx, f.args, &stdout, &stderr)
 	if code == 2 {
@@ -571,7 +570,6 @@ func TestLocalGitInvestigationReviewsAChangeThatOnlyRemovesAFile(t *testing.T) {
 	defer cancel()
 	f, endpoint, policy, path := newInvestigationFixture(t, "removed file", cancel)
 	writeInvestigationPolicy(t, path, policy)
-	f.args = replaceLocalGitChangeValue(f.args, "--timeout", "30s")
 	var stdout, stderr bytes.Buffer
 	code := runWithContext(ctx, f.args, &stdout, &stderr)
 	var receipt localModelReceipt
@@ -593,7 +591,7 @@ func TestLocalGitInvestigationReviewsAChangeThatOnlyRemovesAFile(t *testing.T) {
 func TestLocalGitInvestigationRefusesUnsafeContinuation(t *testing.T) {
 	for _, mode := range []string{"unknown ref", "traversal", "absolute", "wrong snapshot", "unsupported", "oversized range", "extra field", "duplicate operation", "malformed", "unknown usage", "cancel", "turn limit", "byte limit", "call limit", "cumulative cost", "verifier cost"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			f, endpoint, policy, path := newInvestigationFixture(t, mode, cancel)
 			switch mode {
@@ -652,7 +650,6 @@ func investigationWindowRun(t *testing.T, window uint64) (int, []investigationCa
 	defer cancel()
 	f, endpoint, policy, path := newInvestigationFixtureWithWindow(t, "dense usage", cancel, window)
 	writeInvestigationPolicy(t, path, policy)
-	f.args = replaceLocalGitChangeValue(f.args, "--timeout", "30s")
 	var stdout, stderr bytes.Buffer
 	code := runWithContext(ctx, f.args, &stdout, &stderr)
 	var receipt struct {

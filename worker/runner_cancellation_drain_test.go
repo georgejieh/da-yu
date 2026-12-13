@@ -10,6 +10,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 type cancellationDrainHandler struct {
@@ -55,7 +56,7 @@ func TestRunnerCancellationWaitsForStartedHandlerCleanup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			state, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second))
+			state, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +124,7 @@ func TestRunnerCancellationWaitsForStartedHandlerCleanup(t *testing.T) {
 			}
 			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 			defer stop()
-			state, err = coordinator.CancelRun(cleanup, plan, time.Now().UTC())
+			state, err = coordinator.CancelRun(cleanup, plan, wallclock.Now())
 			if err != nil || state.Status() != controlplane.ReviewRunCanceled {
 				t.Fatal("drained run could not record terminal cancellation")
 			}
@@ -131,7 +132,7 @@ func TestRunnerCancellationWaitsForStartedHandlerCleanup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			replayed, changed, err := finalizer.ReconcileRun(cleanup, scope, time.Now().UTC())
+			replayed, changed, err := finalizer.ReconcileRun(cleanup, scope, wallclock.Now())
 			if err != nil || changed || replayed.HeadIdentity() != state.HeadIdentity() {
 				t.Fatal("finalizer changed terminal cancellation after drain")
 			}
@@ -161,7 +162,7 @@ func TestRepositorySupervisorPreservesCancellationDrainFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+			if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			supervisor, err := NewRepositorySupervisor(journal, catalog, RepositorySupervisorOptions{TenantID: "tenant-a", RepositoryIDs: []string{"repo-a"}, WorkerIdentity: "drain-worker", PollInterval: time.Second, RenewalInterval: 50 * time.Millisecond, ExecutionTimeout: 5 * time.Second, Clock: workerSystemClock{}})

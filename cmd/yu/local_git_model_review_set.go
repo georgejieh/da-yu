@@ -18,6 +18,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/runtimeconfig"
 )
@@ -475,6 +476,10 @@ type modelReviewSetWire struct {
 	// ModelWrittenChecks are the checker's kept tests, once for the set. Their
 	// finding identities are member findings, as contributors name them.
 	ModelWrittenChecks *localreview.ModelWrittenChecks `json:"model_written_checks,omitempty"`
+	// CustomChecks are the outcomes of the review config's checks, which the
+	// general member's checker answers; a failed error-mode check makes the
+	// set blocked.
+	CustomChecks []localreview.CustomCheck `json:"custom_checks,omitempty"`
 	// ReviewConfig says how the review used the repository's config file,
 	// when yu review ignored it or the change edits it.
 	ReviewConfig *localreview.ReviewConfig `json:"review_config,omitempty"`
@@ -604,7 +609,7 @@ func runLocalModelReviewSet(ctx, execution context.Context, options localModelRe
 			group.Add(1)
 			go func(slot int, specialist review.ContextSpecialist) {
 				defer group.Done()
-				memberExecution, cancel := context.WithTimeout(ctx, options.timeout)
+				memberExecution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 				defer cancel()
 				wave[slot], launched[slot] = runLocalModelReviewMember(ctx, memberExecution, options, inputs, specialist, false)
 				progress.memberDone(memberLabel(specialist))
@@ -634,18 +639,25 @@ func runLocalModelReviewSet(ctx, execution context.Context, options localModelRe
 			}
 		}
 	}
+	customChecks := evaluateCustomChecks(execution, options, inputs, &members[0], stderr)
 	var modelChecks *localreview.ModelWrittenChecks
 	if options.modelChecks {
 		// The set's merged findings in rank order decide which checks are
 		// asked for, at most review.MaxAuthoredChecks for the whole set.
 		ranked := buildModelReviewSet(selection, members, notLaunched, options, concurrency, sequentialReason).rankedGroups()
 		modelChecks = writeModelChecks(execution, options, inputs, members, ranked, stderr)
+	} else {
+		closeGeneralMember(execution, inputs, members)
 	}
 	progress.finish()
 	set := buildModelReviewSet(selection, members, notLaunched, options, concurrency, sequentialReason)
 	set.ModelWrittenChecks, set.ReviewConfig, set.DependencyAdvisories = modelChecks, reviewConfigOf(ctx), inputs.advisories
 	if regressions := localreview.NewCheckRegressions(inputs.checks); regressions != nil {
 		set.CheckRegressions, set.CI = regressions, "blocked"
+	}
+	set.CustomChecks = customChecks
+	if localreview.CustomChecksFailed(customChecks) {
+		set.CI = "blocked"
 	}
 	render := options.renderOptions()
 	if observe != nil {
@@ -681,6 +693,17 @@ func runLocalModelReviewSet(ctx, execution context.Context, options localModelRe
 	// The recheck runs in observe, so the spending lines follow it.
 	inputs.spending.finish()
 	return writeModelReviewSet(options.format, options.exitPolicy, render, set, stdout, stderr)
+}
+
+// closeGeneralMember closes the session the general member kept open for
+// the custom checks, when no model-written check needs it, so a session
+// that fails at its close fails the member before the set is built.
+func closeGeneralMember(execution context.Context, inputs localModelReviewInputs, members []localModelReviewMember) {
+	if members[0].open == nil {
+		return
+	}
+	closeMember(inputs, &members[0])
+	inputs.chatGPT.finish(execution)
 }
 
 // featuresUnavailableReason explains why no change features were read from the
@@ -1035,11 +1058,13 @@ func (f setFindingWire) contributorLabels() []string {
 //     refused member), 3 inconclusive (including an advisory set whose
 //     findings are all low severity or pre-existing), 1 error.
 //   - findings: 0 when every member completed, no merged finding is error
-//     severity (verified high/critical) and no check regression exists;
-//     otherwise the default code.
+//     severity (verified high/critical), no check regression exists and no
+//     error-mode custom check failed or went unevaluated; otherwise the
+//     default code.
 //   - strict: 0 only when every member completed as no_candidates (nothing
 //     proposed, or every proposal rejected), or with findings you all
-//     ignored, and no check regression exists.
+//     ignored, no check regression exists and no error-mode custom check
+//     failed or went unevaluated.
 //   - always-zero: 0 when the general review completed, even if a specialist
 //     member was refused or failed; when the general review did not complete,
 //     the default code (so a refused general review exits 4).
@@ -1060,11 +1085,11 @@ func (s modelReviewSetWire) exitCode(policy localreview.ExitPolicy) int {
 			return 0
 		}
 	case localreview.ExitPolicyFindings:
-		if s.Complete && !s.hasBlockingFinding() && !s.carried.High {
+		if s.Complete && !s.hasBlockingFinding() && !localreview.CustomChecksBlock(s.CustomChecks) && !s.carried.High {
 			return 0
 		}
 	case localreview.ExitPolicyStrict:
-		if s.Complete && (s.Status == "no_candidates" || s.onlyIgnored()) && s.CheckRegressions == nil && !s.carried.Any {
+		if s.Complete && (s.Status == "no_candidates" || s.onlyIgnored()) && s.CheckRegressions == nil && !localreview.CustomChecksBlock(s.CustomChecks) && !s.carried.Any {
 			return 0
 		}
 	}
@@ -1108,7 +1133,7 @@ func (s *modelReviewSetWire) ignore(keys, reasons map[string]string) {
 		walkthrough.Risk = walkthrough.Risk.ForReported(reported)
 		s.Walkthrough = &walkthrough
 	}
-	if s.Status == "findings" && s.CI == "blocked" && s.CheckRegressions == nil && !blocking {
+	if s.Status == "findings" && s.CI == "blocked" && s.CheckRegressions == nil && !localreview.CustomChecksFailed(s.CustomChecks) && !blocking {
 		s.CI = "inconclusive"
 	}
 }
@@ -1269,6 +1294,9 @@ func renderModelReviewSetText(set modelReviewSetWire, options localreview.Render
 	for _, line := range localreview.ModelWrittenChecksText(set.ModelWrittenChecks, set.findingName) {
 		buffer.WriteString(line)
 	}
+	for _, line := range localreview.CustomChecksText(set.CustomChecks) {
+		buffer.WriteString(line)
+	}
 	if options.Verbose {
 		writeModelReviewSetDetails(&buffer, set)
 	}
@@ -1411,6 +1439,9 @@ func renderModelReviewSetMarkdown(set modelReviewSetWire, options localreview.Re
 	if set.CheckRegressions != nil {
 		buffer.WriteString("\n" + localreview.CheckRegressionsMarkdown(set.CheckRegressions, set.Complete))
 	}
+	if len(set.CustomChecks) > 0 {
+		buffer.WriteString("\n" + localreview.CustomChecksMarkdown(set.CustomChecks))
+	}
 	if set.Walkthrough != nil {
 		buffer.WriteString("\n" + localreview.SetWalkthroughMarkdown(set.Walkthrough))
 	}
@@ -1456,7 +1487,7 @@ func encodeModelReviewSetSARIF(set modelReviewSetWire, keys map[string]string) (
 	report := localreview.Report{
 		Status: set.Status, CIDisposition: set.CI, RunStatus: set.runStatus, Failure: set.failure, Independence: set.independence,
 		Limitations: append([]string{}, set.Limitations...), HeadRevision: set.headRevision, Findings: []localreview.ReportFinding{}, Omissions: []localreview.ReportOmission{},
-		StyleAdvice: set.StyleAdvice, CheckRegressions: set.CheckRegressions,
+		StyleAdvice: set.StyleAdvice, CheckRegressions: set.CheckRegressions, CustomChecks: set.CustomChecks,
 	}
 	if set.Ignored != nil {
 		report.Ignored = append([]localreview.IgnoredFinding{}, set.Ignored.Findings...)
@@ -1499,6 +1530,8 @@ func encodeModelReviewSetSARIF(set modelReviewSetWire, keys map[string]string) (
 			coverage = " Source coverage counts are unavailable for this run."
 		}
 		log.Runs[0].Invocations[0].ToolExecutionNotifications = append([]sarifNotification{{Level: "error", Message: sarifMessage{Text: "One or more review set members did not complete (status=" + set.Status + "); the results list only verified findings from members that completed. This is not a clean result." + coverage + " Limitations: " + strings.Join(set.Limitations, ", ") + "."}}}, checkRegressionNotifications(set.CheckRegressions)...)
+		_, _, unevaluated := customCheckSARIFResults(set.CustomChecks)
+		log.Runs[0].Invocations[0].ToolExecutionNotifications = append(log.Runs[0].Invocations[0].ToolExecutionNotifications, unevaluated...)
 	}
 	encoded, err := json.Marshal(log)
 	if err != nil {

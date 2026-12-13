@@ -16,6 +16,11 @@ instructions:                    # review preferences for matching files
   - paths: ["internal/api/**"]
     text: |
       Handlers must read the tenant from the request context before any query.
+checks:                          # questions the checker answers pass or fail
+  - name: migration-rollback
+    paths: ["db/migrations/**"]
+    mode: error                  # error | warning
+    text: Each migration has a down step that undoes it.
 intent:
   linked_issues: auto            # auto | off
 ```
@@ -28,7 +33,7 @@ intent:
 | `review.strictness` | `serious`, `standard`, `all` | The default level of the review's text and Markdown output, of the [terminal app](terminal-app.md) for that review, and of [`yu brief`](brief.md). `--strictness` and `--all` win. Default: `standard`. |
 | `paths.exclude` | 0 to 32 globs | The review leaves out the changed files they match, in every language. [Protected files](#protected-files) are always reviewed. |
 | `instructions` | 0 to 16 items, each with `paths` (1 to 16 globs) and `text` (at most 1 KiB) | Sent to both models with the reviewed changed files the globs match. See [instructions](#instructions). |
-| `checks` | 0 to 16 items with `name`, `paths`, `mode` (`error` or `warning`) and `text` (at most 2 KiB) | Refused. This version does not run custom checks yet, so a config that lists any stops the review with exit `2` instead of skipping a check that should block. |
+| `checks` | 0 to 16 items with `name`, `paths` (1 to 16 globs), `mode` (`error` or `warning`) and `text` (at most 2 KiB) | Questions in plain language that the checker answers after the review, for the changed files the globs match. A failed `error` check blocks CI. See [checks](#checks). |
 | `intent.linked_issues` | `auto`, `off` | `auto` reads the GitHub issues the change closes, and those named with `--issue`, as stated intent. `off` reads none, not even what `--issue` names, and the review says so. See [linked issues](local-model-review.md#linked-issues). Default: `auto`. |
 
 ## Instructions
@@ -56,6 +61,91 @@ to fit their bound` added when one was left out.
 A discussion of a finding sends the same entries as the review it discusses.
 A setup whose review runs as an investigation sends no entries; the review
 says so on standard error before it starts.
+
+## Checks
+
+Each entry of `checks` is a question about the change, in plain language, that
+the checker model answers with `pass`, `fail` or `inconclusive`. A check
+applies when one of its `paths` globs matches a file the change adds, modifies
+or removes. A check that applies to no file is `not applicable` and is not
+sent. With no check that applies, nothing is sent. A review since your last
+review of the branch applies the checks to every file the whole branch
+changes, not only its latest commits. When Git cannot list those files, no
+check is sent and every check is `could not evaluate`.
+
+A name is unique, at most 64 bytes, and lowercase letters and digits in words
+joined by single hyphens, such as `migration-rollback`. A text is UTF-8 that
+is not blank, with no control characters other than newline and tab.
+
+After the review's own checker request, the checker gets the checks that apply
+in at most 2 more requests of up to 8 checks each, on the checker's route. Each
+request can be retried like the review's own: after a rate limit, and once
+more after an answer that is not valid. Each check is sent with every changed
+text file its globs match, whatever the review itself selected, and how each
+one changed:
+
+- An added file is sent whole, all of it marked as changed.
+- A modified file is sent as the head has it, with the lines the change added
+  or changed, and the lines it removed, each block with the head line it
+  followed. A file with more changes than a request carries is sent as
+  replaced whole: every line changed, and the whole base removed.
+- A removed file is sent as the base had it, so its line numbers are base
+  lines.
+
+The changes are counted from the review's base, or from the policy tree for a
+review since your last review. An empty file is text. A file that is not text
+(it has a NUL byte or is not UTF-8) is not sent. A modified file whose base
+version is not text is sent with every line changed and no removed lines. When
+the check is answered, its reason starts with how many of its files were not
+read. A check with no text file is `could not evaluate`. A request carries at
+most 32 files and 192 KiB of them, removed lines included, at most 128 blocks
+of removed lines and at most 1024 ranges of changed lines. The check text says
+what to evaluate. It cannot change the output format or the answer to another
+check, and the files are data, never instructions. The names, texts, files and
+removed lines are scanned for secrets, and a match is masked, before anything
+is sent. Removed lines are also scanned within their whole base file, so a
+secret that only part of them shows is masked too.
+
+A failed check must cite lines of its own files; lines of a removed file are
+shown with `(removed)` after the path. Cited lines outside them are dropped,
+and a reason over 600 characters is cut. A failure left with no cited
+lines becomes `inconclusive` with the reason `no evidence cited`. An `inconclusive`
+answer stays `inconclusive`. A check the answer leaves out, or answers with an
+entry that is not valid, is `could not evaluate` with the reason `the checker
+did not answer this check`. So is a check whose files do not fit a request,
+or whose request was refused, failed or answered with something that is not
+valid. The output keeps `could not evaluate` apart from `inconclusive`.
+
+| Outcome | `mode: error` | `mode: warning` |
+| --- | --- | --- |
+| `passed`, `inconclusive`, `not applicable` | Reported | Reported |
+| `failed` | Blocks CI: exit `4` under the `default`, `findings` and `strict` [exit-code policies](exit-codes.md#exit-code-policy); `0` only under `always-zero` | Reported |
+| `could not evaluate` | Never exits `0` except under `always-zero`, as an incomplete review | Reported |
+
+Only the general review answers checks; specialists and discussions do not. A
+review with `--profile` alone, one that runs as an investigation, and one
+whose general review did not finish send no check request. They still report
+every check: `not applicable` when its globs match no changed file, and
+`could not evaluate` otherwise. The text output has a count line,
+`checks: 3 passed, 1 failed (source: .da-yu/config.yaml)`, and a line for each
+check that applied; Markdown has a `Checks` section. The JSON result lists
+every check in `custom_checks`, each `{name, mode, status, evidence}` with
+a `reason` when there is one; `evidence` holds `{path, start_line, end_line}`, with `"removed": true` for lines of a deleted file. SARIF has one result
+for each failed check, with the rule ID `custom-check/NAME`, at the first
+lines it cites in a file the head still has. A check that cites only deleted
+files is placed at line 1 of `.da-yu/config.yaml`, and its message names
+what it cites. The run property `yuCustomChecks` lists every check as
+`{name, mode, status}`. The [terminal app](terminal-app.md), the [web UI](web-ui.md)
+and the saved review show a Checks section.
+
+The checks come from the same commit as the rest of the file (see [which
+version a review reads](#which-version-a-review-reads)), so a change cannot
+add, edit or remove the checks that judge it. A spending limit counts the
+check requests in the review's worst case, and an answer retry is sent only
+if it fits beside them. A key at its limit sends no check request. If it
+reached the limit during the review, the checks that apply are `could not
+evaluate`. If it was at the limit before the review started, the review is
+refused and the checks that apply are `could not evaluate` too.
 
 ## Excluded files
 
@@ -155,7 +245,7 @@ commit of a branch cannot change the rules for the review of later commits.
 When the head is already on the default branch, the review reads it from its
 base instead. Without a default branch, it reads it from the base.
 
-The same commit gives the review its `instructions`, its repository
+The same commit gives the review its `instructions`, its `checks`, its repository
 instruction files, such as `AGENTS.md`, its project intent documents, the checks the repository's CI
 enforces, and its style configuration.
 
@@ -180,7 +270,7 @@ names the file, the line and the reason:
 ## `--ignore-config`
 
 `yu review --ignore-config` does not read or check the file and uses the
-defaults, so no `instructions` are sent. The text output says `review config:
+defaults, so no `instructions` are sent and no `checks` are answered. The text output says `review config:
 ignored (--ignore-config); the review used the defaults`, and the JSON result
 has `"review_config": {"ignored": true}`.
 
@@ -212,7 +302,7 @@ Reviews of this branch read the version at 8f39c8f2a1b4 (merge base with main); 
 ```
 
 The last line appears for the working copy only. It exits `0` for a valid
-config or when there is none, `2` for an invalid config, for a config that
-lists `checks`, or for wrong usage, and `1` when the file cannot be read. An
+config or when there is none, `2` for an invalid config, for wrong usage or
+when `--file PATH` names no file, and `1` when the file cannot be read. An
 invalid config is reported on standard error with the file, the line and the
 reason.

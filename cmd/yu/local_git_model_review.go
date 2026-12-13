@@ -410,12 +410,14 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 	// result takes the ones that ran.
 	var checks *review.CheckRuns
 	var advisories *localreview.DependencyAdvisories
+	var customChecks []localreview.CustomCheck
 	unstarted := func(status string) int {
 		result, err := localreview.NewUnstartedSpecialistResult(status, options.objectStoreProfile, options.specialist)
 		if err != nil {
 			return 1
 		}
-		result = localreview.WithDependencyAdvisories(localreview.WithReviewConfig(localreview.WithCheckRegressions(result, checks), reviewConfigOf(ctx)), advisories)
+		result = localreview.WithCustomChecks(localreview.WithCheckRegressions(result, checks), customChecks)
+		result = localreview.WithDependencyAdvisories(localreview.WithReviewConfig(result, reviewConfigOf(ctx)), advisories)
 		result, render := observeModelResult(observe, result, runtimeconfig.RouteInventory{}, nil, options.renderOptions())
 		return writeLocalModelResultWithOptions(options.format, options.exitPolicy, render, result, stdout, stderr)
 	}
@@ -440,7 +442,7 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 			stdout, stderr = stopWriter{progress, stdout}, progressWriter{progress, stderr}
 		}
 	}
-	execution, cancel := context.WithTimeout(ctx, options.timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	inputs, status := prepareLocalModelReview(execution, &options, repository, base, head, stderr)
 	defer inputs.index.close()
@@ -454,12 +456,14 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 		return runLocalModelReviewSet(ctx, execution, options, inputs, status, stdout, stderr, observe)
 	}
 	if status != "" {
+		customChecks = evaluateCustomChecks(execution, options, inputs, &localModelReviewMember{}, stderr)
 		return unstarted(status)
 	}
 	member, ok := runLocalModelReviewMember(ctx, execution, options, inputs, options.specialist, false)
 	if !ok {
 		return 1
 	}
+	customChecks = evaluateCustomChecks(execution, options, inputs, &member, stderr)
 	var modelChecks *localreview.ModelWrittenChecks
 	if options.modelChecks {
 		// A review alone asks for checks as a review set does, for its
@@ -468,8 +472,13 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 		report, _ := member.result.Report()
 		modelChecks = writeModelChecks(execution, options, inputs, members, report.Ranked, stderr)
 		member = members[0]
+	} else if member.open != nil {
+		closeMember(inputs, &member)
+		inputs.chatGPT.finish(execution)
 	}
-	result := localreview.WithDependencyAdvisories(localreview.WithReviewConfig(localreview.WithModelWrittenChecks(localreview.WithCheckRegressions(member.result, checks), modelChecks), reviewConfigOf(ctx)), inputs.advisories)
+	result := localreview.WithCheckRegressions(member.result, checks)
+	result = localreview.WithCustomChecks(localreview.WithModelWrittenChecks(result, modelChecks), customChecks)
+	result = localreview.WithDependencyAdvisories(localreview.WithReviewConfig(result, reviewConfigOf(ctx)), inputs.advisories)
 	reviewProgressOf(ctx).finish()
 	if member.partialCheckout {
 		fmt.Fprintln(stderr, partialCheckoutHint)
@@ -501,6 +510,13 @@ type localModelReviewInputs struct {
 	// policy tree; nil without one.
 	pathFilters      []string
 	pathInstructions []review.PathInstruction
+	// customChecks are the checks of that review config; nil without any.
+	customChecks []localreview.CustomCheckConfig
+	// checkedFiles are the files those checks apply to, which Git lists: the
+	// files base..head adds, modifies or removes or, for a review since your
+	// last review, those the whole branch does since the policy tree. Nil
+	// without checks, or when Git could not list them.
+	checkedFiles []localreview.ChangedFile
 	// learnings are the enabled learnings yu review read from the review
 	// state; nil without any.
 	learnings []learning.Learning
@@ -541,7 +557,8 @@ type localModelReviewInputs struct {
 // prepareLocalModelReview loads protected configuration and resolves the source
 // before any session exists. A non-empty status is the unstarted result status.
 func prepareLocalModelReview(execution context.Context, options *localModelReviewOptions, repository evidence.RepositoryIdentity, base, head evidence.RevisionIdentity, stderr io.Writer) (localModelReviewInputs, string) {
-	inputs := localModelReviewInputs{repository: repository}
+	// An investigation answers no custom checks, but still reports them.
+	inputs := localModelReviewInputs{repository: repository, customChecks: reviewCustomChecksOf(execution)}
 	inventory, policy, err := runtimeconfig.LoadProtectedConfiguration(execution, options.inventory, options.policy)
 	if err != nil {
 		if execution.Err() != nil {
@@ -601,6 +618,15 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 			if inputs.policyTree, err = evidence.NewRevisionIdentity(evidence.RevisionKindGitCommit, evidence.RevisionAlgorithm(source.algorithm), policy); err != nil {
 				return inputs, "incomplete"
 			}
+		}
+		if len(inputs.customChecks) > 0 {
+			// A review since your last review checks the whole branch, as a
+			// review of the branch does.
+			from := source.base
+			if inputs.sinceLast {
+				from = policy
+			}
+			inputs.checkedFiles = customCheckFiles(execution, options.checkout, from, source.head)
 		}
 	}
 	inputs.base, inputs.head = base, head
@@ -663,8 +689,8 @@ type localModelReviewMember struct {
 	// could not carry.
 	styleConfigUnread int
 	// open, when set, is its review session kept open after a run that
-	// succeeded with findings, so that its checker can be asked for
-	// model-written checks once the invocation's findings are ranked;
+	// succeeded, so that its checker can be asked about custom checks and
+	// for model-written checks once the invocation's findings are ranked;
 	// closeMember closes it.
 	open *openMemberSession
 }
@@ -706,15 +732,22 @@ func closeMember(inputs localModelReviewInputs, member *localModelReviewMember) 
 	}
 }
 
-// keepsMemberOpen reports whether a member's session stays open after its
-// run for model-written checks: they were asked for, a test framework ran,
-// and the run succeeded with findings.
-func keepsMemberOpen(options localModelReviewOptions, inputs localModelReviewInputs, result localreview.Result, runErr error) bool {
-	if !options.modelChecks || inputs.checkFrameworks == nil || options.investigation != "" || runErr != nil {
+// keepsMemberOpen reports whether a member's session stays open after a run
+// that succeeded: for the review config's custom checks, which only the
+// general review answers, or for model-written checks, when they were asked
+// for, a test framework ran and the run has findings.
+func keepsMemberOpen(options localModelReviewOptions, inputs localModelReviewInputs, specialist review.ContextSpecialist, result localreview.Result, runErr error) bool {
+	if options.investigation != "" || runErr != nil {
 		return false
 	}
 	report, err := result.Report()
-	return err == nil && report.RunStatus == "succeeded" && len(report.Findings) > 0
+	if err != nil || report.RunStatus != "succeeded" {
+		return false
+	}
+	if len(inputs.customChecks) > 0 && specialist.IsZero() {
+		return true
+	}
+	return options.modelChecks && inputs.checkFrameworks != nil && len(report.Findings) > 0
 }
 
 // runLocalModelReviewMember runs one review session to a terminal result under
@@ -755,6 +788,10 @@ func runLocalModelReviewMember(ctx, execution context.Context, options localMode
 	if status != "" {
 		return unstarted(status)
 	}
+	// Only the general review answers the review config's custom checks.
+	if specialist.IsZero() && options.investigation == "" && len(inputs.customChecks) > 0 {
+		sessionOptions.CustomChecks = inputs.customChecks
+	}
 	name := ""
 	if options.specialists.active() {
 		name = memberLabel(specialist)
@@ -785,7 +822,7 @@ func runLocalModelReviewMember(ctx, execution context.Context, options localMode
 	}
 	member.result = result
 	member.open = &openMemberSession{session: session, prepared: prepared, runID: scope.ReviewRunID(), close: closeSession, runErr: runErr}
-	if keepsMemberOpen(options, inputs, result, runErr) {
+	if keepsMemberOpen(options, inputs, specialist, result, runErr) {
 		// The run's spend is recorded now, so the limit check of a later
 		// member counts it; its check requests are recorded when sent.
 		inputs.spending.record(scope.ReviewRunID(), result, session.SpendObservation())

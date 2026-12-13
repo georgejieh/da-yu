@@ -20,12 +20,17 @@ type ArtifactReader interface {
 	Get(context.Context, audit.ReviewScope, string, time.Time) (artifact.Artifact, error)
 }
 
-// PacketCandidate is assembled evidence, not authority to prepare or persist it.
+// PacketCandidate is assembled evidence, not authority to prepare or persist
+// it. It keeps the reader, lease and source snapshots it was read with, so
+// that the files its sources are scanned with are read under the same lease
+// when it is sanitized.
 type PacketCandidate struct {
 	value      artifact.Artifact
 	descriptor controlplane.ContextPacketDescriptor
 	packet     review.ContextPacket
 	snapshot   review.ReviewSnapshot
+	reads      leaseBoundReads
+	base, head artifact.Artifact
 }
 
 func (c PacketCandidate) Artifact() artifact.Artifact     { return c.value }
@@ -78,7 +83,8 @@ func BuildSanitizedPacketCandidate(ctx context.Context, candidate PacketCandidat
 	if err != nil || !bytes.Equal(raw.Payload(), candidate.value.Payload()) {
 		return SanitizedPacketCandidate{}, ErrPacketAuthority
 	}
-	request, receipt, err := sanitizer.SanitizeGeneration(ctx, raw, candidate.value.Scope().Identity())
+	files := modelhandler.SnapshotSanitizationFiles(candidate.reads, candidate.value.Scope(), candidate.base, candidate.head, at)
+	request, receipt, err := sanitizer.SanitizeGeneration(ctx, raw, candidate.value.Scope().Identity(), files)
 	if err != nil || ctx.Err() != nil {
 		return SanitizedPacketCandidate{}, ErrPacketAuthority
 	}
@@ -182,5 +188,6 @@ func BuildPacketCandidate(ctx context.Context, reader ArtifactReader, request co
 	if !validDigest(descriptor.SnapshotIdentity) {
 		return PacketCandidate{}, ErrPacketAuthority
 	}
-	return PacketCandidate{value: value, descriptor: descriptor, packet: built.packet, snapshot: built.snapshotValue}, nil
+	reads := leaseBoundReads{Store: readOnlyPacketStore{reader: reader}, clock: clock, lease: request.Lease()}
+	return PacketCandidate{value: value, descriptor: descriptor, packet: built.packet, snapshot: built.snapshotValue, reads: reads, base: built.base, head: built.head}, nil
 }

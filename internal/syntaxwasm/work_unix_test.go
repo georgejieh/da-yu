@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix && !linux
 
 package syntaxwasm
 
@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// processWork is the CPU time in nanoseconds that all of the process's
-// threads have used. Unlike wall-clock time it does not grow while the
-// process waits for a CPU on a loaded machine.
-func processWork(t testing.TB) uint64 {
+// cpuWork is the CPU time in nanoseconds that all of the process's threads
+// have used. Unlike wall-clock time it does not grow while the process waits
+// for a CPU on a loaded machine.
+func cpuWork(t testing.TB) uint64 {
 	var usage syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
 		t.Fatal(err)

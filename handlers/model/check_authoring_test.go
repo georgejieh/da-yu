@@ -86,7 +86,7 @@ func writeChecksAfterVerificationOn(t *testing.T, authorizer *checkAuthorizer, a
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
 	rawVerificationRequest, _ := verificationContext.ProviderRequest()
 	sanitizer := testsupport.NewCleanVerificationSanitizer()
-	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity())
+	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

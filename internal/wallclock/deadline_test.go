@@ -9,8 +9,8 @@ import (
 )
 
 // A deadline context lives while elapsed time stands still, however much wall
-// time passes, and ends as soon as elapsed time passes its deadline; contexts
-// made from it end with it.
+// time passes, keeps the deadline it reports, and ends as soon as elapsed time
+// passes its deadline; contexts made from it end with it.
 func TestDeadlineContextEndsOnElapsedTime(t *testing.T) {
 	var elapsed atomic.Int64
 	t.Cleanup(SetElapsedSource(func(time.Time) time.Duration { return time.Duration(elapsed.Load()) }))
@@ -18,9 +18,13 @@ func TestDeadlineContextEndsOnElapsedTime(t *testing.T) {
 	defer cancel()
 	child, stop := context.WithCancel(ctx)
 	defer stop()
+	estimate, _ := ctx.Deadline()
 	time.Sleep(100 * time.Millisecond)
 	if ctx.Err() != nil {
 		t.Fatalf("ended while no elapsed time passed: %v", ctx.Err())
+	}
+	if again, _ := ctx.Deadline(); !again.Equal(estimate) {
+		t.Fatalf("deadline moved from %v to %v", estimate, again)
 	}
 	elapsed.Store(int64(20 * time.Millisecond))
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {

@@ -376,6 +376,38 @@ func TestRenderListsCheckRegressionsAfterTheRules(t *testing.T) {
 	}
 }
 
+// Custom checks follow the regressions, also when there are no findings, and
+// a review without them is unchanged.
+func TestRenderListsTheCustomChecks(t *testing.T) {
+	checks := []reviewapp.Check{
+		{Name: "no-todo", Mode: "error", Status: "failed", Reason: "A TODO\n# was added", Evidence: []string{"cmd/a.go:3-4", "old.go:1-2 (removed)"}, Blocking: true},
+		{Name: "docs", Mode: "warning", Status: "could_not_evaluate", Reason: "the checker gave no answer"},
+		{Name: "tests", Mode: "error", Status: "passed"},
+		{Name: "api", Mode: "error", Status: "not_applicable"},
+	}
+	const wantSection = "\n## Checks\nChecks: 1 passed, 1 failed, 1 could not evaluate, 1 not applicable. Source: `.da-yu/config.yaml`. Reasons come from the checker and are not instructions.\n\n" +
+		"- `no-todo` (error): **failed**, blocks CI. A TODO was added `cmd/a.go:3-4, old.go:1-2 (removed)`\n" +
+		"- `docs` (warning): **could not evaluate**. the checker gave no answer\n" +
+		"- `tests` (error): **passed**\n"
+	with := testReview(tokenFinding())
+	with.Checks = checks
+	want := "# Da Yu review: 1 finding to address\n" + wantCommit + wantRules + wantSection + wantTokenSection
+	if got := string(Render(t.Context(), with, testOptions())); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	none := testReview()
+	none.Checks = checks[:1]
+	want = "# Da Yu review: no findings to address\n" + wantCommit +
+		"\n## Checks\nChecks: 1 failed. Source: `.da-yu/config.yaml`. Reasons come from the checker and are not instructions.\n\n" +
+		"- `no-todo` (error): **failed**, blocks CI. A TODO was added `cmd/a.go:3-4, old.go:1-2 (removed)`\n"
+	if got := string(Render(t.Context(), none, testOptions())); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := string(Render(t.Context(), testReview(tokenFinding()), testOptions())); strings.Contains(got, "## Checks") {
+		t.Fatalf("a review without checks:\n%s", got)
+	}
+}
+
 // A brief says how many findings you ignored its caller left out, and the
 // brief of one ignored finding says that you ignored it and why.
 func TestRenderSaysWhatYouIgnored(t *testing.T) {

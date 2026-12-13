@@ -163,7 +163,7 @@ func TestGenerateUnifiedFileDiffEnforcesPrivateBudgets(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			patch, err := generateUnifiedFileDiff("file", base, head, test.limits)
+			patch, _, err := generateUnifiedFileDiff("file", base, head, test.limits)
 			if !errors.Is(err, UnifiedDiffGenerationResourceLimit) || patch != nil {
 				t.Fatalf("generateUnifiedFileDiff() = (%q, %v)", patch, err)
 			}

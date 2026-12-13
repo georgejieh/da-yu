@@ -47,7 +47,15 @@ type generatedMyersTraceRow struct {
 
 // GenerateUnifiedFileDiff builds one canonical bounded modified-file patch.
 func GenerateUnifiedFileDiff(path string, baseContent, headContent []byte) ([]byte, error) {
-	return generateUnifiedFileDiff(path, baseContent, headContent, standardUnifiedDiffGenerationLimits())
+	patch, _, err := generateUnifiedFileDiff(path, baseContent, headContent, standardUnifiedDiffGenerationLimits())
+	return patch, err
+}
+
+// GenerateUnifiedFileLineMap is the line map of the patch
+// GenerateUnifiedFileDiff builds, without parsing the patch again.
+func GenerateUnifiedFileLineMap(path string, baseContent, headContent []byte) (LineMap, error) {
+	_, lineMap, err := generateUnifiedFileDiff(path, baseContent, headContent, standardUnifiedDiffGenerationLimits())
+	return lineMap, err
 }
 
 func standardUnifiedDiffGenerationLimits() unifiedDiffGenerationLimits {
@@ -62,44 +70,45 @@ func standardUnifiedDiffGenerationLimits() unifiedDiffGenerationLimits {
 	}
 }
 
-func generateUnifiedFileDiff(path string, baseContent, headContent []byte, limits unifiedDiffGenerationLimits) ([]byte, error) {
+func generateUnifiedFileDiff(path string, baseContent, headContent []byte, limits unifiedDiffGenerationLimits) ([]byte, LineMap, error) {
 	if err := validateUnifiedDiffGenerationLimits(limits); err != nil {
-		return nil, err
+		return nil, LineMap{}, err
 	}
 	if len(path) > maxUnifiedDiffPathBytes || validateSourcePath(path) != nil {
-		return nil, UnifiedDiffGenerationUnsupportedContent
+		return nil, LineMap{}, UnifiedDiffGenerationUnsupportedContent
 	}
 	if len(baseContent) > limits.maxContentBytes || len(headContent) > limits.maxContentBytes {
-		return nil, UnifiedDiffGenerationResourceLimit
+		return nil, LineMap{}, UnifiedDiffGenerationResourceLimit
 	}
 	if bytes.IndexByte(baseContent, 0) >= 0 || bytes.IndexByte(headContent, 0) >= 0 {
-		return nil, UnifiedDiffGenerationUnsupportedContent
+		return nil, LineMap{}, UnifiedDiffGenerationUnsupportedContent
 	}
 	if bytes.Equal(baseContent, headContent) {
-		return nil, UnifiedDiffGenerationNoChange
+		return nil, LineMap{}, UnifiedDiffGenerationNoChange
 	}
 	baseBytes := append([]byte(nil), baseContent...)
 	headBytes := append([]byte(nil), headContent...)
 	base, err := newUnifiedContent(baseBytes)
 	if err != nil || len(base.lines) > limits.maxLines {
-		return nil, UnifiedDiffGenerationResourceLimit
+		return nil, LineMap{}, UnifiedDiffGenerationResourceLimit
 	}
 	head, err := newUnifiedContent(headBytes)
 	if err != nil || len(head.lines) > limits.maxLines {
-		return nil, UnifiedDiffGenerationResourceLimit
+		return nil, LineMap{}, UnifiedDiffGenerationResourceLimit
 	}
 	operations, err := buildGeneratedMyersOperations(base, head, limits)
 	if err != nil {
-		return nil, err
+		return nil, LineMap{}, err
 	}
 	patch, err := renderGeneratedUnifiedDiff(path, base, head, operations, limits)
 	if err != nil {
-		return nil, err
+		return nil, LineMap{}, err
 	}
-	if _, _, err := ParseUnifiedFileDiff(path, baseBytes, headBytes, patch); err != nil {
-		return nil, fmt.Errorf("generated unified diff failed validation: %w", err)
+	_, lineMap, err := ParseUnifiedFileDiff(path, baseBytes, headBytes, patch)
+	if err != nil {
+		return nil, LineMap{}, fmt.Errorf("generated unified diff failed validation: %w", err)
 	}
-	return patch, nil
+	return patch, lineMap, nil
 }
 
 func validateUnifiedDiffGenerationLimits(limits unifiedDiffGenerationLimits) error {

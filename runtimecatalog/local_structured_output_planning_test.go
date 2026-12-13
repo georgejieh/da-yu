@@ -124,7 +124,7 @@ func TestLocalStructuredOutputVerificationPlanningReservesTheSchemaFraming(t *te
 		t.Fatal(err)
 	}
 	request, rawVerification := readableModelRequests(t, scope)
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerification, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerification, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

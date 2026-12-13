@@ -26,13 +26,18 @@ func WithTimeout(parent context.Context, span time.Duration) (context.Context, c
 // context.DeadlineExceeded as its error. It checks d whenever the time left
 // would have run out on Go's timers, which on Windows count time asleep.
 func WithDeadline(parent context.Context, d Deadline) (context.Context, context.CancelFunc) {
-	c := &deadlineContext{Context: parent, deadline: d, done: make(chan struct{})}
+	now := time.Now()
+	left := time.Duration(d) - Elapsed(now)
+	wall := now.Add(left).Round(0)
+	if earlier, ok := parent.Deadline(); ok && earlier.Before(wall) {
+		wall = earlier
+	}
+	c := &deadlineContext{Context: parent, deadline: d, wall: wall, done: make(chan struct{})}
 	cancel := func() { c.end(context.Canceled) }
 	if err := parent.Err(); err != nil {
 		c.end(err)
 		return c, cancel
 	}
-	left := d.Left()
 	if left <= 0 {
 		c.end(context.DeadlineExceeded)
 		return c, cancel
@@ -63,20 +68,17 @@ func WithDeadline(parent context.Context, d Deadline) (context.Context, context.
 type deadlineContext struct {
 	context.Context
 	deadline Deadline
+	wall     time.Time
 	done     chan struct{}
 	mu       sync.Mutex
 	err      error
 }
 
-// Deadline is the earlier of the parent's deadline and the wall-clock time at
-// which the deadline passes if the wall clock keeps pace with elapsed time.
-func (c *deadlineContext) Deadline() (time.Time, bool) {
-	at := time.Now().Add(c.deadline.Left())
-	if parent, ok := c.Context.Deadline(); ok && parent.Before(at) {
-		return parent, true
-	}
-	return at, true
-}
+// Deadline is an estimate for callers that need a wall time, taken when the
+// context was made: the earlier of the parent's deadline and the time the
+// deadline passes if the wall clock keeps pace with elapsed time. The context
+// itself ends on elapsed time.
+func (c *deadlineContext) Deadline() (time.Time, bool) { return c.wall, true }
 
 func (c *deadlineContext) Done() <-chan struct{} { return c.done }
 

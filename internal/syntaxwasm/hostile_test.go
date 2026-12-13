@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -266,9 +267,10 @@ func TestVeryLongLines(t *testing.T) {
 
 // TestWideInputsScaleLinearly checks that the host's work after the guest
 // call grows in proportion to the number of records. It compares the
-// cheapest of three runs at n and at 4n units, in CPU work rather than wall
-// time, which other load on the machine stretches: linear work costs about
-// four times as much, quadratic work sixteen times.
+// cheapest of three alternating runs at n and at 4n units, in the test
+// thread's CPU work rather than wall time, which other load on the machine
+// stretches: linear work costs about four times as much, quadratic work
+// sixteen times.
 func TestWideInputsScaleLinearly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("measures the host's work over large inputs")
@@ -277,9 +279,12 @@ func TestWideInputsScaleLinearly(t *testing.T) {
 	limits.FileDeadline = 10 * time.Minute
 	a := newTestAnalyzer(t, Config{Limits: limits})
 	const n = 2500
+	// The host work runs on this goroutine, so on its locked thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	for extension, input := range hostileInputs {
 		path := "wide." + extension
-		cost := func(units int) uint64 {
+		run := func(units int) func() uint64 {
 			content := []byte(input.wide(units))
 			language, _ := syntaxanalysis.LanguageForPath(path)
 			source, err := syntaxanalysis.NewSource(path, language, content)
@@ -291,26 +296,35 @@ func TestWideInputsScaleLinearly(t *testing.T) {
 			if fail != nil {
 				t.Fatalf("%s: %+v", path, fail)
 			}
+			// Embedded code runs in the guest on another thread, which the measure would miss.
+			if len(p.embedded) != 0 {
+				t.Fatalf("%s: has embedded code", path)
+			}
 			raw := p.raw
-			best := uint64(math.MaxUint64)
-			for range 3 {
+			return func() uint64 {
 				copied := raw
 				copied.Definitions = append([]syntaxanalysis.RawDefinition(nil), raw.Definitions...)
 				copied.References = append([]syntaxanalysis.RawReference(nil), raw.References...)
 				copied.Imports = append([]syntaxanalysis.RawImport(nil), raw.Imports...)
 				// Collection owed for earlier allocations would otherwise count as this run's work.
 				runtime.GC()
-				started := processWork(t)
+				percent := debug.SetGCPercent(-1)
+				started := cpuWork(t)
 				analysis, err := a.finishFile(context.Background(), source, entry, content, copied, p.embedded, time.Now().Add(time.Minute))
-				elapsed := processWork(t) - started
+				elapsed := cpuWork(t) - started
+				debug.SetGCPercent(percent)
 				if err != nil || hasGap(analysis, syntaxanalysis.GapAnalysisFailed) || hasGap(analysis, syntaxanalysis.GapDeadlineExceeded) {
 					t.Fatalf("%s: %v %+v", path, err, analysis.Gaps)
 				}
-				best = min(best, elapsed)
+				return elapsed
 			}
-			return best
 		}
-		small, large := cost(n), cost(4*n)
+		smallRun, largeRun := run(n), run(4*n)
+		small, large := uint64(math.MaxUint64), uint64(math.MaxUint64)
+		for range 3 {
+			small = min(small, smallRun())
+			large = min(large, largeRun())
+		}
 		if ratio := float64(large) / float64(max(small, 1)); ratio > 10 {
 			t.Errorf("%s: work %d for %d units, %d for %d", path, small, n, large, 4*n)
 		}

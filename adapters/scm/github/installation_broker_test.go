@@ -404,3 +404,15 @@ func TestInstallationBrokerBindsAuthenticatedIssuance(t *testing.T) {
 		})
 	}
 }
+
+func TestSystemBrokerClockSamplesNeverMismatch(t *testing.T) {
+	b := &InstallationTokenBroker{installationBrokerState: &installationBrokerState{mu: new(sync.Mutex), clock: SystemBrokerClock{}}}
+	for range 10000 {
+		if _, err := b.sampleClock(); err != nil {
+			t.Fatalf("system clock sample: %v", err)
+		}
+	}
+	if at := (SystemBrokerClock{}).Now(); at != at.Round(0) || at.Location() != time.UTC {
+		t.Fatalf("system clock reading %s carries a monotonic reading or zone", at)
+	}
+}

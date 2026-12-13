@@ -73,7 +73,7 @@ func TestRuntimeGenerationPinDoesNotPinIndependentVerifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	request, rawVerificationRequest := readableModelRequests(t, scope)
-	sanitizedVerification, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerificationRequest, scope.Identity())
+	sanitizedVerification, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerificationRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestExplicitVerifierGrantDoesNotFallBackToAnotherEligibleRoute(t *testing.T
 	}
 	scope, _ := audit.NewReviewScope("tenant-a", "repo-a", "run-exact-verifier")
 	request, rawVerificationRequest := readableModelRequests(t, scope)
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerificationRequest, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(ctx, rawVerificationRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

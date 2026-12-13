@@ -80,11 +80,14 @@ type remoteModelTransport struct {
 	invalidDiscussions int
 	discussionStatuses []int
 	discussionHook     func()
-	mu                 sync.Mutex
-	requests           []string                     // "task:model"
-	providers          []map[string]json.RawMessage // each request's provider object, nil when absent
-	payloads           []string                     // each request's user message, as sent
-	reasoning          []string                     // each request as "model REASONING", REASONING empty when absent
+	// customCheckStatus is the status every custom check is answered with,
+	// "pass" when empty; a fail cites line 1 of the check's first source.
+	customCheckStatus string
+	mu                sync.Mutex
+	requests          []string                     // "task:model"
+	providers         []map[string]json.RawMessage // each request's provider object, nil when absent
+	payloads          []string                     // each request's user message, as sent
+	reasoning         []string                     // each request as "model REASONING", REASONING empty when absent
 }
 
 func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -161,7 +164,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			caller = source
 		}
 	}
-	if (changed.ID == "" || caller.ID == "") && !r.otherFiles {
+	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" {
 		return nil, errors.New("remote request omitted changed code or caller")
 	}
 	evidenceIDs := []string{changed.ID, caller.ID}
@@ -201,6 +204,29 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			outcome, severity = r.discussionOutcome, "none"
 		}
 		output = map[string]any{"schema_version": 1, "verdicts": []any{map[string]any{"candidate_id": packet.Candidates[0].ID, "outcome": outcome, "severity": severity, "rationale": "The cited caller passes zero to the unguarded integer division.", "evidence_ids": evidenceIDs}}, "answer": remoteDiscussionAnswer}
+	case "custom_checks":
+		var asked struct {
+			Checks []struct {
+				Name      string   `json:"name"`
+				SourceIDs []string `json:"source_ids"`
+			} `json:"checks"`
+		}
+		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil || json.Unmarshal(payload, &asked) != nil {
+			return nil, errors.New("invalid custom checks request")
+		}
+		status := r.customCheckStatus
+		if status == "" {
+			status = "pass"
+		}
+		checks := []any{}
+		for _, check := range asked.Checks {
+			evidence := []any{}
+			if status == "fail" {
+				evidence = append(evidence, map[string]any{"source_id": check.SourceIDs[0], "start_line": 1, "end_line": 1})
+			}
+			checks = append(checks, map[string]any{"name": check.Name, "status": status, "reason": "The migration has no down step.", "evidence": evidence})
+		}
+		output = map[string]any{"schema_version": 1, "checks": checks}
 	default:
 		return nil, errors.New("unexpected task")
 	}

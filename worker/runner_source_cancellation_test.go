@@ -13,6 +13,7 @@ import (
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/scm"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 type cancelingSourceAdapter struct {
@@ -62,7 +63,7 @@ func TestForegroundRunnerPropagatesCallerCancellationThroughSourceHandler(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC()
+	at := wallclock.Now()
 	inputArtifact, err := sourcehandler.NewInputArtifact(scope, input, artifact.ClassificationConfidential, artifact.ProtectionProcessPrivate, []string{strings.Repeat("a", 64)}, at, at.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestForegroundRunnerPropagatesCallerCancellationThroughSourceHandler(t *tes
 	default:
 		t.Fatal("source adapter did not drain")
 	}
-	state, err := coordinator.CancelRun(wait, plan, time.Now().UTC())
+	state, err := coordinator.CancelRun(wait, plan, wallclock.Now())
 	if err != nil || state.Status() != controlplane.ReviewRunCanceled {
 		t.Fatal("source cancellation did not finalize local state")
 	}

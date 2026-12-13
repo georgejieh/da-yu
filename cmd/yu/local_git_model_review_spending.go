@@ -56,6 +56,10 @@ type reviewSpending struct {
 	// review.MaxAuthoredChecks, once for the invocation, a review set
 	// included; zero without --model-checks.
 	checks uint64
+	// customChecks is the most the custom check requests may cost: the
+	// per-request bound for each request the review config's checks may
+	// need, once for the invocation; zero without checks.
+	customChecks uint64
 	// recheck is the most the recheck of a review since your last review of
 	// the branch may cost: the per-request bound of its one request; zero for
 	// any other review.
@@ -149,7 +153,11 @@ func newReviewSpending(inputs localModelReviewInputs, options localModelReviewOp
 	if inputs.sinceLast && options.investigation == "" {
 		recheck = bound
 	}
-	s := &reviewSpending{scopes: scopes, models: models, planModels: planModels, policy: inputs.policy.Identity(), worst: worst, checks: checks, recheck: recheck, runs: invocationRuns(options), text: options.format == "text", stderr: stderr, shown: map[spending.Scope]bool{}}
+	customChecks := uint64(0)
+	if len(inputs.customChecks) > 0 && answersCustomChecks(options) {
+		customChecks = timesRuns(bound, customCheckRequests(len(inputs.customChecks)))
+	}
+	s := &reviewSpending{scopes: scopes, models: models, planModels: planModels, policy: inputs.policy.Identity(), worst: worst, checks: checks, customChecks: customChecks, recheck: recheck, runs: invocationRuns(options), text: options.format == "text", stderr: stderr, shown: map[spending.Scope]bool{}}
 	dir, err := spending.DefaultDirectory(os.Getenv)
 	if err == nil {
 		s.store, err = spending.NewStore(dir)
@@ -214,6 +222,9 @@ func (s *reviewSpending) refuse() bool {
 			if s.checks > 0 {
 				lines = append(lines, fmt.Sprintf("That counts up to %d model-written check requests too, up to %s together.", review.MaxAuthoredChecks, spending.FormatUSD(s.checks)))
 			}
+			if s.customChecks > 0 {
+				lines = append(lines, fmt.Sprintf("That counts the custom check requests too, up to %s.", spending.FormatUSD(s.customChecks)))
+			}
 			if s.recheck > 0 {
 				lines = append(lines, fmt.Sprintf("That counts the checker's second look at earlier findings too, up to %s.", spending.FormatUSD(s.recheck)))
 			}
@@ -260,18 +271,19 @@ func (s *reviewSpending) allowAnswerRetry(reserved uint64) bool {
 }
 
 // invocationWorst is the most the invocation may cost: every review run it
-// may start, its model-written check requests and its recheck, saturating.
+// may start, its model-written check requests, its custom check requests and
+// its recheck, saturating.
 func (s *reviewSpending) invocationWorst() uint64 {
 	worst := timesRuns(s.worst, s.runs)
-	for _, add := range []uint64{s.checks, s.recheck} {
+	for _, add := range []uint64{s.checks, s.customChecks, s.recheck} {
 		worst = min(worst, ^uint64(0)-add) + add
 	}
 	return worst
 }
 
 // limitReached reports whether a limited key is at or over its limit, or its
-// limit cannot be read. Model-written check requests are then not sent, as a
-// run is not started.
+// limit cannot be read. Model-written and custom check requests are then not
+// sent, as a run is not started.
 func (s *reviewSpending) limitReached() bool {
 	if s == nil || s.store == nil {
 		return false

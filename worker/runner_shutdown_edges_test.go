@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func TestRunnerNotificationCancellationPreservesIndependentFault(t *testing.T) {
 	task, _ := controlplane.NewTaskDefinition("source", controlplane.TaskAcquireSource, strings.Repeat("a", 64), handler.identity, nil, 1, 100, 1000, true)
 	plan, _ := controlplane.NewReviewRunPlan(scope, strings.Repeat("b", 64), strings.Repeat("c", 64), controlplane.ReviewRunAdvisory, []controlplane.TaskDefinition{task})
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -72,7 +73,7 @@ func TestRunnerRefusesPlanAccessWhilePreviousHandlerLives(t *testing.T) {
 	catalog, _ := controlplane.NewTaskHandlerCatalog([]controlplane.TaskHandler{source, build})
 	plan := twoTaskPlan(t, scope)
 	_, coordinator := supervisorFixture(t, journal, []controlplane.TaskHandler{source, build}, plan)
-	if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	control, err := NewLocalControl(journal, workerSystemClock{}, "runner-reentry")
@@ -165,22 +166,22 @@ func TestRunnerPreservesOwnerSettlementFaultDuringCancellationDrain(t *testing.T
 		t.Fatal(err)
 	}
 	coordinator, _ := controlplane.NewCoordinator(controlplane.NewMemoryRunJournal())
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, prerequisite := range []controlplane.TaskDefinition{source, build} {
-		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", time.Now().UTC())
+		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", wallclock.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
 		success, _ := controlplane.NewTaskSuccess(strings.Repeat("e", 64))
-		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, time.Now().UTC()); err != nil {
+		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+		if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -211,22 +212,22 @@ func TestRepositorySupervisorRetainsLateOwnerFaultAfterDrain(t *testing.T) {
 	}
 	journal := controlplane.NewMemoryRunJournal()
 	coordinator, _ := controlplane.NewCoordinator(journal)
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, prerequisite := range []controlplane.TaskDefinition{source, build} {
-		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", time.Now().UTC())
+		lease, _, err := coordinator.ClaimTask(context.Background(), plan, prerequisite.Key(), prerequisite.HandlerIdentity(), "fixture-worker", wallclock.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
 		success, _ := controlplane.NewTaskSuccess(strings.Repeat("e", 64))
-		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, time.Now().UTC()); err != nil {
+		if _, err := coordinator.CompleteTask(context.Background(), plan, lease, success, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+		if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}

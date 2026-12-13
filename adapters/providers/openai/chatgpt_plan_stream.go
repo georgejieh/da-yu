@@ -98,7 +98,7 @@ func (a *Adapter) planResult(ctx context.Context, response *http.Response, route
 	switch {
 	case errors.Is(err, errPlanOutputCapped):
 		return streamFailure(chatgpt.FailureOutputCapped, gateway.RouteFailureOutputExhausted)
-	case errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, io.ErrUnexpectedEOF) && ctx.Err() == nil:
 		return streamFailure(chatgpt.FailureInterrupted, gateway.RouteFailureTransport)
 	case errors.As(err, &malformed):
 		return rejected(malformed.rejection)

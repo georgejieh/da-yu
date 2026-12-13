@@ -40,11 +40,19 @@ import (
 // authoring request's sources are scanned as the context's sources are, and
 // its finding's title, claim and path as a candidate's; its test object,
 // severity, source IDs, line numbers, authorities and identities are
-// host-derived.
+// host-derived. A custom checks request's sources are scanned as the
+// context's sources are, each removed_lines text as source content, and each
+// check's name and text as custom_check_text; its source IDs, changes, line
+// numbers, authorities and identities are host-derived. A custom checks
+// source's base, rebuilt from its content and removed_lines, is scanned too
+// but not sent: a secret found in it is masked in the removed_lines text it
+// overlaps. Every other request's sources are scanned the same way with the
+// files they are read from (see SanitizationFiles).
 const (
 	generationSanitizableWireShapeIdentity     = "d78a1ffe3157a8b4ca8be13a19a7344be59c5f30223cd36b1d879204ebd1379a"
 	verificationSanitizableWireShapeIdentity   = "79e3d22ac9712d2a5439e1852d50d4b78bcdf7dde60f9d63799f75c1736c797b"
 	checkAuthoringSanitizableWireShapeIdentity = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
+	customChecksSanitizableWireShapeIdentity   = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
 )
 
 func wireShapeIdentity(root reflect.Type) string {
@@ -77,6 +85,9 @@ func verificationWireShapeIdentity() string {
 func checkAuthoringWireShapeIdentity() string {
 	return wireShapeIdentity(reflect.TypeOf(checkAuthoringContextWire{}))
 }
+func customChecksWireShapeIdentity() string {
+	return wireShapeIdentity(reflect.TypeOf(customChecksContextWire{}))
+}
 
 type sanitizedFieldReference struct {
 	role  FieldRole
@@ -84,12 +95,27 @@ type sanitizedFieldReference struct {
 }
 
 // sanitizedRequestDocument is one decoded request: exactly one of
-// generation, verification and checkAuthoring is set.
+// generation, verification, checkAuthoring and customChecks is set.
 type sanitizedRequestDocument struct {
 	generation     *contextPacketWire
 	verification   *verificationContextWire
 	checkAuthoring *checkAuthoringContextWire
+	customChecks   *customChecksContextWire
 	fields         []sanitizedFieldReference
+	contexts       []sanitizedContext
+}
+
+// sanitizedContext is a text that is scanned but not sent, so that a secret
+// that spans it is found, and the fields that are parts of it.
+type sanitizedContext struct {
+	text  []byte
+	parts []sanitizedContextPart
+}
+
+// sanitizedContextPart is a field that is a part of a context, from start,
+// which is negative when the field begins before the context.
+type sanitizedContextPart struct {
+	field, start int
 }
 
 func parseSanitizableRequest(request provider.Request, reviewScopeIdentity string) (sanitizedRequestDocument, error) {
@@ -147,6 +173,35 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 				sanitizedFieldReference{FieldRoleCandidateClaim, &wire.Finding.Claim},
 				sanitizedFieldReference{FieldRoleCandidatePath, &wire.Finding.Path},
 			)
+			return document, nil
+		}
+		if customChecksPayload(request.Payload()) {
+			if customChecksWireShapeIdentity() != customChecksSanitizableWireShapeIdentity || ValidateVerificationModelRequest(request, reviewScopeIdentity) != nil {
+				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
+			}
+			wire, err := decodeCustomChecksContextWire(request.Payload())
+			if err != nil {
+				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
+			}
+			document := sanitizedRequestDocument{customChecks: &wire}
+			for index := range wire.Sources {
+				source := &wire.Sources[index]
+				document.fields = append(document.fields, sanitizedFieldReference{FieldRoleSourcePath, &source.Path}, sanitizedFieldReference{FieldRoleSourceContent, &source.Content})
+				if len(source.RemovedLines) == 0 {
+					continue
+				}
+				base, starts := customCheckBase(*source)
+				rebuilt := sanitizedContext{text: []byte(base)}
+				for blockIndex := range source.RemovedLines {
+					rebuilt.parts = append(rebuilt.parts, sanitizedContextPart{len(document.fields), starts[blockIndex]})
+					document.fields = append(document.fields, sanitizedFieldReference{FieldRoleSourceContent, &source.RemovedLines[blockIndex].Text})
+				}
+				document.contexts = append(document.contexts, rebuilt)
+			}
+			for index := range wire.Checks {
+				check := &wire.Checks[index]
+				document.fields = append(document.fields, sanitizedFieldReference{FieldRoleCustomCheckText, &check.Name}, sanitizedFieldReference{FieldRoleCustomCheckText, &check.Text})
+			}
 			return document, nil
 		}
 		if verificationWireShapeIdentity() != verificationSanitizableWireShapeIdentity || ValidateVerificationModelRequest(request, reviewScopeIdentity) != nil {
@@ -300,15 +355,29 @@ func appendMemoryFieldReferences(fields []sanitizedFieldReference, memoryValue *
 }
 
 func (document sanitizedRequestDocument) encode() ([]byte, error) {
+	if document.set() != 1 {
+		return nil, ErrInvalidSanitizedModelRequest
+	}
 	switch {
-	case document.generation != nil && document.verification == nil && document.checkAuthoring == nil:
+	case document.generation != nil:
 		return json.Marshal(document.generation)
-	case document.verification != nil && document.generation == nil && document.checkAuthoring == nil:
+	case document.verification != nil:
 		return json.Marshal(document.verification)
-	case document.checkAuthoring != nil && document.generation == nil && document.verification == nil:
+	case document.checkAuthoring != nil:
 		return json.Marshal(document.checkAuthoring)
 	}
-	return nil, ErrInvalidSanitizedModelRequest
+	return json.Marshal(document.customChecks)
+}
+
+// set counts the decoded requests the document holds.
+func (document sanitizedRequestDocument) set() int {
+	count := 0
+	for _, isSet := range []bool{document.generation != nil, document.verification != nil, document.checkAuthoring != nil, document.customChecks != nil} {
+		if isSet {
+			count++
+		}
+	}
+	return count
 }
 
 func projectSanitizedRequestPayload(raw provider.Request, reviewScopeIdentity string, fields []SanitizedField) ([]byte, error) {

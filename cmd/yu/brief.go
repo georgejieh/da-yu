@@ -140,7 +140,7 @@ func briefReview(record reviewapp.Record, key string, level diagnostics.Strictne
 		if index < 0 {
 			return review, level, 0, false
 		}
-		review.Findings, review.Regressions, all = review.Findings[index:index+1], nil, true
+		review.Findings, review.Regressions, review.Checks, all = review.Findings[index:index+1], nil, nil, true
 	} else {
 		review.Findings, ignored = withoutIgnored(standingFindings(record))
 	}

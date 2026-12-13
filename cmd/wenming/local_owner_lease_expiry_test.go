@@ -329,8 +329,8 @@ func (s expireOwnerSanitizer) PublicationContentScanner() review.PublicationCont
 	return publicationContentScannerFromGenerationSanitizer(s.GenerationRequestSanitizer)
 }
 
-func (s expireOwnerSanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
-	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope)
+func (s expireOwnerSanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope, files)
 	s.expire()
 	return sanitized, receipt, err
 }

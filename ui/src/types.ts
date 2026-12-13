@@ -65,6 +65,23 @@ export interface ModelCheck {
   tests: string[];
 }
 
+// CustomCheck is a custom check's outcome. evidence holds "PATH:START-END"
+// ranges, followed by " (removed)" for base lines of a removed file; blocking
+// is set when it keeps CI from passing.
+export interface CustomCheck {
+  name: string;
+  mode: "error" | "warning";
+  status:
+    | "passed"
+    | "failed"
+    | "inconclusive"
+    | "could_not_evaluate"
+    | "not_applicable";
+  reason?: string;
+  evidence?: string[];
+  blocking?: boolean;
+}
+
 export interface Review {
   status: string;
   ci: string;
@@ -79,6 +96,9 @@ export interface Review {
   findings: Finding[];
   regressions?: Regression[];
   model_checks?: ModelCheck[];
+  // checks are the outcomes of the repository's custom checks; absent in
+  // reviews kept before them and without checks.
+  checks?: CustomCheck[];
   omitted?: number;
   excluded?: ExcludedFile[];
   excluded_not_listed?: number;

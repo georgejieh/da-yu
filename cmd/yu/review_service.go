@@ -139,6 +139,13 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 			out.ModelChecks = append(out.ModelChecks, reviewapp.ModelCheck{Finding: check.FindingIdentity, Status: check.Status, Path: check.Path, Content: appText(check.Content), Tests: check.Tests})
 		}
 	}
+	for _, check := range view.customChecks {
+		item := reviewapp.Check{Name: check.Name, Mode: check.Mode, Status: check.Status, Reason: reviewViewText(check.Reason), Blocking: localreview.CustomChecksBlock([]localreview.CustomCheck{check})}
+		for _, cited := range check.Evidence {
+			item.Evidence = append(item.Evidence, reviewViewText(localreview.CustomCheckPlace(cited)))
+		}
+		out.Checks = append(out.Checks, item)
+	}
 	if walk := view.walkthrough; walk != nil {
 		if walk.Risk != nil {
 			out.Risk = &reviewapp.Risk{Level: walk.Risk.Level, Summary: localreview.RiskText(walk.Risk)}

@@ -21,7 +21,7 @@ func newPackedInvestigationFixture(t *testing.T, mode string, cancel context.Can
 }
 
 func TestLocalGitPackedInvestigationReadsSnapshotToolsAndVerifies(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f, endpoint, policy, path := newPackedInvestigationFixture(t, "", cancel)
 	writeInvestigationPolicy(t, path, policy)
@@ -100,7 +100,7 @@ func TestLocalGitPackedInvestigationReadsSnapshotToolsAndVerifies(t *testing.T) 
 }
 
 func TestLocalGitPackedInvestigationStillRequiresObjectStoreFlag(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f, endpoint, policy, path := newInvestigationFixture(t, "", cancel)
 	f.objects = packedCLIPackLooseRoot(t, f.objects, evidence.RevisionAlgorithmSHA1)

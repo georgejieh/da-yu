@@ -62,6 +62,9 @@ const (
 	// FieldRoleLearningText is the text of one item of a learnings object
 	// (generation version 16).
 	FieldRoleLearningText FieldRole = "learning_text"
+	// FieldRoleCustomCheckText is the name or the text of one check of a
+	// custom checks request (verification version 19).
+	FieldRoleCustomCheckText FieldRole = "custom_check_text"
 )
 
 func (role FieldRole) valid() bool {
@@ -69,7 +72,8 @@ func (role FieldRole) valid() bool {
 	case FieldRoleSourcePath, FieldRoleSourceContent, FieldRoleSourceOmissionPath,
 		FieldRoleMemoryPath, FieldRoleMemorySymbol, FieldRoleMemoryText,
 		FieldRoleCandidateTitle, FieldRoleCandidateClaim, FieldRoleCandidatePath,
-		FieldRoleStatedIntentText, FieldRoleCheckRunText, FieldRoleDiscussionText, FieldRoleCodebaseText, FieldRolePathInstructionText, FieldRoleLearningText:
+		FieldRoleStatedIntentText, FieldRoleCheckRunText, FieldRoleDiscussionText, FieldRoleCodebaseText, FieldRolePathInstructionText, FieldRoleLearningText,
+		FieldRoleCustomCheckText:
 		return true
 	default:
 		return false

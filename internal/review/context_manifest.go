@@ -8,6 +8,7 @@ import (
 
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // ErrInvalidContextManifest identifies malformed context accounting.
@@ -195,7 +196,7 @@ func WithContextPlanDeadline(ctx context.Context) (context.Context, context.Canc
 	if !ok {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, time.Until(deadline)/4)
+	return wallclock.WithTimeout(ctx, time.Until(deadline)/4)
 }
 
 // ContextPlanAbandoned reports that bounded, a context from

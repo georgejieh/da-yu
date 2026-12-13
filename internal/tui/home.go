@@ -395,6 +395,8 @@ func reviewOutcome(review reviewapp.Review, t theme) (string, color.Color) {
 			return "1 regression", t.high
 		}
 		return fmt.Sprintf("%d regressions", len(review.Regressions)), t.high
+	case review.Status == "no_candidates" && slices.ContainsFunc(review.Checks, func(check reviewapp.Check) bool { return check.Blocking }):
+		return "a check blocks", t.high
 	case review.Status == "no_candidates":
 		return "nothing found", t.ok
 	}

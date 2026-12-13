@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/georgejieh/da-yu/diagnostics"
+	"github.com/georgejieh/da-yu/internal/review"
 )
 
 // blockedFindingsResult is a completed review with one verified high
@@ -128,5 +129,16 @@ func TestAParsedIgnoredListRelaxesNothing(t *testing.T) {
 		if _, err := ParseCompletedResult(bytes.Replace(blocked, []byte(change[0]), []byte(change[1]), 1)); err == nil {
 			t.Errorf("%s: a broken list imported", name)
 		}
+	}
+}
+
+// A failed error-mode custom check keeps a result blocked when every
+// finding is ignored.
+func TestAnIgnoreKeepsAFailedCheckBlocking(t *testing.T) {
+	plain, identity := blockedFindingsResult(t)
+	failed := CustomCheck{Name: "migration-rollback", Mode: CustomCheckModeError, Status: review.CustomCheckFailed, Reason: "No down step.", Evidence: []CustomCheckEvidence{{Path: "a.go", StartLine: 1, EndLine: 1}}}
+	result := WithIgnoredFindings(WithCustomChecks(plain, []CustomCheck{failed}), map[string]string{identity: "F-3f9a2c71b0d4"}, map[string]string{identity: "test fixture"})
+	if result.wire.Ignored == nil || result.CIDisposition() != "blocked" || result.ExitCodeFor(ExitPolicyFindings) != 4 || result.ExitCodeFor(ExitPolicyStrict) != 4 {
+		t.Fatalf("ignored %v ci=%s", result.wire.Ignored != nil, result.CIDisposition())
 	}
 }

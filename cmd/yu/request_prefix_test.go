@@ -56,7 +56,7 @@ func TestRequestsOfAReviewShareTheirPrefix(t *testing.T) {
 		_, captures := f.verification.snapshot()
 		sent := [][]byte{}
 		for _, capture := range captures {
-			if !bytes.HasPrefix(capture.Payload, []byte(`{"contract":"da-yu/verification-context-packet","schema_version":18,"codebase":{`)) {
+			if !bytes.HasPrefix(capture.Payload, []byte(`{"contract":"da-yu/verification-context-packet","schema_version":19,"codebase":{`)) {
 				t.Fatalf("a checker request does not open with the codebase facts: %.160s", capture.Payload)
 			}
 			sent = append(sent, sentRequest(t, capture.Payload))
@@ -93,7 +93,6 @@ func TestRequestsOfAReviewShareTheirPrefix(t *testing.T) {
 		defer cancel()
 		f, endpoint, policy, path := newInvestigationFixture(t, "", cancel)
 		writeInvestigationPolicy(t, path, policy)
-		f.args = replaceLocalGitChangeValue(f.args, "--timeout", "30s")
 		var stdout, stderr bytes.Buffer
 		if code := runWithContext(ctx, f.args, &stdout, &stderr); code != 4 {
 			t.Fatalf("exit=%d %s", code, stderr.String())

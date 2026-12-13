@@ -114,7 +114,7 @@ func TestCodebaseOpensTheContextAndReachesTheVerifierUnchanged(t *testing.T) {
 	if err != nil || !bytes.Equal(reconstructed.Payload(), request.Payload()) {
 		t.Fatalf("packet and durable verifier constructors disagree: %v", err)
 	}
-	if !bytes.HasPrefix(request.Payload(), []byte(`{"contract":"da-yu/verification-context-packet","schema_version":18,"codebase":`+want+`,"task":`)) {
+	if !bytes.HasPrefix(request.Payload(), []byte(`{"contract":"da-yu/verification-context-packet","schema_version":19,"codebase":`+want+`,"task":`)) {
 		t.Fatalf("the verifier does not receive the codebase facts first and unchanged: %.200s", request.Payload())
 	}
 	verifierSystem, err := TrustedModelRequestInstructions(request.Payload())
@@ -875,9 +875,9 @@ func TestCodebaseTextIsSecretScannedBeforeEgress(t *testing.T) {
 				}
 				var sanitized SanitizedModelRequest
 				if side == "finder" {
-					sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope)
+					sanitized, _, err = newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 				} else {
-					sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope)
+					sanitized, _, err = newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 				}
 				if err != nil {
 					t.Fatalf("%s: sanitize: %v", side, err)

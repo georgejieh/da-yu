@@ -165,6 +165,17 @@ type sarifRunProperties struct {
 	// broken. They name no source line, so each is also an error
 	// notification, never a result.
 	CheckRegressions *localreview.CheckRegressions `json:"yuCheckRegressions,omitempty"`
+	// CustomChecks is every custom check of the review config with its
+	// outcome, so a summary can count them by status; only a failed check is
+	// also a result.
+	CustomChecks []sarifCustomCheck `json:"yuCustomChecks,omitempty"`
+}
+
+// sarifCustomCheck is one custom check in the yuCustomChecks run property.
+type sarifCustomCheck struct {
+	Name   string `json:"name"`
+	Mode   string `json:"mode"`
+	Status string `json:"status"`
 }
 
 type sarifStyleAdvice struct {

@@ -180,3 +180,133 @@ func TestActionEscapesUntrustedText(t *testing.T) {
 		}
 	}
 }
+
+// A failed custom check is a SARIF result whose rule is custom-check/NAME:
+// the job summary counts the checks by status from the yuCustomChecks run
+// property, or the failed results without it, lists the failed ones under
+// Checks, never as verified findings, and escapes their text as it escapes a
+// finding's.
+func TestActionSummaryCountsFailedChecksApart(t *testing.T) {
+	module, err := os.ReadFile(filepath.Join("..", "..", "action", "yu-markdown.jq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq is not installed")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "yu-markdown.jq"), module, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	location := func(uri string, line int) []any {
+		return []any{map[string]any{"physicalLocation": map[string]any{"artifactLocation": map[string]any{"uri": uri}, "region": map[string]any{"startLine": line, "endLine": line}}}}
+	}
+	check := "Custom check migration-rollback failed (source: .da-yu/config.yaml): no down step @team"
+	removed := "Custom check schema-kept failed (source: .da-yu/config.yaml), citing db/0.sql:3-5 (removed): the down step went with it"
+	sarif := map[string]any{
+		"version": "2.1.0",
+		"runs": []any{map[string]any{
+			"properties": map[string]any{"yuModelReviewStatus": "no_candidates", "yuRunStatus": "succeeded", "yuCiDisposition": "blocked", "yuCustomChecks": []any{
+				map[string]any{"name": "naming", "mode": "warning", "status": "passed"},
+				map[string]any{"name": "migration-rollback", "mode": "error", "status": "failed"},
+				map[string]any{"name": "schema-kept", "mode": "error", "status": "failed"},
+				map[string]any{"name": "changelog", "mode": "error", "status": "could_not_evaluate"},
+				map[string]any{"name": "docs-updated", "mode": "warning", "status": "not_applicable"},
+			}},
+			"invocations": []any{map[string]any{"executionSuccessful": true}},
+			"results": []any{
+				map[string]any{"ruleId": "custom-check/migration-rollback", "level": "error", "message": map[string]any{"text": check}, "locations": location("db/1.sql", 2)},
+				map[string]any{"ruleId": "custom-check/schema-kept", "level": "error", "message": map[string]any{"text": removed}, "locations": location(".da-yu/config.yaml", 1)},
+			},
+		}},
+	}
+	encoded, err := json.Marshal(sarif)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sarifPath := filepath.Join(t.TempDir(), "da-yu.sarif")
+	if err := os.WriteFile(sarifPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary := string(runExampleJQ(t, jq, dir, "-r", `include "yu-markdown"; yu_summary`, sarifPath))
+	for _, want := range []string{
+		"verified findings: 0.\n",
+		"Checks: 1 passed, 2 failed, 1 could not evaluate, 1 not applicable.\n\n- **error** `db/1.sql:2` " + localreview.MarkdownText(check) + "\n- **error** `.da-yu/config.yaml:1` " + localreview.MarkdownText(removed) + "\n",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("job summary lacks %q:\n%s", want, summary)
+		}
+	}
+	if strings.Contains(summary, "@team") {
+		t.Fatalf("job summary keeps a mention:\n%s", summary)
+	}
+	delete(sarif["runs"].([]any)[0].(map[string]any)["properties"].(map[string]any), "yuCustomChecks")
+	if encoded, err = json.Marshal(sarif); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sarifPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary = string(runExampleJQ(t, jq, dir, "-r", `include "yu-markdown"; yu_summary`, sarifPath))
+	if !strings.Contains(summary, "Checks: 2 failed.\n\n- **error** `db/1.sql:2` ") {
+		t.Fatalf("job summary without the run property:\n%s", summary)
+	}
+}
+
+// The action's finding-count leaves failed custom checks out, and its
+// checks-failed counts only failed checks: the custom-check results of SARIF,
+// and the failed entries of custom_checks in JSON.
+func TestActionCountsFindingsAndFailedChecks(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := `[.runs[0].results[]? | select((.ruleId // "") | startswith("custom-check/") | not)] | length`
+	sarifFailed := `[.runs[0].results[]? | select((.ruleId // "") | startswith("custom-check/"))] | length`
+	jsonFailed := `[.custom_checks[]? | select(.status == "failed")] | length`
+	for _, want := range []string{
+		`count="$(jq '` + findings + `' "$out")"`,
+		`checks_failed="$(jq '` + sarifFailed + `' "$out")"`,
+		`checks_failed="$(jq '` + jsonFailed + `' "$out" 2> /dev/null || true)"`,
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("action.yml lacks %s", want)
+		}
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq is not installed")
+	}
+	dir := t.TempDir()
+	write := func(name string, value any) string {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sarifPath := write("da-yu.sarif", map[string]any{"version": "2.1.0", "runs": []any{map[string]any{"results": []any{
+		map[string]any{"ruleId": "custom-check/migration-rollback", "level": "error"},
+		map[string]any{"ruleId": "custom-check/docs-updated", "level": "warning"},
+		map[string]any{"ruleId": "da-yu/model-review/correctness", "level": "error"},
+	}}}})
+	jsonPath := write("da-yu.json", map[string]any{"custom_checks": []any{
+		map[string]any{"name": "migration-rollback", "status": "failed"},
+		map[string]any{"name": "changelog", "status": "could_not_evaluate"},
+		map[string]any{"name": "naming", "status": "passed"},
+	}})
+	for _, test := range []struct{ filter, path, want string }{
+		{findings, sarifPath, "1"},
+		{sarifFailed, sarifPath, "2"},
+		{jsonFailed, jsonPath, "1"},
+	} {
+		if got := strings.TrimSpace(string(runExampleJQ(t, jq, dir, test.filter, test.path))); got != test.want {
+			t.Errorf("jq %s on %s = %s, want %s", test.filter, filepath.Base(test.path), got, test.want)
+		}
+	}
+}

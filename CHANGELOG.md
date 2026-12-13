@@ -6,6 +6,18 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
+  The checker sees which lines each file gained and lost, and the files the change removed.
+  The GitHub Action reports them in its summary and in the new `checks-failed` output, and
+  `yu brief` lists them.
+- `yu codebase` now shows the conventions of a commit, in text and as `conventions` in its JSON:
+  the leading naming style of each kind of definition in each language, the logging, error, HTTP
+  and testing libraries that files import, well-known calls such as `errors.Is` or `logger.warning`,
+  and the rules that flake8, ruff, staticcheck and ESLint configuration files at the root select.
+  Each comes with counts and up to three example locations. Everything is measured from the
+  repository index and the configuration files; nothing is run, and an ESLint configuration
+  written in JavaScript is listed but not read. Reviews do not receive conventions yet. See
+  [codebase](docs/codebase.md#what-it-shows).
 - `yu review` reads the GitHub issues the change closes as stated intent: those a commit message
   names after a closing keyword such as `Fixes #12`, and those named with `--issue`, at most 3.
   Both models compare the change with each issue's title and body, labeled `external_unverified`,
@@ -406,6 +418,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
+- A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
+  broken connection.
 - An investigation review no longer fails when the system clock is adjusted while it runs.
 - Setting the clock forward, or waking from sleep, no longer cancels reviews in progress.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
@@ -465,6 +480,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
   state folder that another account can read is refused before anything is written to it. Review of
   a local Git repository and the GitHub source broker still run only on Linux. See
   [platforms](docs/platforms.md#what-works-today).
+- Changed and removed lines sent to a remote model are now scanned for secrets together with the
+  file around them, so a key whose first and last lines did not change can still be found and masked.
 
 ### Security
 

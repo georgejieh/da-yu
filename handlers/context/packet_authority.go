@@ -32,6 +32,7 @@ type packetBuild struct {
 	root, snapshot string
 	packet         review.ContextPacket
 	snapshotValue  review.ReviewSnapshot
+	base, head     artifact.Artifact
 }
 
 // packetAssembler checks the source-bound packet without owning any effect boundary.
@@ -213,7 +214,7 @@ func (p packetAssembler) rebuild(ctx context.Context, request controlplane.TaskE
 		review.ValidateContextPacketRequest(value.Payload(), assembly.Packet.Identity(), request.Plan().Scope().Identity(), assembly.Packet.MemoryScopeIdentity(), assembly.Packet.MemoryIdentity(), assembly.Snapshot, assembly.Packet.EvidenceItems()) != nil {
 		return packetBuild{}, ErrPacketAuthority
 	}
-	return packetBuild{value: value, root: root, snapshot: assembly.Snapshot.Identity(), packet: assembly.Packet, snapshotValue: assembly.Snapshot}, nil
+	return packetBuild{value: value, root: root, snapshot: assembly.Snapshot.Identity(), packet: assembly.Packet, snapshotValue: assembly.Snapshot, base: assembly.BaseSnapshotArtifact, head: assembly.HeadSnapshotArtifact}, nil
 }
 
 func (p packetAssembler) sourceChain(ctx context.Context, request controlplane.TaskExecutionRequest, state controlplane.ReviewRunState, assembly contextAssembly) (string, error) {

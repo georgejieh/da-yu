@@ -58,7 +58,7 @@ func newRecordedCoverageFixture(t *testing.T) recordedCoverageFixture {
 		t.Fatal(err)
 	}
 	sanitizer := contextTestSanitizer{}
-	sanitized, receipt, err := sanitizer.SanitizeGeneration(context.Background(), providerRequest, request.Plan().Scope().Identity())
+	sanitized, receipt, err := sanitizer.SanitizeGeneration(context.Background(), providerRequest, request.Plan().Scope().Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

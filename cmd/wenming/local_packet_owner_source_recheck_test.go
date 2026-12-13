@@ -48,8 +48,8 @@ type singleBuildDamageSanitizer struct {
 	called bool
 }
 
-func (s *singleBuildDamageSanitizer) SanitizeGeneration(ctx context.Context, r provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
-	request, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, r, scope)
+func (s *singleBuildDamageSanitizer) SanitizeGeneration(ctx context.Context, r provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	request, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, r, scope, files)
 	if err == nil {
 		s.damage()
 		s.called = true

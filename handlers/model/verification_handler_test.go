@@ -30,7 +30,7 @@ func (failingVerificationSanitizer) Identity() string { return strings.Repeat("8
 func (failingVerificationSanitizer) ExpectedBinaryDigests() review.ScannerBinaryDigests {
 	return review.ScannerBinaryDigests{HelperSHA256: strings.Repeat("b", 64)}
 }
-func (failingVerificationSanitizer) SanitizeVerification(context.Context, provider.Request, string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (failingVerificationSanitizer) SanitizeVerification(context.Context, provider.Request, string, review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, review.ErrSanitizedEgressUnavailable
 }
 
@@ -44,7 +44,7 @@ func (fixedVerificationSanitizer) Identity() string { return strings.Repeat("8",
 func (value fixedVerificationSanitizer) ExpectedBinaryDigests() review.ScannerBinaryDigests {
 	return value.expected
 }
-func (value fixedVerificationSanitizer) SanitizeVerification(context.Context, provider.Request, string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (value fixedVerificationSanitizer) SanitizeVerification(context.Context, provider.Request, string, review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return value.request, value.receipt, nil
 }
 
@@ -205,7 +205,7 @@ func TestVerificationHandlerUsesIndependentRouteAndPersistsPromotedFindings(t *t
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
 	rawVerificationRequest, _ := verificationContext.ProviderRequest()
 	sanitizer := testsupport.NewCleanVerificationSanitizer()
-	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity())
+	sanitizedVerification, _, err := sanitizer.SanitizeVerification(context.Background(), rawVerificationRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestPolicyVerificationAuthorizerFiltersAndAuditsIndependentRoute(t *testing
 	scope, _, ledger, contextArtifact, inputArtifact, _, generation := completedGenerationFixture(t)
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
 	rawRequest, _ := verificationContext.ProviderRequest()
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), rawRequest, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestVerificationHandlerRejectsGenerationReceiptReuseBeforeAuthorizer(t *tes
 		t.Fatal(err)
 	}
 	generationSanitizer := testsupport.NewCleanGenerationSanitizer()
-	request, receipt, err := generationSanitizer.SanitizeGeneration(context.Background(), rawGeneration, scope.Identity())
+	request, receipt, err := generationSanitizer.SanitizeGeneration(context.Background(), rawGeneration, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func TestVerificationEgressArtifactsRejectSameScopeCrossGenerationRequest(t *tes
 		t.Fatal("same-scope cross-generation fixture is not a valid verifier request")
 	}
 	sanitizer := testsupport.NewCleanVerificationSanitizer()
-	request, receipt, err := sanitizer.SanitizeVerification(context.Background(), crossed, generationArtifact.Scope().Identity())
+	request, receipt, err := sanitizer.SanitizeVerification(context.Background(), crossed, generationArtifact.Scope().Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +496,7 @@ func TestInvestigationSelectedRemoteVerifierStopsBeforeClaimCostOrDispatch(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), raw, scope.Identity())
+	sanitized, _, err := testsupport.NewCleanVerificationSanitizer().SanitizeVerification(context.Background(), raw, scope.Identity(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

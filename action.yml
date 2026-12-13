@@ -67,6 +67,9 @@ outputs:
   finding-count:
     description: Number of verified findings in the SARIF output. Empty for other formats.
     value: ${{ steps.review.outputs.finding-count }}
+  checks-failed:
+    description: Number of custom checks from .da-yu/config.yaml that failed, in error or warning mode. Empty for the text and markdown formats.
+    value: ${{ steps.review.outputs.checks-failed }}
   run-succeeded:
     description: true when the SARIF run status is succeeded, false when the review was refused, failed or canceled. Empty for other formats. Upload SARIF to code scanning only when it is true.
     value: ${{ steps.review.outputs.run-succeeded }}
@@ -290,13 +293,16 @@ runs:
         cat "$YU_TMP/review.stderr" >&2
 
         count=""
+        checks_failed=""
         succeeded=""
         summary=none
         if [ "$FORMAT" = sarif ]; then
           command -v jq > /dev/null 2>&1 || fail "jq is required to read the SARIF output and was not found."
           if jq -e '.version == "2.1.0"' "$out" > /dev/null 2>&1; then
             summary=sarif
-            count="$(jq '.runs[0].results | length' "$out")"
+            # A failed custom check is a result whose rule is custom-check/NAME.
+            count="$(jq '[.runs[0].results[]? | select((.ruleId // "") | startswith("custom-check/") | not)] | length' "$out")"
+            checks_failed="$(jq '[.runs[0].results[]? | select((.ruleId // "") | startswith("custom-check/"))] | length' "$out")"
             if jq -e '.runs[0].properties.yuRunStatus == "succeeded"' "$out" > /dev/null 2>&1; then
               succeeded=true
             else
@@ -307,6 +313,8 @@ runs:
           fi
         elif [ "$FORMAT" = markdown ] && [ -s "$out" ]; then
           summary=markdown
+        elif [ "$FORMAT" = json ] && command -v jq > /dev/null 2>&1; then
+          checks_failed="$(jq '[.custom_checks[]? | select(.status == "failed")] | length' "$out" 2> /dev/null || true)"
         fi
 
         if [ "$RUNNER_OS" = Windows ]; then out="$(cygpath -m "$out")"; fi
@@ -314,6 +322,7 @@ runs:
           echo "output-file=$out"
           echo "exit-code=$status"
           echo "finding-count=$count"
+          echo "checks-failed=$checks_failed"
           echo "run-succeeded=$succeeded"
           echo "summary=$summary"
         } >> "$GITHUB_OUTPUT"

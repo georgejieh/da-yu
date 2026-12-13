@@ -10,6 +10,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // planStartCounter counts handler starts and records the peak number of
@@ -169,7 +170,7 @@ func supervisorFixture(t *testing.T, journal controlplane.RunJournal, handlers [
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	supervisor, err := NewRepositorySupervisor(journal, catalog, RepositorySupervisorOptions{TenantID: "tenant-a", RepositoryIDs: []string{"repo-a"}, WorkerIdentity: "lifecycle-worker", PollInterval: time.Second, RenewalInterval: 50 * time.Millisecond, ExecutionTimeout: 5 * time.Second, Clock: workerSystemClock{}})
@@ -475,10 +476,10 @@ func TestRunnerRenewalCauseSurvivesDrainError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC().Add(-time.Second)); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Advance(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Advance(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	fault := errors.New("independent renewal fault")

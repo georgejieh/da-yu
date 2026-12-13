@@ -225,7 +225,7 @@ func TestDiscussionSecretNeverReachesAModelRequest(t *testing.T) {
 	if found[FieldRoleDiscussionText] != 3 || len(found) != 1 {
 		t.Fatalf("the secret was not found in the discussion fields: %v", found)
 	}
-	sanitized, _, err := newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope)
+	sanitized, _, err := newFixedVerificationRequestSanitizer(client).SanitizeVerification(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 	if err != nil {
 		t.Fatalf("sanitize: %v", err)
 	}
