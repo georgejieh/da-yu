@@ -185,7 +185,7 @@ func TestLearningsAreSecretScannedBeforeEgress(t *testing.T) {
 	if found[FieldRoleLearningText] != 1 || len(found) != 1 {
 		t.Fatalf("the secret was not found in one learning field: %v", found)
 	}
-	sanitized, _, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope)
+	sanitized, _, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, scope, sentLinesFiles(t, raw.Payload()))
 	if err != nil {
 		t.Fatal(err)
 	}

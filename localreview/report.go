@@ -52,11 +52,11 @@ func (r Result) ExitCodeFor(policy ExitPolicy) int {
 	case ExitPolicyAlwaysZero:
 		return 0
 	case ExitPolicyFindings:
-		if completed && !r.hasBlockingFinding() && r.wire.CheckRegressions == nil && !r.carried.High {
+		if completed && !r.hasBlockingFinding() && r.wire.CheckRegressions == nil && !CustomChecksBlock(r.wire.CustomChecks) && !r.carried.High {
 			return 0
 		}
 	case ExitPolicyStrict:
-		if completed && (r.wire.Status == "no_candidates" || r.onlyIgnored()) && r.wire.CheckRegressions == nil && !r.carried.Any {
+		if completed && (r.wire.Status == "no_candidates" || r.onlyIgnored()) && r.wire.CheckRegressions == nil && !CustomChecksBlock(r.wire.CustomChecks) && !r.carried.Any {
 			return 0
 		}
 	}
@@ -239,6 +239,8 @@ type Report struct {
 	// ModelWrittenChecks are the checker's kept tests, or nil. They never
 	// change the status or the CI disposition.
 	ModelWrittenChecks *ModelWrittenChecks
+	// CustomChecks are the outcomes of the review config's checks, or nil.
+	CustomChecks []CustomCheck
 	// Ignored lists, in rank order, the distinct findings that match
 	// findings you ignored. They never block.
 	Ignored []IgnoredFinding
@@ -290,6 +292,7 @@ func (r Result) Report() (Report, error) {
 	}
 	report.CheckRegressions = r.wire.CheckRegressions.clone()
 	report.ModelWrittenChecks = r.wire.ModelWrittenChecks.clone()
+	report.CustomChecks = cloneCustomChecks(r.wire.CustomChecks)
 	if r.wire.Ignored != nil {
 		report.Ignored = append([]IgnoredFinding{}, r.wire.Ignored.Findings...)
 	}

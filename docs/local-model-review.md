@@ -554,6 +554,16 @@ With `--model-checks`, the result lists the tests that the checker wrote and the
 
 `finding_identity` is the diagnostic finding that the test demonstrates. In a review set, it is the member's finding, as `contributors` name it. `status` is `regression` or `fails_on_head`, `tests` are the names, as the test file declares them, of the tests that failed on head, and `discarded` counts every other check the checker wrote, and every check whose request failed, was refused or got an answer that was not a valid test. Standard error names each finding whose test was not written and why. The block never changes `status`, `ci_disposition` or the exit code. Text and Markdown name the finding and the test's path and point to the JSON for the test's content, and the terminal view shows one line per kept test under its finding. SARIF does not carry the block.
 
+### Custom checks
+
+When the [review config](config.md#checks) lists `checks`, the general review's checker answers the ones that apply after the review, and the result lists every check:
+
+```json
+"custom_checks": [{"name": "migration-rollback", "mode": "error", "status": "failed", "reason": "0042_users.sql has no down step.", "evidence": [{"path": "db/migrations/0042_users.sql", "start_line": 1, "end_line": 12}]}]
+```
+
+`status` is `passed`, `failed`, `inconclusive`, `could_not_evaluate` or `not_applicable`. Evidence in a file the change removed has `"removed": true`, and its lines are base lines; text, Markdown, the terminal app and the web UI show `(removed)` after its path. A failed `error` check makes `ci_disposition` blocked. The text output adds `checks: 1 failed (source: .da-yu/config.yaml)` and one line for each check that applied, Markdown a `Checks` section, and SARIF one result for each failed check with the rule ID `custom-check/NAME` and the run property `yuCustomChecks`, which lists every check as `{name, mode, status}`. The result points at the first lines it cites in a file the head has. When it cites only removed files, it points at line 1 of `.da-yu/config.yaml` and names the removed lines in its message. `yu review` prints a summary on standard error too, such as `Checks: 1 failed.` Their token usage is the `custom_checks` stage of `token_usage`.
+
 ### Dependency advisories
 
 When the review ran the [repository checks](repository-checks.md) and the change touches a lock file, the result reports the package versions with a known advisory that the change brings in (see [dependency advisories](repository-checks.md#dependency-advisories)):

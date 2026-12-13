@@ -6,6 +6,10 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
+  The checker sees which lines each file gained and lost, and the files the change removed.
+  The GitHub Action reports them in its summary and in the new `checks-failed` output, and
+  `yu brief` lists them.
 - `yu codebase` now shows the conventions of a commit, in text and as `conventions` in its JSON:
   the leading naming style of each kind of definition in each language, the logging, error, HTTP
   and testing libraries that files import, well-known calls such as `errors.Is` or `logger.warning`,
@@ -475,6 +479,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
   state folder that another account can read is refused before anything is written to it. Review of
   a local Git repository and the GitHub source broker still run only on Linux. See
   [platforms](docs/platforms.md#what-works-today).
+- Changed and removed lines sent to a remote model are now scanned for secrets together with the
+  file around them, so a key whose first and last lines did not change can still be found and masked.
 
 ### Security
 

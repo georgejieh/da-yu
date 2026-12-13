@@ -105,6 +105,21 @@ func (a observedCheckAuthoringAuthorizer) AuthorizeCheckAuthoring(ctx context.Co
 	return a.CheckAuthoringAuthorizer.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification)
 }
 
+// observedCustomChecksAuthorizer names each custom checks request to the
+// observer, so its route attempts are counted as a stage of their own, and
+// moves progress to answering custom checks. It reports no planning refusal:
+// a refused custom checks request never fails the review.
+type observedCustomChecksAuthorizer struct {
+	modelhandler.CustomChecksAuthorizer
+	observer *routeFailureObserver
+}
+
+func (a observedCustomChecksAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+	a.observer.setStage(ProgressCustomChecks)
+	a.observer.recordCustomChecks(request.Identity())
+	return a.CustomChecksAuthorizer.AuthorizeCustomChecks(ctx, scope, request, generation, verification)
+}
+
 // observedDiscussionAuthorizer reports the checker's planning refusals in a
 // finding discussion as observedVerificationAuthorizer does.
 type observedDiscussionAuthorizer struct {

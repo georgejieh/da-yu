@@ -212,7 +212,8 @@ yu brief [RECORD_ID] [--finding KEY] [--strictness serious|standard|all | --all]
 
 Prints a saved review as Markdown to hand to a coding agent: rules for the
 agent, then each finding with its claim, the code around it at the reviewed
-commit with secrets masked, and the repository checks that cover its file. It
+commit with secrets masked, and the repository checks that cover its file, and
+the review's custom checks. It
 reads local files only and sends nothing. See
 [brief for a coding agent](brief.md).
 

@@ -204,6 +204,12 @@ func (a *PolicyVerificationAuthorizer) AuthorizeCheckAuthoring(ctx context.Conte
 	return a.authorizeIndependentOf(ctx, scope, request, generation, nil, verification.RouteRecordIdentity())
 }
 
+// AuthorizeCustomChecks selects the route of a custom checks request as
+// AuthorizeCheckAuthoring does: only the route of verification.
+func (a *PolicyVerificationAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+	return a.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification)
+}
+
 // AuthorizeDiscussion selects the checker route of a finding discussion
 // request as Authorize does, independent of finder, the route the policy
 // authorized for the rebuilt generation request, which a discussion never
@@ -370,4 +376,5 @@ var (
 	_ VerificationAuthorizer   = (*PolicyVerificationAuthorizer)(nil)
 	_ DiscussionAuthorizer     = (*PolicyVerificationAuthorizer)(nil)
 	_ CheckAuthoringAuthorizer = (*PolicyVerificationAuthorizer)(nil)
+	_ CustomChecksAuthorizer   = (*PolicyVerificationAuthorizer)(nil)
 )

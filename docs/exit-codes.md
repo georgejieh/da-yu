@@ -17,9 +17,9 @@ the saved setup, and returns its code.
 | Code | Meaning |
 | --- | --- |
 | `0` | Never by default, even when the review finds nothing, because a completed review is not a clearance. Only an [exit-code policy](#exit-code-policy) returns `0`. |
-| `4` | The result is blocked: a confirmed medium, high or critical finding, a test regression the [repository checks](repository-checks.md) proved (also when the model review failed), or a policy or resource refusal (a provider refused the request, a limit was reached, or a spending limit stopped the review). |
+| `4` | The result is blocked: a confirmed medium, high or critical finding, a test regression the [repository checks](repository-checks.md) proved (also when the model review failed), a failed `error` [check](config.md#checks) of the review config, or a policy or resource refusal (a provider refused the request, a limit was reached, or a spending limit stopped the review). |
 | `3` | The result is inconclusive: only low-severity or pre-existing findings, or findings you [ignored](review-state.md#ignoring-a-finding) (advisory), no candidates, incomplete coverage, an unsupported source, or a canceled review. For `yu review` alone, also when nothing was sent because there is no setup (run `yu init`), no earlier commit to compare with, no commits since your last review of the branch, a `--since-last` review that cannot run, or no API key (run `yu keys set NAME`). |
-| `2` | Invalid usage, for example an unknown `--format` or a `--base` that is not a commit. For `yu review`, also an invalid [review config](config.md), or one that lists `checks`; nothing is sent. |
+| `2` | Invalid usage, for example an unknown `--format` or a `--base` that is not a commit. For `yu review`, also an invalid [review config](config.md); nothing is sent. |
 | `1` | The run failed (for example, a model reply could not be accepted or a provider failed temporarily), or the result could not be written. |
 
 A review set (`--specialists`) merges the results of its members. Its exit code
@@ -38,8 +38,8 @@ under every policy, so exit `0` is only a decision about the CI step.
 | Policy | Exit `0` when | Otherwise |
 | --- | --- | --- |
 | `default` (when the flag is absent) | never | `4`, `3`, `2` or `1` as above |
-| `findings` | the run succeeded, no merged finding that is not pre-existing or ignored has high or critical severity, and there is no check regression | the default code |
-| `strict` | the run succeeded with status `no_candidates` (nothing proposed, or every proposal rejected), or with findings you all ignored, and no check regression | the default code, so any other verified finding or check regression fails the step |
+| `findings` | the run succeeded, no merged finding that is not pre-existing or ignored has high or critical severity, there is no check regression, and no `error` [check](config.md#checks) failed or could not be evaluated | the default code |
+| `strict` | the run succeeded with status `no_candidates` (nothing proposed, or every proposal rejected), or with findings you all ignored, no check regression, and no `error` check failed or could not be evaluated | the default code, so any other verified finding, check regression or failed `error` check fails the step |
 | `always-zero` | a valid result was written, including a refused or failed run (for a review set, the general review must have succeeded) | `1` if the result could not be written, `2` for invalid usage |
 
 For a `yu review` of the commits since your last review of the branch,
@@ -51,7 +51,9 @@ pre-existing finding of the review is: when nothing else blocks, under
 `default` and `strict` the review exits `3`, and under `findings` it exits `0`.
 
 Under `findings`, a run with no candidates, with only medium or low findings, or
-with coverage gaps also exits with `0`. Under `always-zero`, a passing step says
+with coverage gaps also exits with `0`. An `error` check that could not be
+evaluated does not: it keeps the default code, so a check is never skipped
+silently. Under `always-zero`, a passing step says
 nothing about whether the review ran, so read the SARIF or the JSON `status`.
 
 ### `yu discuss`

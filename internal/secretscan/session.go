@@ -126,15 +126,100 @@ type ReviewSession interface {
 type ReviewSessionOpener func(ctx context.Context) (ReviewSession, error)
 
 // Opener returns a ReviewSessionOpener that starts a helper Session with
-// this configuration.
+// this configuration, and another each time a review needs more scans than
+// one Session serves.
 func (config SessionConfig) Opener() ReviewSessionOpener {
+	return reviewOpener(sessionSettings{
+		config:         config,
+		scanWatchdog:   sessionScanWatchdog,
+		startAllowance: sessionStartAllowance,
+		scanLimit:      sessionScanLimit,
+		random:         rand.Reader,
+	})
+}
+
+func reviewOpener(settings sessionSettings) ReviewSessionOpener {
 	return func(ctx context.Context) (ReviewSession, error) {
-		session, err := OpenSession(ctx, config)
+		session, err := openSession(ctx, settings)
 		if err != nil {
 			return nil, err
 		}
-		return session, nil
+		return &chainedSession{settings: settings, current: session}, nil
 	}
+}
+
+// chainedSession serves one review through a chain of Sessions. When the
+// current Session cannot take all the scans of a call, it closes that
+// Session and opens the next one, so no helper serves more than the scan
+// limit. It moves on only after a clean Close, so a failed Session is never
+// replaced: its failure stays the result of every later call and of Close.
+type chainedSession struct {
+	mu       sync.Mutex
+	settings sessionSettings
+	current  *Session
+	err      error
+}
+
+func (chain *chainedSession) HelperSHA256() string { return chain.settings.config.HelperSHA256 }
+
+// Scan scans sources in a Session with room for one scan.
+func (chain *chainedSession) Scan(ctx context.Context, sources [][]byte) (ScanResult, error) {
+	chain.mu.Lock()
+	defer chain.mu.Unlock()
+	session, err := chain.sessionFor(ctx, 1)
+	if err != nil {
+		return ScanResult{failure: FailurePolicy}, err
+	}
+	return session.Scan(ctx, sources)
+}
+
+// Sanitize sanitizes sources in a Session with room for both of its scans.
+func (chain *chainedSession) Sanitize(ctx context.Context, sources [][]byte) Projection {
+	chain.mu.Lock()
+	defer chain.mu.Unlock()
+	session, err := chain.sessionFor(ctx, 2)
+	if err != nil {
+		return Projection{failure: FailurePolicy}
+	}
+	return session.Sanitize(ctx, sources)
+}
+
+// Close closes the current Session and reports the chain's first failure.
+func (chain *chainedSession) Close() error {
+	chain.mu.Lock()
+	defer chain.mu.Unlock()
+	if chain.current != nil {
+		chain.err = errors.Join(chain.err, chain.current.Close())
+		chain.current = nil
+	}
+	return chain.err
+}
+
+// sessionFor returns the current Session if it has room for scans more
+// scans, or else closes it and opens the next one.
+func (chain *chainedSession) sessionFor(ctx context.Context, scans int) (*Session, error) {
+	if chain.err != nil {
+		return nil, chain.err
+	}
+	if chain.current == nil {
+		return nil, ErrSessionClosed
+	}
+	if chain.current.hasRoom(scans) {
+		return chain.current, nil
+	}
+	err := chain.current.Close()
+	chain.current = nil
+	if err == nil && ctx != nil {
+		chain.current, err = openSession(ctx, chain.settings)
+	}
+	if err == nil && chain.current == nil {
+		err = ErrSessionConfig
+	}
+	if err != nil {
+		chain.err = err
+		return nil, err
+	}
+	return chain.current, nil
 }
 
 // PerCallSanitizer returns a Sanitizer that runs each Sanitize in a session
@@ -355,6 +440,14 @@ func validSessionSettings(settings sessionSettings) bool {
 
 func validAbsolutePath(path string) bool {
 	return path != "" && filepath.IsAbs(path) && filepath.Clean(path) == path
+}
+
+// hasRoom reports whether the session's limit leaves room for scans more
+// scans.
+func (session *Session) hasRoom(scans int) bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return session.scans+scans <= session.settings.scanLimit
 }
 
 // Scan sends one request to the helper and waits for its response under the

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,8 +62,12 @@ func (value fixedGenerationProjectionFixture) Residual() secretscan.ScanMetadata
 }
 func (value fixedGenerationProjectionFixture) MaskedByteCount() int { return value.masked }
 
+// fixedGenerationClientFixture returns projection for every scan. When fields
+// is set, projection is for a scan of fields alone, and any other scan, such
+// as of the files around the sources, finds nothing.
 type fixedGenerationClientFixture struct {
 	projection sanitizedScanProjection
+	fields     [][]byte
 	helper     string
 	calls      int
 	observed   [][]byte
@@ -73,6 +78,13 @@ func (value *fixedGenerationClientFixture) Sanitize(_ context.Context, sources [
 	value.observed = make([][]byte, len(sources))
 	for index := range sources {
 		value.observed[index] = append([]byte(nil), sources[index]...)
+	}
+	if value.fields != nil && !slices.EqualFunc(sources, value.fields, bytes.Equal) {
+		metadata := secretscan.ScanMetadata{Scanner: secretscan.ScannerName, ScannerVersion: secretscan.ScannerVersion, ScannerCommit: secretscan.ScannerCommit, RulesetIdentity: secretscan.RulesetIdentity, BuildProfile: secretscan.BuildProfile, HelperSHA256: value.helper, SourceCount: len(sources)}
+		for _, source := range sources {
+			metadata.ScannedByteCount += len(source)
+		}
+		return fixedGenerationProjectionFixture{complete: true, sources: value.observed, matches: []secretscan.Match{}, initial: metadata, residual: metadata}
 	}
 	return value.projection
 }
@@ -563,10 +575,10 @@ func TestFixedGenerationSanitizerClosesMixedCleanAndDetectedFields(t *testing.T)
 	metadata := secretscan.ScanMetadata{Scanner: secretscan.ScannerName, ScannerVersion: secretscan.ScannerVersion, ScannerCommit: secretscan.ScannerCommit, RulesetIdentity: secretscan.RulesetIdentity, BuildProfile: secretscan.BuildProfile, HelperSHA256: helper, SourceCount: len(sources), ScannedByteCount: total}
 	initial, residual := metadata, metadata
 	initial.MatchCount = len(matches)
-	client := &fixedGenerationClientFixture{helper: helper, projection: fixedGenerationProjectionFixture{complete: true, sources: sanitizedSources, matches: matches, initial: initial, residual: residual, masked: masked}}
+	client := &fixedGenerationClientFixture{helper: helper, fields: sources, projection: fixedGenerationProjectionFixture{complete: true, sources: sanitizedSources, matches: matches, initial: initial, residual: residual, masked: masked}}
 	sanitizer := newFixedGenerationRequestSanitizer(client)
-	request, receipt, err := sanitizer.SanitizeGeneration(context.Background(), f.rawRequest, f.scope.Identity())
-	if err != nil || client.calls != 1 || len(client.observed) != len(sources) {
+	request, receipt, err := sanitizer.SanitizeGeneration(context.Background(), f.rawRequest, f.scope.Identity(), sentLinesFiles(t, f.rawRequest.Payload()))
+	if err != nil || client.calls != 2 || len(client.observed) != len(sources) {
 		t.Fatalf("sanitize=(%#v,%#v,%v) calls=%d", request, receipt, err, client.calls)
 	}
 	clean := 0
@@ -596,7 +608,7 @@ func TestFixedGenerationSanitizerClosesMixedCleanAndDetectedFields(t *testing.T)
 func TestFixedGenerationSanitizerFailsClosedWithoutScanHelper(t *testing.T) {
 	f := sanitizedFixture(t)
 	sanitizer := NewFixedGenerationRequestSanitizer(nil)
-	request, receipt, err := sanitizer.SanitizeGeneration(context.Background(), f.rawRequest, f.scope.Identity())
+	request, receipt, err := sanitizer.SanitizeGeneration(context.Background(), f.rawRequest, f.scope.Identity(), sentLinesFiles(t, f.rawRequest.Payload()))
 	if err == nil || request.Identity() != "" || receipt.Identity() != "" {
 		t.Fatal("a sanitizer without a scan helper produced generation authority")
 	}
@@ -754,12 +766,14 @@ func TestFixedVerificationSanitizerScansEveryTypedUntrustedFieldIndependently(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	sources := make([][]byte, len(document.fields))
 	sanitizedSources := make([][]byte, len(document.fields))
 	matches := make([]secretscan.Match, 0, len(document.fields))
 	roles := make(map[FieldRole]bool)
 	total, masked := 0, 0
 	for index, field := range document.fields {
 		source := []byte(*field.value)
+		sources[index] = source
 		sanitizedSources[index] = append([]byte(nil), source...)
 		total += len(source)
 		start := bytes.Index(source, []byte(secret))
@@ -782,10 +796,10 @@ func TestFixedVerificationSanitizerScansEveryTypedUntrustedFieldIndependently(t 
 	metadata := secretscan.ScanMetadata{Scanner: secretscan.ScannerName, ScannerVersion: secretscan.ScannerVersion, ScannerCommit: secretscan.ScannerCommit, RulesetIdentity: secretscan.RulesetIdentity, BuildProfile: secretscan.BuildProfile, HelperSHA256: helper, SourceCount: len(document.fields), ScannedByteCount: total}
 	initial, residual := metadata, metadata
 	initial.MatchCount = len(matches)
-	client := &fixedGenerationClientFixture{helper: helper, projection: fixedGenerationProjectionFixture{complete: true, sources: sanitizedSources, matches: matches, initial: initial, residual: residual, masked: masked}}
+	client := &fixedGenerationClientFixture{helper: helper, fields: sources, projection: fixedGenerationProjectionFixture{complete: true, sources: sanitizedSources, matches: matches, initial: initial, residual: residual, masked: masked}}
 	sanitizer := newFixedVerificationRequestSanitizer(client)
-	request, receipt, err := sanitizer.SanitizeVerification(context.Background(), raw, packet.ReviewScopeIdentity())
-	if err != nil || client.calls != 1 || receipt.Initial().FieldCount != len(document.fields) {
+	request, receipt, err := sanitizer.SanitizeVerification(context.Background(), raw, packet.ReviewScopeIdentity(), sentLinesFiles(t, raw.Payload()))
+	if err != nil || client.calls != 2 || receipt.Initial().FieldCount != len(document.fields) {
 		t.Fatalf("verification sanitize=(%#v,%#v,%v) calls=%d", request, receipt, err, client.calls)
 	}
 	dispatch, err := request.ProviderRequest()
@@ -808,12 +822,12 @@ func TestFixedVerificationSanitizerScansEveryTypedUntrustedFieldIndependently(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request, receipt, err := sanitizer.SanitizeVerification(context.Background(), generationRequest, packet.ReviewScopeIdentity()); err == nil || request.Identity() != "" || receipt.Identity() != "" {
+	if request, receipt, err := sanitizer.SanitizeVerification(context.Background(), generationRequest, packet.ReviewScopeIdentity(), sentLinesFiles(t, generationRequest.Payload())); err == nil || request.Identity() != "" || receipt.Identity() != "" {
 		t.Fatal("verification sanitizer accepted a generation request")
 	}
 	generationSanitizer := newFixedGenerationRequestSanitizer(client)
 	before := client.calls
-	if request, receipt, err := generationSanitizer.SanitizeGeneration(context.Background(), raw, packet.ReviewScopeIdentity()); err == nil || request.Identity() != "" || receipt.Identity() != "" || client.calls != before {
+	if request, receipt, err := generationSanitizer.SanitizeGeneration(context.Background(), raw, packet.ReviewScopeIdentity(), sentLinesFiles(t, raw.Payload())); err == nil || request.Identity() != "" || receipt.Identity() != "" || client.calls != before {
 		t.Fatal("generation sanitizer accepted or scanned a verification request")
 	}
 }

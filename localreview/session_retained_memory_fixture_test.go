@@ -40,12 +40,27 @@ const rmModelSecret = "LOCAL_MODEL_SOURCE_SENTINEL_9741"
 const rmModelKey = "local-test-key-not-a-real-credential"
 
 type rmModelSource struct {
-	ID      string `json:"source_id"`
-	Stage   string `json:"stage"`
-	Path    string `json:"path"`
-	Start   int    `json:"start_line"`
-	End     int    `json:"end_line"`
-	Content string `json:"content"`
+	ID      string           `json:"source_id"`
+	Stage   string           `json:"stage"`
+	Path    string           `json:"path"`
+	Change  string           `json:"change"`
+	Start   int              `json:"start_line"`
+	End     int              `json:"end_line"`
+	Changed []rmModelLines   `json:"changed_lines"`
+	Removed []rmModelRemoved `json:"removed_lines"`
+	Content string           `json:"content"`
+}
+
+// rmModelLines is a range of a custom_checks source's changed_lines.
+type rmModelLines struct {
+	Start int `json:"start_line"`
+	End   int `json:"end_line"`
+}
+
+// rmModelRemoved is a block of a custom_checks source's removed_lines.
+type rmModelRemoved struct {
+	After int    `json:"after_line"`
+	Text  string `json:"text"`
 }
 
 type rmModelPacket struct {
@@ -66,10 +81,18 @@ type rmModelPacket struct {
 	CheckRuns         json.RawMessage `json:"check_runs"`
 	Discussion        json.RawMessage `json:"discussion"`
 	Sources           []rmModelSource `json:"sources"`
+	Checks            []rmModelCheck  `json:"checks"`
 	Candidates        []struct {
 		ID       string   `json:"candidate_id"`
 		Evidence []string `json:"evidence_ids"`
 	} `json:"candidates"`
+}
+
+// rmModelCheck is a check of a custom_checks request.
+type rmModelCheck struct {
+	Name      string   `json:"name"`
+	Text      string   `json:"text"`
+	SourceIDs []string `json:"source_ids"`
 }
 
 type rmModelMemory struct {
@@ -119,6 +142,8 @@ type rmModelEndpoint struct {
 	stop       chan struct{}
 	enterOnce  sync.Once
 	cancelOnce sync.Once
+	// customChecks answers a custom_checks request; nil passes every check.
+	customChecks func(rmModelPacket) []any
 }
 
 func (m *rmModelEndpoint) snapshot() (int, []rmModelCapture) {
@@ -178,18 +203,18 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 	var packet rmModelPacket
 	request, requestErr := provider.NewRequest(provider.CapabilityReviewV1, "application/json", payload)
 	decodeErr := json.Unmarshal(payload, &packet)
-	contextVersion := 18
+	contextVersion := 19
 	if packet.Task == "candidate_generation" {
 		contextVersion = 17
 	}
 	if decodeErr != nil || requestErr != nil || packet.Version != contextVersion {
-		t.Error("model did not receive the v17 generation or the v18 verification context")
+		t.Error("model did not receive the v17 generation or the v19 verification context")
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
 	if packet.Task == "candidate_generation" {
 		err = review.ValidateCandidateModelRequest(request, packet.Scope)
-	} else if packet.Task == "candidate_verification" || packet.Task == "finding_discussion" || packet.Task == "check_authoring" {
+	} else if packet.Task == "candidate_verification" || packet.Task == "finding_discussion" || packet.Task == "check_authoring" || packet.Task == "custom_checks" {
 		err = review.ValidateVerificationModelRequest(request, packet.Scope)
 	} else {
 		err = fmt.Errorf("unexpected model task")
@@ -219,6 +244,18 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 			result["framework"] = "jest"
 		}
 		m.respond(t, w, result)
+		return
+	}
+	if packet.Task == "custom_checks" {
+		var checks []any
+		if m.customChecks != nil {
+			checks = m.customChecks(packet)
+		} else {
+			for _, check := range packet.Checks {
+				checks = append(checks, map[string]any{"name": check.Name, "status": "pass", "reason": "Every migration has a down step.", "evidence": []any{}})
+			}
+		}
+		m.respond(t, w, map[string]any{"schema_version": 1, "checks": checks})
 		return
 	}
 
@@ -789,7 +826,7 @@ func rmOptions(t *testing.T, f *rmModelFixture, c *rmClock) SessionOptions {
 	}
 	return SessionOptions{TenantID: "tenant-local", RepositoryID: "repository-local", Repository: repository,
 		ObjectsRoot: objects, Inventory: inventory, Policy: policy, Egress: EgressLocalOnly, Credentials: credentials,
-		IndexContext: rmIndexSource{}, Clock: c, Timeout: 5 * time.Second, ArtifactCapacity: 128, GenerationSanitizer: testsupport.NewCleanGenerationSanitizer(), VerificationSanitizer: testsupport.NewCleanVerificationSanitizer()}
+		IndexContext: rmIndexSource{}, Clock: c, Timeout: 5 * time.Second, ArtifactCapacity: 128, GenerationSanitizer: testsupport.FileCheckingGenerationSanitizer{}, VerificationSanitizer: testsupport.FileCheckingVerificationSanitizer{}}
 }
 
 // rmIndexSource proposes the unchanged caller of Changed as context, as a

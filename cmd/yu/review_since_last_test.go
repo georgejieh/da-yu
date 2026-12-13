@@ -762,11 +762,11 @@ type refusingRecheckSanitizer struct {
 	calls *atomic.Int32
 }
 
-func (s refusingRecheckSanitizer) SanitizeVerification(ctx context.Context, raw provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+func (s refusingRecheckSanitizer) SanitizeVerification(ctx context.Context, raw provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	if s.calls.Add(1) > 1 {
 		return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, errors.New("the secret scan failed")
 	}
-	return s.VerificationRequestSanitizer.SanitizeVerification(ctx, raw, scope)
+	return s.VerificationRequestSanitizer.SanitizeVerification(ctx, raw, scope, files)
 }
 
 // A recheck the secret scan refuses sends nothing; the finding is not

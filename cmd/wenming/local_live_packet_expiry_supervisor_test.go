@@ -36,8 +36,8 @@ func (s bootPacketExpirySanitizer) PublicationContentScanner() review.Publicatio
 	return publicationContentScannerFromGenerationSanitizer(s.GenerationRequestSanitizer)
 }
 
-func (s bootPacketExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
-	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope)
+func (s bootPacketExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope, files)
 	if err != nil {
 		return sanitized, receipt, err
 	}
@@ -56,8 +56,8 @@ func (s scopedLivePacketExpirySanitizer) PublicationContentScanner() review.Publ
 	return publicationContentScannerFromGenerationSanitizer(s.GenerationRequestSanitizer)
 }
 
-func (s scopedLivePacketExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
-	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope)
+func (s scopedLivePacketExpirySanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string, files review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
+	sanitized, receipt, err := s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope, files)
 	if err != nil || scope != s.target {
 		return sanitized, receipt, err
 	}

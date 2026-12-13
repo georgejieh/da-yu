@@ -178,7 +178,7 @@ func brokeredGenerationRequest(t *testing.T, scope audit.ReviewScope, clock *req
 	contextArtifact, err := artifact.New(scope, artifact.KindContextPacket, "application/json", artifact.ClassificationConfidential, artifact.OriginHost, artifact.ProtectionProcessPrivate, []string{requiredDigest("context-parent")}, raw.Payload(), created, clock.Now().Add(time.Hour))
 	requiredCheck(t, err)
 	sanitizer := testsupport.NewCleanGenerationSanitizer()
-	sanitized, receipt, err := sanitizer.SanitizeGeneration(ctx, raw, scope.Identity())
+	sanitized, receipt, err := sanitizer.SanitizeGeneration(ctx, raw, scope.Identity(), nil)
 	requiredCheck(t, err)
 	requestArtifact, receiptArtifact, err := review.NewSanitizedEgressArtifacts(contextArtifact, sanitized, receipt, sanitizer.ExpectedBinaryDigests(), created)
 	requiredCheck(t, err)

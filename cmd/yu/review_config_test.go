@@ -93,20 +93,71 @@ func TestReviewStopsOnAnInvalidConfig(t *testing.T) {
 	}
 }
 
-// A config of a newer schema, and a config that lists checks, stop the review.
-func TestReviewRefusesANewerConfigAndChecks(t *testing.T) {
-	for name, test := range map[string]struct{ config, want string }{
-		"newer version": {"version: 2\n", ".da-yu/config.yaml line 1: this config needs a newer Da Yu"},
-		"checks":        {checksConfig, "lists checks, and this version of Da Yu does not run custom checks yet, so a blocking check would be skipped"},
+// A config of a newer schema stops the review.
+func TestReviewRefusesANewerConfig(t *testing.T) {
+	checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": "version: 2\n"}, nil)
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	if code, _, stderr := runReviewCommand(t, checkout, "--no-checks"); code != 2 || len(transport.requests) != 0 || !initHas(stderr, ".da-yu/config.yaml line 1: this config needs a newer Da Yu") {
+		t.Fatalf("exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+}
+
+// The checks of the policy tree are answered after the review, by the
+// verifier's model, with the changed files their globs match; a check the
+// branch adds to its own config judges nothing. A failed error-mode check
+// blocks under every exit policy but always-zero.
+func TestReviewAnswersTheChecksOfThePolicyTree(t *testing.T) {
+	const onMain = "version: 1\nchecks:\n" +
+		"  - name: division-guard\n    paths: [\"*.go\"]\n    mode: error\n    text: Every division guards a zero divisor.\n" +
+		"  - name: migration-rollback\n    paths: [\"db/**\"]\n    mode: error\n    text: Each migration has a down step.\n"
+	const onBranch = "version: 1\nchecks:\n  - name: branch-check\n    paths: [\"**\"]\n    mode: error\n    text: Branch check that must judge nothing.\n"
+	checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": onMain}, map[string]string{".da-yu/config.yaml": onBranch})
+	latestChangeSetup(t, checkout)
+	for _, test := range []struct {
+		status string
+		exits  map[string]int
+	}{
+		{"pass", map[string]int{"default": 3, "findings": 0}},
+		{"fail", map[string]int{"default": 4, "findings": 4, "strict": 4, "always-zero": 0}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": test.config}, nil)
-			latestChangeSetup(t, checkout)
-			transport := latestFixtureTransport(t)
-			if code, _, stderr := runReviewCommand(t, checkout, "--no-checks"); code != 2 || len(transport.requests) != 0 || !initHas(stderr, test.want) {
-				t.Fatalf("exit=%d requests=%v\n%s", code, transport.requests, stderr)
+		transport := &remoteModelTransport{t: t, target: "https://ollama.com/v1/chat/completions", models: map[string]string{"gemma4:31b": "", "qwen3.5:397b": ""}, verificationSeverity: "low", customCheckStatus: test.status}
+		remoteModelClient(t, transport)
+		for policy, want := range test.exits {
+			transport.requests, transport.payloads = nil, nil
+			code, stdout, stderr := runReviewCommand(t, checkout, "--no-checks", "--branch", "--exit-code-policy", policy)
+			if code != want || !initHas(stderr, "lists 2 custom checks") {
+				t.Fatalf("%s, %s: exit=%d, want %d\nstdout:\n%s\nstderr:\n%s", test.status, policy, code, want, stdout, stderr)
 			}
-		})
+			var asked []string
+			for index, request := range transport.requests {
+				if strings.HasPrefix(request, "custom_checks:") {
+					asked = append(asked, transport.payloads[index])
+				}
+			}
+			if len(asked) != 1 || !strings.Contains(asked[0], `"name":"division-guard"`) || strings.Contains(asked[0], "migration-rollback") || strings.Contains(asked[0], "branch-check") {
+				t.Fatalf("%s, %s: custom checks requests %v\n%v", test.status, policy, transport.requests, asked)
+			}
+		}
+	}
+	code, stdout, _ := runReviewCommand(t, checkout, "--no-checks", "--branch", "--format", "json")
+	var result struct {
+		CustomChecks []struct {
+			Name     string `json:"name"`
+			Status   string `json:"status"`
+			Evidence []struct {
+				Path string `json:"path"`
+			} `json:"evidence"`
+		} `json:"custom_checks"`
+	}
+	if code != 4 || json.Unmarshal([]byte(stdout), &result) != nil || len(result.CustomChecks) != 2 ||
+		result.CustomChecks[0].Name != "division-guard" || result.CustomChecks[0].Status != "failed" || len(result.CustomChecks[0].Evidence) != 1 || result.CustomChecks[0].Evidence[0].Path != "a.go" ||
+		result.CustomChecks[1].Name != "migration-rollback" || result.CustomChecks[1].Status != "not_applicable" {
+		t.Fatalf("JSON: exit=%d %s", code, stdout)
+	}
+	code, stdout, _ = runReviewCommand(t, checkout, "--no-checks", "--branch", "--ignore-config")
+	if code != 3 || strings.Contains(stdout, "division-guard") {
+		t.Fatalf("--ignore-config: exit=%d\n%s", code, stdout)
 	}
 }
 
@@ -318,8 +369,7 @@ func TestConfigCheckPrintsTheConfigAsUnderstood(t *testing.T) {
 	}
 }
 
-// An invalid config exits 2 with the file, line and reason; a config that
-// lists checks is valid but refused by reviews, so it exits 2 too.
+// An invalid config exits 2 with the file, line and reason.
 func TestConfigCheckRefusesInvalidConfigs(t *testing.T) {
 	checkout := configCheckout(t, nil, nil)
 	file := filepath.Join(t.TempDir(), "config.yaml")
@@ -329,7 +379,6 @@ func TestConfigCheckRefusesInvalidConfigs(t *testing.T) {
 		{"version: 1\npaths:\n  exlude: [\"docs/**\"]\n", "", "yu config check: " + file + " line 3: unknown key \"exlude\".\n"},
 		{"version: 3\n", "", "yu config check: " + file + " line 1: this config needs a newer Da Yu.\n"},
 		{"review:\n  strictness: all\n", "", "yu config check: " + file + ": version is missing.\n"},
-		{checksConfig, "Reviews refuse this file: it lists checks", ""},
 	} {
 		if err := os.WriteFile(file, []byte(test.content), 0o644); err != nil {
 			t.Fatal(err)

@@ -110,10 +110,10 @@ type SessionOptions struct {
 	// LinkedIssuesNotListed counts the issues named past the
 	// MaxLinkedIssueMentions listed, which the walkthrough counts.
 	LinkedIssuesNotListed int
-	// AnswerRetry, when set, lets the finder and the verifier send their
-	// request once more after an answer that was not usable, when it allows
-	// the retry's reservation. Nil sends no such retry. An investigation
-	// session ignores it.
+	// AnswerRetry, when set, lets the finder, the verifier and each custom
+	// checks request be sent once more after an answer that was not usable,
+	// when it allows the retry's reservation. Nil sends no such retry. An
+	// investigation session ignores it.
 	AnswerRetry func(reservedMicroUSD uint64) bool
 	// Progress, when set, is called before each model request is sent. It runs
 	// on the dispatching goroutine and must return quickly.
@@ -143,6 +143,11 @@ type SessionOptions struct {
 	// changed file reach both models as path_instructions. An investigation
 	// session refuses them.
 	PathInstructions []review.PathInstruction
+	// CustomChecks are the checks of the repository's review config, read
+	// from the policy tree, which EvaluateCustomChecks asks the checker
+	// about after the run, at most review.MaxCustomChecks. An investigation
+	// session and a discussion refuse them.
+	CustomChecks []CustomCheckConfig
 	// NoPreExisting classifies no finding as pre-existing. A review of the
 	// commits since an earlier review sets it: its base is that review's
 	// head, so its unchanged lines can still be new on the branch.
@@ -188,6 +193,9 @@ type Session struct {
 	// checkWriter, set with ModelCheckFrameworks, sends WriteChecks's
 	// requests.
 	checkWriter *modelhandler.CheckWriter
+	// customChecks, set with CustomChecks, sends EvaluateCustomChecks's
+	// requests.
+	customChecks *modelhandler.CustomCheckEvaluator
 	// discussing marks a finding discussion session, whose runs Discuss
 	// reads, and rechecking a recheck session, whose runs Recheck reads.
 	discussing, rechecking bool
@@ -310,6 +318,17 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 			instructions[index] = review.PathInstruction{Paths: slices.Clone(instruction.Paths), Text: instruction.Text}
 		}
 		o.PathInstructions = instructions
+	}
+	if o.CustomChecks != nil {
+		if investigationPolicy != nil || turn != nil || !validCustomCheckConfigs(o.CustomChecks) {
+			return nil, ErrInvalidSession
+		}
+		checks := make([]CustomCheckConfig, len(o.CustomChecks))
+		for index, check := range o.CustomChecks {
+			check.Paths = slices.Clone(check.Paths)
+			checks[index] = check
+		}
+		o.CustomChecks = checks
 	}
 	// Learnings are for the finder alone; a discussion turn only asks the
 	// checker.
@@ -465,6 +484,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	}
 	var catalog runtimecatalog.PipelineCatalog
 	var checkWriter *modelhandler.CheckWriter
+	var customChecks *modelhandler.CustomCheckEvaluator
 	if investigationPolicy == nil {
 		policyGenerationAuthority, err := runtimecatalog.NewGenerationPolicyAuthorizerFromRuntimePolicy(o.Policy, o.Inventory, ledger)
 		if err != nil {
@@ -638,6 +658,14 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 					return nil, ErrInvalidSession
 				}
 			}
+			if len(o.CustomChecks) > 0 {
+				if customChecks, err = modelhandler.NewCustomCheckEvaluator(store, dispatchers, ledger, observedCustomChecksAuthorizer{policyVerificationAuthority, routeFailures}, o.Clock, verificationSanitizer); err != nil {
+					return nil, ErrInvalidSession
+				}
+				if retry != nil {
+					customChecks = customChecks.WithAnswerRetry(retry)
+				}
+			}
 			readiness, err := publicationhandler.NewReadinessHandler(store, diagnosticStore, o.Clock, o.Policy.ReviewPolicyIdentity(), o.Policy.Publication(), publicationScanner)
 			if err != nil {
 				return nil, ErrInvalidSession
@@ -663,7 +691,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	}
 	// This nonce binds a live opened root capability, not a pathname or Git origin.
 	rootID := digest("da-yu/local-root-session/v1:" + hex.EncodeToString(nonce))
-	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil}
+	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil}
 	if investigationPolicy != nil {
 		profile, err := runtimecatalog.NewInvestigationProfileFromRuntimePolicy(o.Policy, o.Inventory, *investigationPolicy, dispatchers.Identity())
 		if err != nil {

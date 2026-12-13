@@ -12,6 +12,9 @@ const (
 	// ProgressCheckWriter is a request that asks the checker for a
 	// model-written check.
 	ProgressCheckWriter
+	// ProgressCustomChecks is a request that asks the checker about the
+	// repository's custom checks.
+	ProgressCustomChecks
 )
 
 // ProgressEvent reports that a model request is being sent. Retry is set for

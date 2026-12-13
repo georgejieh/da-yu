@@ -29,9 +29,9 @@ type countingGenerationSanitizer struct {
 	calls *int
 }
 
-func (s countingGenerationSanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string) (reviewcore.SanitizedModelRequest, reviewcore.SanitizedEgressReceipt, error) {
+func (s countingGenerationSanitizer) SanitizeGeneration(ctx context.Context, request provider.Request, scope string, files reviewcore.SanitizationFiles) (reviewcore.SanitizedModelRequest, reviewcore.SanitizedEgressReceipt, error) {
 	*s.calls++
-	return s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope)
+	return s.GenerationRequestSanitizer.SanitizeGeneration(ctx, request, scope, files)
 }
 
 func TestDaemonFullLocalReviewBuildsBoundContextWithoutGeneration(t *testing.T) {

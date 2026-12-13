@@ -79,7 +79,7 @@ func WithIgnoredFindings(result Result, keys, reasons map[string]string) Result 
 		walkthrough.Risk = walkthrough.Risk.ForReported(reported)
 		with.wire.Walkthrough = walkthrough
 	}
-	if with.wire.Status == "findings" && with.wire.CI == "blocked" && with.wire.CheckRegressions == nil && !blocking {
+	if with.wire.Status == "findings" && with.wire.CI == "blocked" && with.wire.CheckRegressions == nil && !CustomChecksFailed(with.wire.CustomChecks) && !blocking {
 		with.wire.CI = "inconclusive"
 	}
 	if !fitsOutputBounds(with) {

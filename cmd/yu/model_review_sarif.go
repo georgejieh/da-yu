@@ -189,9 +189,19 @@ func buildModelReviewSARIFWithContributors(report localreview.Report, contributo
 	}
 	properties.StyleAdvice = modelReviewStyleAdvice(report.StyleAdvice)
 	properties.CheckRegressions = report.CheckRegressions
+	for _, check := range report.CustomChecks {
+		properties.CustomChecks = append(properties.CustomChecks, sarifCustomCheck{Name: check.Name, Mode: check.Mode, Status: check.Status})
+	}
+	invocation := withUnplacedFindings(modelReviewInvocation(report, len(results)), unplaced)
+	// A failed custom check is a result of its own after the findings; an
+	// error-mode check that was not evaluated is an error notification.
+	custom, customRules, notifications := customCheckSARIFResults(report.CustomChecks)
+	results = append(results, custom...)
+	ruleList = append(ruleList, customRules...)
+	invocation.ToolExecutionNotifications = append(invocation.ToolExecutionNotifications, notifications...)
 	log := sarifLog{Schema: sarifSchemaURI, Version: "2.1.0", Runs: []sarifRun{{
 		Tool:        sarifTool{Driver: sarifDriver{Name: "Da Yu", Rules: ruleList}},
-		Invocations: []sarifInvocation{withUnplacedFindings(modelReviewInvocation(report, len(results)), unplaced)},
+		Invocations: []sarifInvocation{invocation},
 		Results:     results, Properties: properties,
 	}}}
 	return log, nil

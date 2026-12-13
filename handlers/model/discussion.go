@@ -400,7 +400,7 @@ func (h *DiscussionHandler) Execute(ctx context.Context, task controlplane.TaskE
 	if err != nil {
 		return generationFailure(controlplane.RunFailureResourceLimit)
 	}
-	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeVerification(ctx, raw, scope.Identity())
+	sanitized, receipt, sanitizeErr := h.sanitizer.SanitizeVerification(ctx, raw, scope.Identity(), contextSanitizationFiles(h.store, scope, contextArtifact, started))
 	if sanitizeErr != nil {
 		if ctx.Err() != nil {
 			return generationFailure(controlplane.RunFailureCanceled)
