@@ -10,6 +10,14 @@ All notable changes to released versions of Da Yu will be documented in this fil
   The checker sees which lines each file gained and lost, and the files the change removed.
   The GitHub Action reports them in its summary and in the new `checks-failed` output, and
   `yu brief` lists them.
+- `yu codebase` now shows the conventions of a commit, in text and as `conventions` in its JSON:
+  the leading naming style of each kind of definition in each language, the logging, error, HTTP
+  and testing libraries that files import, well-known calls such as `errors.Is` or `logger.warning`,
+  and the rules that flake8, ruff, staticcheck and ESLint configuration files at the root select.
+  Each comes with counts and up to three example locations. Everything is measured from the
+  repository index and the configuration files; nothing is run, and an ESLint configuration
+  written in JavaScript is listed but not read. Reviews do not receive conventions yet. See
+  [codebase](docs/codebase.md#what-it-shows).
 - `yu review` reads the GitHub issues the change closes as stated intent: those a commit message
   names after a closing keyword such as `Fixes #12`, and those named with `--issue`, at most 3.
   Both models compare the change with each issue's title and body, labeled `external_unverified`,
