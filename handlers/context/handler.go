@@ -335,7 +335,7 @@ func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutio
 	if h.packetOnly && h.preparer != nil {
 		return failure(controlplane.RunFailurePolicy)
 	}
-	at := h.clock.Now().UTC()
+	at := request.LeaseTime(h.clock.Now()).UTC()
 	if at.UnixMilli() <= 0 || at.After(request.Lease().ExpiresAt()) {
 		return failure(controlplane.RunFailureCanceled)
 	}
@@ -353,7 +353,7 @@ func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutio
 			if err != nil {
 				return failure(controlplane.RunFailureResourceLimit)
 			}
-			prepared, err := h.preparer.PrepareContextAbstention(ctx, request.Plan(), request.Lease(), encoded, assemblyFailure, at)
+			prepared, err := h.preparer.PrepareContextAbstention(ctx, request.Plan(), request.Lease(), encoded, assemblyFailure, h.clock.Now().UTC())
 			if err != nil || prepared.ArtifactIdentity() != abstention.Identity() {
 				return failure(controlplane.RunFailureInternal)
 			}

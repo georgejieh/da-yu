@@ -56,7 +56,7 @@ type fixedVerificationAuthorizer struct {
 }
 
 func (a *fixedVerificationAuthorizer) Identity() string { return a.identity }
-func (a *fixedVerificationAuthorizer) Authorize(_ context.Context, _ audit.ReviewScope, request provider.Request, _ gateway.RouteExecutionRecord) (VerificationAuthority, error) {
+func (a *fixedVerificationAuthorizer) Authorize(_ context.Context, _ audit.ReviewScope, request provider.Request, _ gateway.RouteExecutionRecord, _ time.Time) (VerificationAuthority, error) {
 	a.calls++
 	a.requestIdentity = request.Identity()
 	return a.authority, nil
@@ -358,14 +358,14 @@ func TestPolicyVerificationAuthorizerFiltersAndAuditsIndependentRoute(t *testing
 	budget, _ := provider.NewModelCostBudget(1, 100, 0)
 	ranking, _ := gateway.NewRouteRankingPolicy(nil)
 	independence, _ := gateway.NewRouteIndependencePolicy(gateway.RouteIndependenceDistinctProvider)
-	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger, fixedClock{at: time.UnixMilli(210)})
+	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rawAuthority, rawErr := authorizer.Authorize(context.Background(), scope, rawRequest, generation.RouteExecution()); rawErr == nil || rawAuthority.Identity() != "" || inventory.calls != 0 {
+	if rawAuthority, rawErr := authorizer.Authorize(context.Background(), scope, rawRequest, generation.RouteExecution(), time.UnixMilli(210)); rawErr == nil || rawAuthority.Identity() != "" || inventory.calls != 0 {
 		t.Fatal("verifier authorizer accepted raw unscanned authority")
 	}
-	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution())
+	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution(), time.UnixMilli(210))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,11 +516,11 @@ func TestInvestigationSelectedRemoteVerifierStopsBeforeClaimCostOrDispatch(t *te
 	budget, _ := provider.NewModelCostBudget(1, 100, 0)
 	ranking, _ := gateway.NewRouteRankingPolicy(nil)
 	independence, _ := gateway.NewRouteIndependencePolicy(gateway.RouteIndependenceDistinctProvider)
-	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger, fixedClock{at: time.UnixMilli(210)})
+	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution())
+	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution(), time.UnixMilli(210))
 	if err != nil {
 		t.Fatal(err)
 	}

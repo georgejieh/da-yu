@@ -38,6 +38,7 @@ func (j *FileRunJournal) SettleOwnerContextInput(ctx context.Context, store *art
 	if j == nil || store == nil || ledger == nil || req.Clock == nil || ctx == nil || req.Plan.Validate() != nil || req.Lease.Validate() != nil || req.Prepared.event.Validate() != nil || req.Prepared.event.Kind() != RunEventContextInputPrepared {
 		return ReviewRunState{}, ErrPreparedContextInput
 	}
+	req.Clock = NewLeaseClock(j.runClock(req.Plan.Scope()), req.Clock)
 	scope := req.Plan.Scope()
 	var settlement RunEvent
 	var result ReviewRunState
@@ -96,6 +97,7 @@ func (j *FileRunJournal) SettlePreparedOwnerContextInput(ctx context.Context, st
 	if j == nil || ctx == nil || store == nil || ledger == nil || req.Clock == nil || req.Plan.Validate() != nil || req.Lease.Validate() != nil || req.Prepared.event.Validate() != nil || req.Prepared.event.Kind() != RunEventContextInputPrepared {
 		return ReviewRunState{}, ErrPreparedContextInput
 	}
+	req.Clock = NewLeaseClock(j.runClock(req.Plan.Scope()), req.Clock)
 	grant, ok := ctx.Value(scopeGateContextKey{}).(*scopeGateGrant)
 	if !ok || grant.journal != j || grant.scope != req.Plan.Scope().Identity() || !grant.live.Load() {
 		return ReviewRunState{}, ErrPreparedContextInput
@@ -257,6 +259,7 @@ func (j *FileRunJournal) ReconcileOwnerContextSettlement(ctx context.Context, st
 	if j == nil || store == nil || ledger == nil || req.Clock == nil || ctx == nil || req.Plan.Validate() != nil || req.Lease.Validate() != nil || req.Prepared.event.Validate() != nil || req.Prepared.event.Kind() != RunEventContextInputPrepared {
 		return ErrPreparedContextInput
 	}
+	req.Clock = NewLeaseClock(j.clocks.get(req.Plan.Scope()), req.Clock)
 	return j.ReconcileScopeIntent(ctx, req.Plan.Scope(), ownerContextInputSettlementKind, ownerSettlementExpected(req.Plan, req.Prepared), func(inner context.Context) error {
 		_, err := j.verifyOwnerContextInputSettlement(inner, store, ledger, req, true, "")
 		return err
@@ -274,6 +277,7 @@ func (j *FileRunJournal) ReconcilePersistedOwnerContextSettlement(ctx context.Co
 	if err != nil || len(stream) < 3 || stream[len(stream)-1].Kind() != RunEventContextInputSettled || stream[len(stream)-2].Kind() != RunEventContextInputPrepared {
 		return fmt.Errorf("persisted settlement head: %w", errors.Join(ErrPreparedContextInput, err))
 	}
+	clock = NewLeaseClock(j.clocks.get(scope), clock)
 	prepared := PreparedContextInput{event: stream[len(stream)-2]}
 	d := prepared.Descriptor()
 	if !d.valid(scope) {
@@ -302,6 +306,26 @@ func (j *FileRunJournal) ReconcilePersistedOwnerContextSettlement(ctx context.Co
 		_, err := j.verifyOwnerContextInputSettlement(inner, store, ledger, req, true, "")
 		return err
 	})
+}
+
+// runClock returns the lease clock of scope's run as runClocks.start does
+// for the run's state in the journal.
+func (j *FileRunJournal) runClock(scope audit.ReviewScope) *RunClock {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	plan, found, err := j.loadPlan(scope)
+	if err != nil || !found {
+		return j.clocks.get(scope)
+	}
+	stream, err := j.loadStream(scope)
+	if err != nil {
+		return j.clocks.get(scope)
+	}
+	state, err := ReplayReviewRun(plan, stream)
+	if err != nil {
+		return j.clocks.get(scope)
+	}
+	return j.clocks.start(state)
 }
 
 func (j *FileRunJournal) ownerSettlementStream(ctx context.Context, scope audit.ReviewScope) ([]RunEvent, ReviewRunPlan, error) {
@@ -342,6 +366,7 @@ func (j *FileRunJournal) ReconcilePersistedOwnerContextInputPreparation(ctx cont
 		if err != nil || len(stream) < 2 {
 			return errors.Join(ErrScopeIntentUnresolved, ErrPreparedContextInput, err)
 		}
+		clock := NewLeaseClock(j.clocks.get(scope), clock)
 		committed := stream[len(stream)-1].Kind() == RunEventContextInputSettled
 		index := len(stream) - 1
 		if committed {
@@ -418,7 +443,7 @@ func (j *FileRunJournal) ReconcilePersistedOwnerContextInputPreparation(ctx cont
 				return errors.Join(ErrScopeIntentUnresolved, err)
 			}
 			runtime, ok := state.Task(prepared.event.TaskKey())
-			now := clock.Now().UTC()
+			now := j.clocks.start(state).At(clock.wall.Now().UTC()).UTC()
 			if !ok || state.Status() != ReviewRunActive || runtime.Status() != TaskRuntimeLeased ||
 				runtime.preparedEventIdentity != prepared.Identity() || runtime.Attempts() != prepared.event.Attempt() ||
 				runtime.LeaseTokenIdentity() != prepared.event.LeaseTokenIdentity() || !now.Before(runtime.LeaseExpiresAt()) ||

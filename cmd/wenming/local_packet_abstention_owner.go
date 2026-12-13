@@ -23,9 +23,10 @@ func (o *localPacketOwner) PrepareAbstention(ctx context.Context, request contro
 		return err
 	}
 	scope := request.Plan().Scope()
+	clock := request.LeaseClock(o.clock)
 	var prepared controlplane.PreparedContextAbstention
 	preflight := func(inner context.Context) (string, error) {
-		now := o.clock.Now().UTC()
+		now := clock.Now().UTC()
 		if !ownerPacketTimeValid(inner, request, now) || !now.Before(candidate.ExpiresAt()) {
 			return "", contexthandler.ErrPacketAuthority
 		}
@@ -49,7 +50,7 @@ func (o *localPacketOwner) PrepareAbstention(ctx context.Context, request contro
 		return hex.EncodeToString(digest[:]), nil
 	}
 	return o.journal.WithScopeIntentPrepared(ctx, scope, "abstention-prepare-v1", preflight, func(inner context.Context) error {
-		now := o.clock.Now().UTC()
+		now := clock.Now().UTC()
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -61,11 +62,11 @@ func (o *localPacketOwner) PrepareAbstention(ctx context.Context, request contro
 		if err != nil {
 			return err
 		}
-		prepared, err = coordinator.PrepareContextAbstention(inner, request.Plan(), request.Lease(), encoded, failure, now)
+		prepared, err = coordinator.PrepareContextAbstention(inner, request.Plan(), request.Lease(), encoded, failure, o.clock.Now().UTC())
 		if err != nil {
 			return err
 		}
-		now = o.clock.Now().UTC()
+		now = clock.Now().UTC()
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -76,14 +77,14 @@ func (o *localPacketOwner) PrepareAbstention(ctx context.Context, request contro
 		if err != nil {
 			return err
 		}
-		now = o.clock.Now().UTC()
+		now = clock.Now().UTC()
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
-		_, err = coordinator.CompleteTask(inner, request.Plan(), request.Lease(), completion, now)
+		_, err = coordinator.CompleteTask(inner, request.Plan(), request.Lease(), completion, o.clock.Now().UTC())
 		return err
 	}, func(inner context.Context) error {
-		now := o.clock.Now().UTC()
+		now := clock.Now().UTC()
 		if now.UnixMilli() <= 0 {
 			return contexthandler.ErrPacketAuthority
 		}

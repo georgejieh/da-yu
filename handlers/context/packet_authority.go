@@ -83,6 +83,10 @@ func (p *PacketAuthority) Prepare(ctx context.Context, request controlplane.Task
 		request.Task().MaxAttempts() != 1 || !equalStrings(request.Task().Dependencies(), []string{"analysis", "memory"}) {
 		return controlplane.PreparedContextPacket{}, ErrPacketAuthority
 	}
+	// Leases, stamps and reads use the run's lease time; the coordinator maps
+	// its own wall reading.
+	wall := p.clock
+	p = &PacketAuthority{store: p.store, coordinator: p.coordinator, clock: request.LeaseClock(wall), ownerRoot: p.ownerRoot}
 	now := p.clock.Now().UTC()
 	if ctx.Err() != nil || now.UnixMilli() <= 0 || !now.Before(request.Lease().ExpiresAt()) {
 		return controlplane.PreparedContextPacket{}, ErrPacketAuthority
@@ -127,7 +131,7 @@ func (p *PacketAuthority) Prepare(ctx context.Context, request controlplane.Task
 		if ctx.Err() != nil || !freshAt.Before(request.Lease().ExpiresAt()) || !freshAt.Before(value.ExpiresAt()) {
 			return ErrPacketAuthority
 		}
-		prepared, stateErr = p.coordinator.PrepareContextPacket(ctx, request.Plan(), request.Lease(), descriptor, freshAt)
+		prepared, stateErr = p.coordinator.PrepareContextPacket(ctx, request.Plan(), request.Lease(), descriptor, wall.Now().UTC())
 		if stateErr != nil {
 			return errors.Join(ErrPacketAuthority, stateErr)
 		}

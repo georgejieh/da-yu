@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/audit"
 	contexthandler "github.com/georgejieh/da-yu/handlers/context"
 	modelhandler "github.com/georgejieh/da-yu/handlers/model"
@@ -65,15 +64,15 @@ func (i StaticVerificationRouteInventory) Snapshot(ctx context.Context, scope au
 	}
 	return snapshot, nil
 }
-func NewVerificationPolicyAuthorizer(inventory StaticVerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger, clock artifact.Clock) (*modelhandler.PolicyVerificationAuthorizer, error) {
-	return newVerificationPolicyAuthorizer(review.ModelRequestTransportStandard, inventory, requirements, constraints, budget, ranking, independence, ledger, clock)
+func NewVerificationPolicyAuthorizer(inventory StaticVerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger) (*modelhandler.PolicyVerificationAuthorizer, error) {
+	return newVerificationPolicyAuthorizer(review.ModelRequestTransportStandard, inventory, requirements, constraints, budget, ranking, independence, ledger)
 }
 
-func newVerificationPolicyAuthorizer(transport review.ModelRequestTransport, inventory StaticVerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger, clock artifact.Clock) (*modelhandler.PolicyVerificationAuthorizer, error) {
+func newVerificationPolicyAuthorizer(transport review.ModelRequestTransport, inventory StaticVerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger) (*modelhandler.PolicyVerificationAuthorizer, error) {
 	if inventory.inventory.Validate() != nil || inventory.selected != nil && inventory.selected.Validate() != nil {
 		return nil, ErrInvalidRouteAuthority
 	}
-	authorizer, err := modelhandler.NewPolicyVerificationAuthorizerForTransport(transport, inventory, requirements, constraints, budget, ranking, independence, ledger, clock)
+	authorizer, err := modelhandler.NewPolicyVerificationAuthorizerForTransport(transport, inventory, requirements, constraints, budget, ranking, independence, ledger)
 	if err != nil {
 		return nil, ErrInvalidRouteAuthority
 	}
@@ -87,7 +86,7 @@ func NewGenerationPolicyAuthorizerFromRuntimePolicy(configuration runtimeconfig.
 	// The authorizer plans over every inventory candidate.
 	return newGenerationPolicyAuthorizer(configuration.ModelRequestTransport(inventory.Candidates()), configuration.ReviewPolicyIdentity(), configuration.Requirements(), configuration.Constraints(), configuration.Budget(), inventory, configuration.Ranking(), ledger)
 }
-func NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration runtimeconfig.RuntimePolicy, inventory StaticVerificationRouteInventory, ledger audit.Ledger, clock artifact.Clock) (*modelhandler.PolicyVerificationAuthorizer, error) {
+func NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration runtimeconfig.RuntimePolicy, inventory StaticVerificationRouteInventory, ledger audit.Ledger) (*modelhandler.PolicyVerificationAuthorizer, error) {
 	if configuration.Validate() != nil || configuration.ValidateAgainstInventory(inventory.inventory) != nil || configuration.InventoryIdentity() != inventory.Identity() {
 		return nil, ErrInvalidRouteAuthority
 	}
@@ -122,5 +121,5 @@ func NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration runtimeconfi
 	if inventory.selected != nil {
 		routes = inventory.selected.Routes()
 	}
-	return newVerificationPolicyAuthorizer(configuration.ModelRequestTransport(routes), inventory, configuration.Requirements(), configuration.Constraints(), configuration.Budget(), ranking, configuration.Independence(), ledger, clock)
+	return newVerificationPolicyAuthorizer(configuration.ModelRequestTransport(routes), inventory, configuration.Requirements(), configuration.Constraints(), configuration.Budget(), ranking, configuration.Independence(), ledger)
 }

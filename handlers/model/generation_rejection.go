@@ -132,8 +132,9 @@ func (h *GenerationHandler) recordDocumentShapeRejection(ctx context.Context, ta
 	if !input.IsSanitized() {
 		return ErrInvalidGenerationRejection
 	}
+	clock := task.LeaseClock(h.clock)
 	live := func() bool {
-		now := h.clock.Now().UTC()
+		now := clock.Now().UTC()
 		return ctx.Err() == nil && now.Before(task.Lease().ExpiresAt()) && now.Before(contextArtifact.ExpiresAt())
 	}
 	if !live() {
@@ -149,20 +150,20 @@ func (h *GenerationHandler) recordDocumentShapeRejection(ctx context.Context, ta
 	if err != nil {
 		return err
 	}
-	value, err := artifact.New(task.Plan().Scope(), artifact.KindGenerationRejection, "application/json", contextArtifact.Classification(), artifact.OriginHost, contextArtifact.Protection(), []string{inputArtifact.Identity(), contextArtifact.Identity(), h.HandlerIdentity(), attempt.Identity(), input.SanitizedRequestArtifactIdentity(), input.SanitizedEgressReceiptArtifactIdentity()}, payload, h.clock.Now().UTC(), contextArtifact.ExpiresAt())
+	value, err := artifact.New(task.Plan().Scope(), artifact.KindGenerationRejection, "application/json", contextArtifact.Classification(), artifact.OriginHost, contextArtifact.Protection(), []string{inputArtifact.Identity(), contextArtifact.Identity(), h.HandlerIdentity(), attempt.Identity(), input.SanitizedRequestArtifactIdentity(), input.SanitizedEgressReceiptArtifactIdentity()}, payload, clock.Now().UTC(), contextArtifact.ExpiresAt())
 	if err != nil {
 		return err
 	}
 	if !live() {
 		return ErrInvalidGenerationRejection
 	}
-	if _, err = h.store.Put(ctx, value, h.clock.Now().UTC()); err != nil {
+	if _, err = h.store.Put(ctx, value, clock.Now().UTC()); err != nil {
 		return err
 	}
 	if !live() {
 		return ErrInvalidGenerationRejection
 	}
-	stored, err := h.store.Get(ctx, task.Plan().Scope(), value.Identity(), h.clock.Now().UTC())
+	stored, err := h.store.Get(ctx, task.Plan().Scope(), value.Identity(), clock.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -180,7 +181,7 @@ func (h *GenerationHandler) recordDocumentShapeRejection(ctx context.Context, ta
 	if err != nil || !exists {
 		return ErrInvalidGenerationRejection
 	}
-	event, err := audit.NewEvent(task.Plan().Scope(), head.Sequence()+1, head.Identity(), audit.EventGenerationRejected, value.Identity(), []string{inputArtifact.Identity(), contextArtifact.Identity(), attempt.Identity()}, h.clock.Now().UTC())
+	event, err := audit.NewEvent(task.Plan().Scope(), head.Sequence()+1, head.Identity(), audit.EventGenerationRejected, value.Identity(), []string{inputArtifact.Identity(), contextArtifact.Identity(), attempt.Identity()}, clock.Now().UTC())
 	if err != nil {
 		return err
 	}

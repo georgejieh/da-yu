@@ -16,10 +16,6 @@ import (
 	"github.com/georgejieh/da-yu/runtimeconfig"
 )
 
-type terminalExpiryClock struct{ at time.Time }
-
-func (c terminalExpiryClock) Now() time.Time { return c.at }
-
 func terminalExpiryAuditEvent(event audit.Event, scope audit.ReviewScope, sequence uint64, previous string, kind audit.EventKind, subject string, parents []string, earliest, latest time.Time) bool {
 	slices.Sort(parents)
 	return event.Validate() == nil && event.Scope() == scope && event.Sequence() == sequence && event.PreviousIdentity() == previous && event.Kind() == kind && event.SubjectIdentity() == subject && slices.Equal(event.CausalParentIdentities(), parents) && event.OccurredAtUnixMilliseconds() >= earliest.UnixMilli() && event.OccurredAtUnixMilliseconds() <= latest.UnixMilli()
@@ -168,11 +164,11 @@ func validateTerminalExpiryVerifier(ctx context.Context, events []audit.Event, n
 		return err
 	}
 	memoryLedger := audit.NewMemoryLedger()
-	authorizer, err := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, inventoryView, memoryLedger, terminalExpiryClock{time.UnixMilli(events[next].OccurredAtUnixMilliseconds())})
+	authorizer, err := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, inventoryView, memoryLedger)
 	if err != nil {
 		return err
 	}
-	authority, err := authorizer.Authorize(ctx, fact.Plan().Scope(), request, generation.RouteExecution())
+	authority, err := authorizer.Authorize(ctx, fact.Plan().Scope(), request, generation.RouteExecution(), time.UnixMilli(events[next].OccurredAtUnixMilliseconds()))
 	if err != nil || !authority.MatchesGeneration(request, generation.RouteExecution()) {
 		return errTerminalModelExpiry
 	}

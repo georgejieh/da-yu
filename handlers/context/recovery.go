@@ -67,15 +67,17 @@ func recoverPreparedContextAbstention(ctx context.Context, coordinator *controlp
 	if err != nil || value.Identity() != prepared.ArtifactIdentity() || validateContextAbstentionForTask(value, plan, task) != nil {
 		return ErrContextAbstentionRecovery
 	}
-	if err := validatePreparedAbstentionLineage(ctx, store, plan, state, value, prepared.Failure(), at); err != nil {
+	// Stored artifacts are read in the run's lease time; the coordinator maps at itself.
+	leaseAt := coordinator.LeaseTime(state, at)
+	if err := validatePreparedAbstentionLineage(ctx, store, plan, state, value, prepared.Failure(), leaseAt); err != nil {
 		return ErrContextAbstentionRecovery
 	}
-	stored, err := store.Get(ctx, plan.Scope(), value.Identity(), at)
+	stored, err := store.Get(ctx, plan.Scope(), value.Identity(), leaseAt)
 	if errors.Is(err, artifact.ErrArtifactNotFound) {
-		if _, err = store.Put(ctx, value, at); err != nil {
+		if _, err = store.Put(ctx, value, leaseAt); err != nil {
 			return ErrContextAbstentionRecovery
 		}
-		stored, err = store.Get(ctx, plan.Scope(), value.Identity(), at)
+		stored, err = store.Get(ctx, plan.Scope(), value.Identity(), leaseAt)
 	}
 	if err != nil || stored.Identity() != value.Identity() || !reflect.DeepEqual(stored.Provenance(), value.Provenance()) || validateContextAbstentionForTask(stored, plan, task) != nil {
 		return ErrContextAbstentionRecovery

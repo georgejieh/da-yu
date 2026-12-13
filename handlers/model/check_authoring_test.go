@@ -5,15 +5,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/testsupport"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // sequenceDispatcher answers its calls with results in order, and keeps the
@@ -46,20 +49,22 @@ type checkAuthorizer struct {
 	calls  int
 }
 
-func (a *checkAuthorizer) AuthorizeCheckAuthoring(_ context.Context, scope audit.ReviewScope, request provider.Request, _, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+func (a *checkAuthorizer) AuthorizeCheckAuthoring(_ context.Context, scope audit.ReviewScope, request provider.Request, _, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	a.calls++
 	if a.err != nil {
 		return gateway.RouteAttemptAuthorization{}, a.err
 	}
 	authorization := routeAuthorization(a.t, scope, request, "verifier-provider", "test-verifier", "primary/verifier", "verifier-model", "1", strings.Repeat("d", 64), verification.RouteRecordIdentity())
-	appendSelectionEvent(a.t, a.ledger, scope, authorization, time.UnixMilli(220))
+	appendSelectionEvent(a.t, a.ledger, scope, authorization, at)
 	return authorization, nil
 }
 
-// writtenChecks is what one CheckWriter.Write call returned.
+// writtenChecks is what one CheckWriter.Write call returned, and the stored
+// verification it read.
 type writtenChecks struct {
 	checks    []review.AuthoredCheck
 	unwritten []review.UnwrittenCheck
+	stored    artifact.Artifact
 }
 
 // writeChecksAfterVerification runs the verifier of the completed generation
@@ -69,6 +74,13 @@ type writtenChecks struct {
 // verification, read again after the checks, the dispatcher, the run's ledger
 // events and what Write returned.
 func writeChecksAfterVerification(t *testing.T, authorizer *checkAuthorizer, answer gateway.RouteDispatchResult) (VerificationResult, *sequenceDispatcher, []audit.Event, writtenChecks) {
+	t.Helper()
+	return writeChecksAfterVerificationOn(t, authorizer, answer, time.UnixMilli(222), nil)
+}
+
+// writeChecksAfterVerificationOn is writeChecksAfterVerification with a check
+// writer whose wall clock reads wall, writing on the run's lease clock run.
+func writeChecksAfterVerificationOn(t *testing.T, authorizer *checkAuthorizer, answer gateway.RouteDispatchResult, wall time.Time, run *controlplane.RunClock) (VerificationResult, *sequenceDispatcher, []audit.Event, writtenChecks) {
 	t.Helper()
 	scope, store, ledger, contextArtifact, inputArtifact, generationArtifact, generation := completedGenerationFixture(t)
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
@@ -108,15 +120,15 @@ func writeChecksAfterVerification(t *testing.T, authorizer *checkAuthorizer, ans
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := NewCheckWriter(store, catalog, ledger, authorizer, fixedClock{at: time.UnixMilli(222)}, sanitizer, []string{review.TestFrameworkGo})
+	writer, err := NewCheckWriter(store, catalog, ledger, authorizer, fixedClock{at: wall}, sanitizer, []string{review.TestFrameworkGo})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := writer.Write(context.Background(), scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, []string{strings.Repeat("d", 64)}); err == nil || len(dispatcher.payloads) != 1 {
+	if _, _, err := writer.Write(context.Background(), run, scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, []string{strings.Repeat("d", 64)}); err == nil || len(dispatcher.payloads) != 1 {
 		t.Fatal("a check was asked for a finding the verification did not verify")
 	}
-	var written writtenChecks
-	if written.checks, written.unwritten, err = writer.Write(context.Background(), scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, []string{before.VerifiedFindings().Findings()[0].Identity()}); err != nil {
+	written := writtenChecks{stored: output}
+	if written.checks, written.unwritten, err = writer.Write(context.Background(), run, scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, []string{before.VerifiedFindings().Findings()[0].Identity()}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ParseStoredVerificationResultArtifact(context.Background(), store, time.UnixMilli(223), output, generationArtifact, inputArtifact, contextArtifact)
@@ -190,5 +202,30 @@ func TestCheckAuthoringAnswersNeverChangeTheVerification(t *testing.T) {
 				t.Fatalf("written %+v", written)
 			}
 		})
+	}
+}
+
+// Checks are written on the run's lease clock: after the wall clock steps
+// past the stored verification's retention, the verification is still read,
+// and the request is recorded and settled in lease time.
+func TestCheckAuthoringWritesOnTheRunLeaseClock(t *testing.T) {
+	var stepped atomic.Int64
+	t.Cleanup(wallclock.SetElapsedSource(func(at time.Time) time.Duration { return time.Duration(at.UnixNano() - stepped.Load()) }))
+	run := controlplane.NewReceiptClock(controlplane.ReviewRunPlan{}, controlplane.TaskLease{}, time.UnixMilli(222))
+	step := 400 * 24 * time.Hour
+	stepped.Store(int64(step))
+	wall := time.UnixMilli(222).Add(step)
+	answer := providerDocumentResult(t, `{"schema_version":1,"framework":"go_test","content":"package main\n"}`)
+	_, _, events, written := writeChecksAfterVerificationOn(t, &checkAuthorizer{}, answer, wall, run)
+	if !written.stored.ExpiresAt().Before(wall) {
+		t.Fatal("the step does not pass the verification's retention")
+	}
+	if len(written.checks) != 1 || written.unwritten != nil || len(events) != 12 {
+		t.Fatalf("written %+v, events %d", written, len(events))
+	}
+	for _, event := range events[8:] {
+		if event.OccurredAtUnixMilliseconds() != 222 {
+			t.Fatalf("%s recorded at %d, not in lease time", event.Kind(), event.OccurredAtUnixMilliseconds())
+		}
 	}
 }

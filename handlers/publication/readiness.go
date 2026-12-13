@@ -233,7 +233,7 @@ func (h *ReadinessHandler) Execute(ctx context.Context, request controlplane.Tas
 	if ctx.Err() != nil {
 		return failure(controlplane.RunFailureCanceled)
 	}
-	at := h.clock.Now().UTC()
+	at := request.LeaseTime(h.clock.Now()).UTC()
 	if at.UnixMilli() <= 0 || at.After(request.Lease().ExpiresAt()) {
 		return failure(controlplane.RunFailureCanceled)
 	}

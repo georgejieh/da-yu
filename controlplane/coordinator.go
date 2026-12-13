@@ -329,7 +329,7 @@ func (c *Coordinator) Advance(ctx context.Context, plan ReviewRunPlan, at time.T
 		if err != nil {
 			return ReviewRunState{}, err
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely {
 			return ReviewRunState{}, ErrRunTransitionSequenceMismatch
 		}
@@ -405,7 +405,7 @@ func (c *Coordinator) ClaimTask(ctx context.Context, plan ReviewRunPlan, taskKey
 		if err != nil {
 			return TaskLease{}, false, err
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely {
 			return TaskLease{}, false, ErrRunTransitionSequenceMismatch
 		}
@@ -456,7 +456,7 @@ func (c *Coordinator) RenewTaskLease(ctx context.Context, plan ReviewRunPlan, le
 		if state.Status() != ReviewRunActive {
 			return TaskLease{}, ReviewRunState{}, ErrRunAlreadyTerminal
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely {
 			return TaskLease{}, ReviewRunState{}, ErrRunTransitionSequenceMismatch
 		}
@@ -560,7 +560,7 @@ func (c *Coordinator) CompleteTask(ctx context.Context, plan ReviewRunPlan, leas
 		if runtime.preparedEventIdentity != "" && (completion.Status() != TaskCompletionFailed || completion.OutputIdentity() != runtime.preparedEvent.OutputIdentity() || completion.Failure() != runtime.preparedEvent.Failure()) {
 			return ReviewRunState{}, ErrPreparedContextAbstention
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely {
 			return ReviewRunState{}, ErrRunTransitionSequenceMismatch
 		}
@@ -617,7 +617,7 @@ func (c *Coordinator) SucceedRun(ctx context.Context, plan ReviewRunPlan, output
 		if deriveErr != nil || !ready || derived.Status() != TaskCompletionSucceeded || derived.OutputIdentity() != outputIdentity {
 			return ReviewRunState{}, ErrRunTransitionInvalid
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely || !state.canSucceed() {
 			return ReviewRunState{}, ErrRunTransitionInvalid
 		}
@@ -660,7 +660,7 @@ func (c *Coordinator) FailRun(ctx context.Context, plan ReviewRunPlan, failure R
 		if deriveErr != nil || !ready || derived.Status() != TaskCompletionFailed || derived.Failure() != failure {
 			return ReviewRunState{}, ErrRunTransitionInvalid
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely || !state.canFail() {
 			return ReviewRunState{}, ErrRunTransitionInvalid
 		}
@@ -693,7 +693,7 @@ func (c *Coordinator) CancelRun(ctx context.Context, plan ReviewRunPlan, at time
 		if state.Status() != ReviewRunActive {
 			return ReviewRunState{}, ErrRunAlreadyTerminal
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely {
 			return ReviewRunState{}, ErrRunTransitionSequenceMismatch
 		}
@@ -717,6 +717,34 @@ func transitionTime(state ReviewRunState, at time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return state.TransitionTime(at), true
+}
+
+// transitionTime is transitionTime on the run's lease clock. A transition of
+// an active run starts the clock if this journal has not yet moved the run.
+func (c *Coordinator) transitionTime(state ReviewRunState, at time.Time) (time.Time, bool) {
+	if at.IsZero() || !validRunMillis(at.UnixMilli()) {
+		return time.Time{}, false
+	}
+	if state.Status() == ReviewRunActive {
+		at = journalRunClocks(c.journal).start(state).At(at)
+	}
+	return transitionTime(state, at)
+}
+
+// RunClock returns the lease clock of a run this coordinator's journal moves,
+// while the run is active and for a while after it ends, or nil, which reads
+// the wall clock.
+func (c *Coordinator) RunClock(scope audit.ReviewScope) *RunClock {
+	if c == nil {
+		return nil
+	}
+	return journalRunClocks(c.journal).get(scope)
+}
+
+// LeaseTime reads the run's lease time for the wall reading at: the time a
+// transition observed now would be recorded. It records nothing.
+func (c *Coordinator) LeaseTime(state ReviewRunState, at time.Time) time.Time {
+	return state.TransitionTime(c.RunClock(state.Plan().Scope()).At(at))
 }
 
 // Receipt returns the current secret-free state for one exact run scope.

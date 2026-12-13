@@ -425,7 +425,7 @@ func buildDaemonWithDependencies(ctx context.Context, args []string, getenv func
 			if memoryErr != nil || inventoryErr != nil {
 				return nil, ErrInvalidDaemonConfiguration
 			}
-			verificationAuthorizer, verificationAuthErr := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verificationInventory, auditLedger, daemonArtifactClock)
+			verificationAuthorizer, verificationAuthErr := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verificationInventory, auditLedger)
 			contextCoordinator, coordinatorErr := controlplane.NewCoordinator(journal)
 			if coordinatorErr != nil {
 				return nil, coordinatorErr
@@ -478,6 +478,7 @@ func buildDaemonWithDependencies(ctx context.Context, args []string, getenv func
 				return nil, ErrInvalidDaemonConfiguration
 			}
 			finalProjector.clock = daemonArtifactClock
+			finalProjector.runs = contextCoordinator
 			localSupervisor, supervisorErr := worker.NewRepositorySupervisor(journal, preModelCatalog, worker.RepositorySupervisorOptions{TenantID: *tenantID, RepositoryIDs: []string(repositories), WorkerIdentity: "wenming-local-premodel", PollInterval: time.Second, RenewalInterval: 10 * time.Second, ExecutionTimeout: 30 * time.Minute, Clock: daemonArtifactClock, FinalizeSettled: true, OnTerminal: finalProjector.Project})
 			if supervisorErr != nil {
 				return nil, ErrInvalidDaemonConfiguration
@@ -588,7 +589,7 @@ func buildDaemonWithDependencies(ctx context.Context, args []string, getenv func
 					if dispatcherErr != nil || authErr != nil || inventoryErr != nil {
 						return nil, ErrInvalidDaemonConfiguration
 					}
-					verificationAuthorizer, verificationAuthErr := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verificationInventory, auditLedger, httpapi.SystemClock{})
+					verificationAuthorizer, verificationAuthErr := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verificationInventory, auditLedger)
 					sanitizer := deps.generationSanitizer
 					contextTask, contextErr := contexthandler.NewHandler(artifactStore, daemonArtifactClock, generationAuthorizer, sanitizer)
 					generationTask, generationErr := modelhandler.NewGenerationHandler(artifactStore, dispatchers, auditLedger, daemonArtifactClock, sanitizer.ExpectedBinaryDigests())

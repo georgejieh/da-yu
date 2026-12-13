@@ -46,7 +46,7 @@ func (o *localPacketOwner) PreparePacket(ctx context.Context, request controlpla
 	var expected artifact.Artifact
 	var candidate contexthandler.PacketCandidate
 	preflight := func(inner context.Context) (string, error) {
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(inner, request, now) {
 			return "", contexthandler.ErrPacketAuthority
 		}
@@ -62,17 +62,17 @@ func (o *localPacketOwner) PreparePacket(ctx context.Context, request controlpla
 		return expected.Identity(), nil
 	}
 	err = o.journal.WithScopeIntentPrepared(ctx, request.Plan().Scope(), "packet-prepare", preflight, func(ctx context.Context) error {
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
 
 		value, descriptor := candidate.Artifact(), candidate.Descriptor()
-		now = o.clock.Now().UTC()
+		now = o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) || !now.Before(value.ExpiresAt()) {
 			return contexthandler.ErrPacketAuthority
 		}
-		prepared, err = coordinator.PrepareContextPacket(ctx, request.Plan(), request.Lease(), descriptor, now)
+		prepared, err = coordinator.PrepareContextPacket(ctx, request.Plan(), request.Lease(), descriptor, o.clock.Now().UTC())
 		if err != nil {
 			return errors.Join(contexthandler.ErrPacketAuthority, err)
 		}
@@ -82,7 +82,7 @@ func (o *localPacketOwner) PreparePacket(ctx context.Context, request controlpla
 		if o.beforeRawPut != nil {
 			o.beforeRawPut()
 		}
-		now = o.clock.Now().UTC()
+		now = o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) || !now.Before(value.ExpiresAt()) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -90,7 +90,7 @@ func (o *localPacketOwner) PreparePacket(ctx context.Context, request controlpla
 		if _, putErr := o.store.Put(ctx, value, now); putErr != nil {
 			return errors.Join(contexthandler.ErrPacketAuthority, putErr)
 		}
-		now = o.clock.Now().UTC()
+		now = o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) || !now.Before(value.ExpiresAt()) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -108,7 +108,7 @@ func (o *localPacketOwner) PreparePacket(ctx context.Context, request controlpla
 		if err := o.packetFence(inner, coordinator, request, prepared, expected); err != nil {
 			return err
 		}
-		stored, err := o.store.Get(inner, request.Plan().Scope(), expected.Identity(), o.clock.Now().UTC())
+		stored, err := o.store.Get(inner, request.Plan().Scope(), expected.Identity(), o.leaseNow(request))
 		if err != nil {
 			return err
 		}
@@ -148,7 +148,7 @@ func (o *localPacketOwner) loadPreparedPacketCandidate(ctx context.Context, requ
 	}
 	var result contexthandler.PacketCandidate
 	err = o.journal.WithScopeGate(ctx, request.Plan().Scope(), func(ctx context.Context) error {
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) || !now.Before(time.UnixMilli(prepared.Descriptor().ExpiresAtMilliseconds)) {
 			if expiredAt != nil && ctx.Err() == nil && now.UnixMilli() > 0 && !now.Before(request.Lease().ExpiresAt()) && now.Before(time.UnixMilli(prepared.Descriptor().ExpiresAtMilliseconds)) {
 				*expiredAt = now
@@ -166,7 +166,7 @@ func (o *localPacketOwner) loadPreparedPacketCandidate(ctx context.Context, requ
 		if fenceErr != nil {
 			return fenceErr
 		}
-		now = o.clock.Now().UTC()
+		now = o.leaseNow(request)
 		if !ownerPacketTimeValid(ctx, request, now) || !now.Before(value.ExpiresAt()) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -191,7 +191,7 @@ func (o *localPacketOwner) sanitizePreparedPacket(ctx context.Context, request c
 	if err != nil {
 		return contexthandler.SanitizedPacketCandidate{}, localPacketRecheckExpiry{}, fmt.Errorf("load prepared packet: %w", errors.Join(contexthandler.ErrPacketAuthority, err))
 	}
-	candidate, err := contexthandler.BuildSanitizedPacketCandidate(ctx, packet, sanitizer, o.clock.Now().UTC())
+	candidate, err := contexthandler.BuildSanitizedPacketCandidate(ctx, packet, sanitizer, o.leaseNow(request))
 	if err != nil {
 		return contexthandler.SanitizedPacketCandidate{}, localPacketRecheckExpiry{}, fmt.Errorf("sanitize prepared packet: %w", errors.Join(contexthandler.ErrPacketAuthority, err))
 	}
@@ -206,6 +206,11 @@ func (o *localPacketOwner) sanitizePreparedPacket(ctx context.Context, request c
 	return candidate, localPacketRecheckExpiry{}, nil
 }
 
+// leaseNow reads the owner clock in the lease time of the request's run.
+func (o *localPacketOwner) leaseNow(request controlplane.TaskExecutionRequest) time.Time {
+	return request.LeaseTime(o.clock.Now()).UTC()
+}
+
 func ownerPacketTimeValid(ctx context.Context, request controlplane.TaskExecutionRequest, now time.Time) bool {
 	return ctx.Err() == nil && now.UnixMilli() > 0 && now.Before(request.Lease().ExpiresAt())
 }
@@ -216,7 +221,7 @@ func (o *localPacketOwner) packetFence(ctx context.Context, coordinator *control
 }
 
 func (o *localPacketOwner) packetFenceCandidate(ctx context.Context, coordinator *controlplane.Coordinator, request controlplane.TaskExecutionRequest, prepared controlplane.PreparedContextPacket, expected artifact.Artifact) (contexthandler.PacketCandidate, error) {
-	now := o.clock.Now().UTC()
+	now := o.leaseNow(request)
 	if !ownerPacketTimeValid(ctx, request, now) || !now.Before(expected.ExpiresAt()) {
 		return contexthandler.PacketCandidate{}, contexthandler.ErrPacketAuthority
 	}

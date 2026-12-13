@@ -23,6 +23,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/scm"
 	"github.com/georgejieh/da-yu/internal/testsupport"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/runtimecatalog"
 	"github.com/georgejieh/da-yu/runtimeconfig"
 	"github.com/georgejieh/da-yu/worker"
@@ -585,6 +586,10 @@ func newBridgeFixture(t *testing.T, mode string) *bridgeFixture {
 }
 func newBridgeFixtureWithScanner(t *testing.T, mode string, scanner review.PublicationContentScanner) *bridgeFixture {
 	t.Helper()
+	// The bridge clocks are the system clock moved by test steps, so the run's
+	// lease clock follows the time that really passes, as it does in use.
+	started := time.Now()
+	t.Cleanup(wallclock.SetElapsedSource(func(time.Time) time.Duration { return time.Since(started) }))
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), bridgeRunKey{}, "foreground"), 30*time.Second)
 	f := &bridgeFixture{t: t, ctx: ctx, cancel: cancel, trace: newBridgeTrace(), gate: newBridgeGate(), clock: &bridgeClock{}, workerClock: &bridgeClock{}}
 	t.Cleanup(func() {

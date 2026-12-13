@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/internal/gateway"
@@ -31,7 +30,7 @@ func TestPolicyVerificationAuthorizerIdentityBindsTheTransport(t *testing.T) {
 	budget, _ := provider.NewModelCostBudget(7, 100, 0)
 	ranking, _ := gateway.NewRouteRankingPolicy(nil)
 	independence, _ := gateway.NewRouteIndependencePolicy(gateway.RouteIndependenceDistinctProvider)
-	ledger, clock := audit.NewMemoryLedger(), fixedClock{at: time.UnixMilli(210)}
+	ledger := audit.NewMemoryLedger()
 	preimage := func(version int, transport string) string {
 		t.Helper()
 		encoded, err := json.Marshal(struct {
@@ -62,16 +61,16 @@ func TestPolicyVerificationAuthorizerIdentityBindsTheTransport(t *testing.T) {
 		review.ModelRequestTransportStandard:              preimage(2, ""),
 		review.ModelRequestTransportLocalStructuredOutput: preimage(3, "local_structured_output"),
 	} {
-		authorizer, err := NewPolicyVerificationAuthorizerForTransport(transport, inventory, requirements, constraints, budget, ranking, independence, ledger, clock)
+		authorizer, err := NewPolicyVerificationAuthorizerForTransport(transport, inventory, requirements, constraints, budget, ranking, independence, ledger)
 		if err != nil || authorizer.Identity() != want || authorizer.Validate() != nil {
 			t.Fatalf("%s authorizer identity = %q (%v), want %q", transport, authorizer.Identity(), err, want)
 		}
 	}
-	legacy, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger, clock)
+	legacy, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger)
 	if err != nil || legacy.Identity() != preimage(2, "") {
 		t.Fatal("standard authorizer identity changed")
 	}
-	if _, err := NewPolicyVerificationAuthorizerForTransport(review.ModelRequestTransportLocalStructuredOutput+1, inventory, requirements, constraints, budget, ranking, independence, ledger, clock); err == nil {
+	if _, err := NewPolicyVerificationAuthorizerForTransport(review.ModelRequestTransportLocalStructuredOutput+1, inventory, requirements, constraints, budget, ranking, independence, ledger); err == nil {
 		t.Fatal("unknown transport accepted")
 	}
 }

@@ -49,11 +49,12 @@ func (o *localPacketOwner) refusePacketRoute(ctx context.Context, request contro
 		if inner.Err() != nil || plan.Identity() != request.Plan().Identity() || state.Status() != controlplane.ReviewRunActive || !present || head.Kind() != controlplane.RunEventContextPacketPrepared || head.Identity() != prepared.Identity() || state.HeadIdentity() != head.Identity() || state.Revision() != head.Sequence() || !reflect.DeepEqual(head.PacketDescriptor(), descriptor) || !found || !hasPacket || current.Identity() != prepared.Identity() || task.Status() != controlplane.TaskRuntimeLeased || task.Definition().Identity() != request.Task().Identity() || task.Attempts() != request.Lease().Attempt() || task.WorkerIdentity() != request.Lease().WorkerIdentity() || task.LeaseExpiresAt() != request.Lease().ExpiresAt() || task.LeaseTokenIdentity() != head.LeaseTokenIdentity() || descriptor.LeaseIdentity != request.Lease().Identity() || descriptor.LeaseEventIdentity != request.Lease().EventIdentity() {
 			return contexthandler.ErrPacketAuthority
 		}
-		now := state.TransitionTime(o.clock.Now().UTC())
+		at := o.clock.Now().UTC()
+		now := coordinator.LeaseTime(state, at)
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
-		_, appendErr := coordinator.RefusePreparedContextPacket(inner, plan, request.Lease(), prepared, reason, shortfall, now)
+		_, appendErr := coordinator.RefusePreparedContextPacket(inner, plan, request.Lease(), prepared, reason, shortfall, at)
 		// Visible bytes after an append error do not establish journal durability.
 		actual, present, readErr := o.journal.Head(inner, plan.Scope())
 		if readErr != nil || !present || actual.Kind() != controlplane.RunEventTaskFailed || actual.PreviousIdentity() != prepared.Identity() || actual.Sequence() != head.Sequence()+1 {

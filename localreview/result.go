@@ -482,13 +482,13 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 			analysisID = analysis.OutputIdentity()
 		}
 		style = s.styleAdvice(ctx, p.Plan().Scope(), task.OutputIdentity(), analysisID)
-		if recorded, err := s.readRecordedChange(ctx, p.Plan().Scope(), task.OutputIdentity(), s.options.Clock.Now()); err == nil {
-			if accounted, err := s.changeLineAccounting(ctx, p.Plan().Scope(), recorded, s.options.Clock.Now()); err == nil {
+		if recorded, err := s.readRecordedChange(ctx, p.Plan().Scope(), task.OutputIdentity(), s.artifactTime(p.Plan().Scope())); err == nil {
+			if accounted, err := s.changeLineAccounting(ctx, p.Plan().Scope(), recorded, s.artifactTime(p.Plan().Scope())); err == nil {
 				lines = accounted
 			}
 			walk, hasWalk = walkthroughInputs{recorded: recorded, style: style, filters: s.options.PathFilters}, true
 			if analysisID != "" {
-				if analysis, err := s.readAnalysis(ctx, p.Plan().Scope(), recorded, analysisID, s.options.Clock.Now()); err == nil {
+				if analysis, err := s.readAnalysis(ctx, p.Plan().Scope(), recorded, analysisID, s.artifactTime(p.Plan().Scope())); err == nil {
 					walk.analysis = &analysis
 				}
 			}
@@ -619,7 +619,7 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 		}
 	}
 	get := func(id string) (artifact.Artifact, error) {
-		value, err := s.store.Get(ctx, p.Plan().Scope(), id, s.artifactTime())
+		value, err := s.store.Get(ctx, p.Plan().Scope(), id, s.artifactTime(p.Plan().Scope()))
 		if err != nil || value.Validate() != nil || value.Scope().Identity() != w.Scope || value.Protection() != artifact.ProtectionProcessPrivate || value.Classification() != s.classification {
 			return artifact.Artifact{}, ErrInvalidResult
 		}
@@ -764,7 +764,7 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 			if !hasGeneration {
 				return Result{}, ErrInvalidResult
 			}
-			verification, err = modelhandler.ParseStoredVerificationResultArtifact(ctx, s.store, s.options.Clock.Now(), verificationArtifact, generationArtifact, inputArtifact, contextArtifact)
+			verification, err = modelhandler.ParseStoredVerificationResultArtifact(ctx, s.store, s.artifactTime(p.Plan().Scope()), verificationArtifact, generationArtifact, inputArtifact, contextArtifact)
 			if err != nil {
 				return Result{}, ErrInvalidResult
 			}

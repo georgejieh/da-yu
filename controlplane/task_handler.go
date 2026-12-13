@@ -117,6 +117,7 @@ type TaskExecutionRequest struct {
 	task              TaskDefinition
 	lease             TaskLease
 	dependencyOutputs []TaskDependencyOutput
+	clock             *RunClock
 }
 
 // NewTaskExecutionRequest binds an exact immutable plan, task, and live lease for remote execution.
@@ -144,6 +145,21 @@ func (r TaskExecutionRequest) Identity() string     { return r.identity }
 func (r TaskExecutionRequest) Plan() ReviewRunPlan  { return r.plan }
 func (r TaskExecutionRequest) Task() TaskDefinition { return r.task }
 func (r TaskExecutionRequest) Lease() TaskLease     { return r.lease }
+
+// WithLeaseClock returns the request with its lease measured on clock.
+func (r TaskExecutionRequest) WithLeaseClock(clock *RunClock) TaskExecutionRequest {
+	r.clock = clock
+	return r
+}
+
+// LeaseTime reads the wall reading at on the request's lease clock. A request
+// without one reads the wall clock.
+func (r TaskExecutionRequest) LeaseTime(at time.Time) time.Time { return r.clock.At(at) }
+
+// LeaseClock reads wall on the request's lease clock.
+func (r TaskExecutionRequest) LeaseClock(wall interface{ Now() time.Time }) LeaseClock {
+	return NewLeaseClock(r.clock, wall)
+}
 
 // DependencyOutputs returns exact prerequisite outputs in task-key order.
 func (r TaskExecutionRequest) DependencyOutputs() []TaskDependencyOutput {

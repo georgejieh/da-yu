@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/internal/gateway"
@@ -107,5 +108,5 @@ func deriveVerificationAuthorityIdentity(authority VerificationAuthority) string
 // VerificationAuthorizer selects one policy-approved route and durably records its selection.
 type VerificationAuthorizer interface {
 	Identity() string
-	Authorize(context.Context, audit.ReviewScope, provider.Request, gateway.RouteExecutionRecord) (VerificationAuthority, error)
+	Authorize(context.Context, audit.ReviewScope, provider.Request, gateway.RouteExecutionRecord, time.Time) (VerificationAuthority, error)
 }

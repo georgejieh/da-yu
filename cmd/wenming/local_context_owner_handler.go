@@ -38,7 +38,7 @@ func (h *localContextOwnerTask) ExecuteAndSettle(ctx context.Context, request co
 		return contexthandler.ErrPacketAuthority
 	}
 	defer func() {
-		if resultErr == nil || ctx.Err() != nil || h.owner.clock.Now().UTC().Before(request.Lease().ExpiresAt()) {
+		if resultErr == nil || ctx.Err() != nil || request.LeaseTime(h.owner.clock.Now()).Before(request.Lease().ExpiresAt()) {
 			return
 		}
 		_, err := h.owner.journal.TerminateExpiredOwnerContextInput(ctx, h.owner.store, h.ledger, request.Plan().Scope(), h.owner.clock)
@@ -46,7 +46,7 @@ func (h *localContextOwnerTask) ExecuteAndSettle(ctx context.Context, request co
 			resultErr = nil
 		}
 	}()
-	abstention, failureCode, err := h.abstentionPlanner.InspectAbstention(ctx, request, h.owner.clock.Now().UTC())
+	abstention, failureCode, err := h.abstentionPlanner.InspectAbstention(ctx, request, h.owner.leaseNow(request))
 	if err != nil {
 		return fmt.Errorf("owner abstention inspection: %w", err)
 	}

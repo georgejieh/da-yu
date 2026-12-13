@@ -148,6 +148,7 @@ func BuildPacketCandidate(ctx context.Context, reader ArtifactReader, request co
 		state.Plan().Scope().Identity() != request.Plan().Scope().Identity() || ctx.Err() != nil {
 		return PacketCandidate{}, ErrPacketAuthority
 	}
+	clock = request.LeaseClock(clock)
 	now := clock.Now().UTC()
 	if now.UnixMilli() <= 0 || readAt.UnixMilli() <= 0 || createdAt.UnixMilli() <= 0 ||
 		!now.Before(request.Lease().ExpiresAt()) || !readAt.Before(request.Lease().ExpiresAt()) ||

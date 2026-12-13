@@ -161,11 +161,11 @@ func TestVerifierRouteBudgetIncludesFullReadablePayloadEstimate(t *testing.T) {
 	budget, _ := provider.NewModelCostBudget(1, 100, 0)
 	ranking, _ := gateway.NewRouteRankingPolicy(nil)
 	independence, _ := gateway.NewRouteIndependencePolicy(gateway.RouteIndependenceDistinctProvider)
-	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger, fixedClock{at: time.UnixMilli(210)})
+	authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution())
+	authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution(), time.UnixMilli(210))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestVerifierRouteBudgetIncludesFullReadablePayloadEstimate(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := inventory.calls
-	if _, err := authorizer.Authorize(context.Background(), scope, candidateRequest, generation.RouteExecution()); err == nil {
+	if _, err := authorizer.Authorize(context.Background(), scope, candidateRequest, generation.RouteExecution(), time.UnixMilli(210)); err == nil {
 		t.Error("verifier authorizer accepted the candidate output contract")
 	}
 	if inventory.calls != calls {
@@ -345,11 +345,11 @@ func TestVerifierRouteBudgetDeclaredFloorAndLimits(t *testing.T) {
 			ranking, _ := gateway.NewRouteRankingPolicy(nil)
 			independence, _ := gateway.NewRouteIndependencePolicy(gateway.RouteIndependenceDistinctProvider)
 			ledger := audit.NewMemoryLedger()
-			authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger, fixedClock{at: time.UnixMilli(210)})
+			authorizer, err := NewPolicyVerificationAuthorizer(inventory, requirements, constraints, budget, ranking, independence, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
-			authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution())
+			authority, err := authorizer.Authorize(context.Background(), scope, request, generation.RouteExecution(), time.UnixMilli(210))
 			if !tc.wantAllowed {
 				if err == nil || authority.Authorization().Identity() != "" {
 					t.Error("verifier accepted a route below its full request budget")
@@ -397,7 +397,7 @@ func TestVerifierRouteBudgetDeclaredFloorAndLimits(t *testing.T) {
 					if wrapErr == nil {
 						changed, requestErr := wrapped.ProviderRequest()
 						if requestErr == nil {
-							if _, err := authorizer.Authorize(context.Background(), scope, changed, generation.RouteExecution()); err == nil {
+							if _, err := authorizer.Authorize(context.Background(), scope, changed, generation.RouteExecution(), time.UnixMilli(210)); err == nil {
 								t.Error("verifier authorized a changed or historical output contract")
 							}
 						}

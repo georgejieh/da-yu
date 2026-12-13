@@ -350,9 +350,10 @@ func (s *TaskNotificationScheduler) ReconcileRun(ctx context.Context, scope audi
 		return ReviewRunState{}, 0, err
 	}
 	count := 0
+	now := s.coordinator.LeaseTime(state, at)
 	for _, definition := range plan.Tasks() {
 		runtime, _ := state.Task(definition.Key())
-		notice, noticeErr := NewTaskNotification(state, runtime, at)
+		notice, noticeErr := NewTaskNotification(state, runtime, now)
 		if noticeErr != nil {
 			continue
 		}

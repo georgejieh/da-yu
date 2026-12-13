@@ -19,6 +19,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/policy"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 var ErrInvestigation = errors.New("investigation unavailable or progression frozen")
@@ -81,7 +82,8 @@ type Investigation struct {
 	options                                         InvestigationOptions
 	root                                            context.Context
 	cancel                                          context.CancelFunc
-	wallDeadline, expires                           time.Time
+	expires                                         time.Time
+	budget                                          wallclock.Deadline
 	closing, closed, failed, active                 bool
 	done                                            chan struct{}
 	owner                                           *gateway.InvestigationRouteOwner
@@ -222,8 +224,9 @@ func NewInvestigation(ctx context.Context, o InvestigationOptions) (*Investigati
 	}
 	o.Routing.Verification = append([]gateway.ObservedRouteCandidate(nil), o.Routing.Verification...)
 	o.Routing.Observations = append([]provider.RoutePerformanceObservation(nil), o.Routing.Observations...)
-	root, cancel := context.WithTimeout(ctx, min(duration, time.Duration(o.Policy.TimeoutMilliseconds())*time.Millisecond))
-	c := &Investigation{options: o, root: root, cancel: cancel, wallDeadline: time.Now().Add(min(duration, time.Duration(o.Policy.TimeoutMilliseconds())*time.Millisecond)), expires: minInvestigationTime(a.expires, minInvestigationTime(head.ExpiresAt(), o.Deadline)), head: head, snapshot: snapshot, files: map[string]artifact.Artifact{}, retained: map[string]artifact.Artifact{}, byPath: map[string]source.SnapshotFileRef{}, byRef: map[string]source.SnapshotFileRef{}, calls: map[string]bool{}, operations: map[string]bool{}}
+	budget := wallclock.DeadlineAfter(min(duration, time.Duration(o.Policy.TimeoutMilliseconds())*time.Millisecond))
+	root, cancel := wallclock.WithDeadline(ctx, budget)
+	c := &Investigation{options: o, root: root, cancel: cancel, budget: budget, expires: minInvestigationTime(a.expires, minInvestigationTime(head.ExpiresAt(), o.Deadline)), head: head, snapshot: snapshot, files: map[string]artifact.Artifact{}, retained: map[string]artifact.Artifact{}, byPath: map[string]source.SnapshotFileRef{}, byRef: map[string]source.SnapshotFileRef{}, calls: map[string]bool{}, operations: map[string]bool{}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -426,7 +429,7 @@ func localInvestigationVerificationAuthorization(authorization gateway.RouteAtte
 }
 
 func (c *Investigation) live(ctx context.Context) error {
-	if c == nil || nilInterface(ctx) || nilInterface(c.root) || c.cancel == nil || nilInterface(c.options.Clock) || ctx.Err() != nil || c.root.Err() != nil || !time.Now().Before(c.wallDeadline) {
+	if c == nil || nilInterface(ctx) || nilInterface(c.root) || c.cancel == nil || nilInterface(c.options.Clock) || ctx.Err() != nil || c.root.Err() != nil || c.budget.Left() <= 0 {
 		return ErrInvestigation
 	}
 	c.mu.Lock()
@@ -455,7 +458,7 @@ func (c *Investigation) begin(ctx context.Context) (context.Context, func(), err
 	c.done = make(chan struct{})
 	done := c.done
 	c.mu.Unlock()
-	work, cancel := context.WithDeadline(ctx, c.wallDeadline)
+	work, cancel := wallclock.WithDeadline(ctx, c.budget)
 	stop := context.AfterFunc(c.root, cancel)
 	return work, func() {
 		stop()

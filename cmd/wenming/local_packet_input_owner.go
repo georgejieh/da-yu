@@ -76,7 +76,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 	putsCompleted := 0
 	var refusal error
 	preflight := func(inner context.Context) (string, error) {
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(inner, request, now) || !now.Before(candidate.Packet().Artifact().ExpiresAt()) {
 			return "", fmt.Errorf("input preflight time: %w", contexthandler.ErrPacketAuthority)
 		}
@@ -104,7 +104,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 		return hex.EncodeToString(digest[:]), nil
 	}
 	err = o.journal.WithScopeIntentPrepared(ctx, scope, localInputPrepareIntentKind, preflight, func(inner context.Context) error {
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(inner, request, now) {
 			return fmt.Errorf("input effect time: %w", contexthandler.ErrPacketAuthority)
 		}
@@ -115,7 +115,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 		if err != nil {
 			return err
 		}
-		now = o.clock.Now().UTC()
+		now = o.leaseNow(request)
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -127,7 +127,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 		if err != nil {
 			return fmt.Errorf("build input descriptor: %w", err)
 		}
-		prepared, err = coordinator.PrepareContextInput(inner, request.Plan(), request.Lease(), packet, descriptor, now)
+		prepared, err = coordinator.PrepareContextInput(inner, request.Plan(), request.Lease(), packet, descriptor, o.clock.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -136,11 +136,11 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 			o.beforeInputPut()
 		}
 		abortExpired := func() error {
-			if inner.Err() != nil || o.clock.Now().UTC().Before(request.Lease().ExpiresAt()) {
+			if inner.Err() != nil || o.leaseNow(request).Before(request.Lease().ExpiresAt()) {
 				return contexthandler.ErrPacketAuthority
 			}
 			for i, value := range expected {
-				stored, err := o.store.Get(inner, scope, value.Identity(), o.clock.Now().UTC())
+				stored, err := o.store.Get(inner, scope, value.Identity(), o.leaseNow(request))
 				if i == 0 || i <= putsCompleted {
 					if err != nil || !localInputBytesEqual(stored, value) {
 						return errors.Join(contexthandler.ErrPacketAuthority, err)
@@ -158,7 +158,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 			return contexthandler.ErrPacketAuthority
 		}
 		for _, value := range expected[1:] {
-			now = o.clock.Now().UTC()
+			now = o.leaseNow(request)
 			if !ownerPacketTimeValid(inner, request, now) || !now.Before(value.ExpiresAt()) {
 				return abortExpired()
 			}
@@ -167,7 +167,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 			}
 			putsCompleted++
 		}
-		if !o.clock.Now().UTC().Before(request.Lease().ExpiresAt()) {
+		if !o.leaseNow(request).Before(request.Lease().ExpiresAt()) {
 			return abortExpired()
 		}
 		if settle {
@@ -187,7 +187,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 			}
 			return nil
 		}
-		now := o.clock.Now().UTC()
+		now := o.leaseNow(request)
 		if !ownerPacketTimeValid(inner, request, now) {
 			return contexthandler.ErrPacketAuthority
 		}
@@ -243,7 +243,7 @@ func (o *localPacketOwner) prepareInput(ctx context.Context, request controlplan
 		}
 		// The lease can expire between the two gates. The exact v4 then
 		// settles as the lease-expiry termination, which rechecks the head.
-		if expiredAt := o.clock.Now().UTC(); ctx.Err() == nil && !expiredAt.Before(request.Lease().ExpiresAt()) {
+		if expiredAt := o.leaseNow(request); ctx.Err() == nil && !expiredAt.Before(request.Lease().ExpiresAt()) {
 			expiry := localPacketRecheckExpiry{packet: candidate.Packet(), sampledAt: expiredAt}
 			if terminateErr := o.terminatePacketRecheckExpiry(ctx, request, packet, expiry); terminateErr == nil {
 				return localPreparedContextInput{}, nil

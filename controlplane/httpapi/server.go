@@ -698,6 +698,10 @@ func (s *Server) handleTaskNotificationOperation(ctx context.Context, writer htt
 		writeAPIError(writer, status, requestID, "invalid_request", "The task notification request is invalid.")
 		return
 	}
+	// Notices become available in the run's lease time, so they are claimed
+	// and acknowledged in it.
+	clock := s.coordinator.RunClock(scope)
+	at = clock.At(at)
 	if action == "acknowledge" {
 		lease, parseErr := controlplane.ParseTaskNotificationLease(encoded)
 		if parseErr != nil || lease.WorkerIdentity() != principal.Identity() || lease.Notification().Scope().Identity() != scope.Identity() {
@@ -736,7 +740,7 @@ func (s *Server) handleTaskNotificationOperation(ctx context.Context, writer htt
 				return
 			}
 			if ctx.Err() == nil {
-				lease, found, claimErr = s.notificationQueue.ClaimTaskNotification(ctx, scope, principal.Identity(), s.clock.Now().UTC(), leaseDuration)
+				lease, found, claimErr = s.notificationQueue.ClaimTaskNotification(ctx, scope, principal.Identity(), clock.At(s.clock.Now().UTC()), leaseDuration)
 			}
 		}
 	}

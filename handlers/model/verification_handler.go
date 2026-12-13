@@ -122,7 +122,7 @@ func (h *VerificationHandler) Execute(ctx context.Context, task controlplane.Tas
 	if ctx.Err() != nil {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
-	started := h.clock.Now().UTC()
+	started := task.LeaseTime(h.clock.Now()).UTC()
 	if started.UnixMilli() <= 0 || started.After(task.Lease().ExpiresAt()) {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
@@ -213,7 +213,7 @@ func (h *VerificationHandler) Execute(ctx context.Context, task controlplane.Tas
 		dispatchRequest.Identity() != reloadedEgressReceipt.SanitizedRequestIdentity() {
 		return generationFailure(controlplane.RunFailureInvalidInput)
 	}
-	authority, err := h.authorizer.Authorize(ctx, task.Plan().Scope(), dispatchRequest, generation.RouteExecution())
+	authority, err := h.authorizer.Authorize(ctx, task.Plan().Scope(), dispatchRequest, generation.RouteExecution(), started)
 	if err != nil {
 		if errors.Is(err, ErrVerificationAuthorizationUnavailable) {
 			return generationFailure(controlplane.RunFailureTransient)
