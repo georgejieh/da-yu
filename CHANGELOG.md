@@ -392,6 +392,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
 ### Fixed
 
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
+- A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
+  broken connection.
 - An investigation review no longer fails when the system clock is adjusted while it runs.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
   made in the same second as the last `git add` or commit.
