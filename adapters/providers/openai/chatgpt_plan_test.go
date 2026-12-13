@@ -396,6 +396,23 @@ func TestChatGPTPlanCancelledStream(t *testing.T) {
 	}
 }
 
+func TestChatGPTPlanCancelledStreamCutMidEvent(t *testing.T) {
+	fixture := newPlanFixture(t, func(http.ResponseWriter, *http.Request) {})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	body := io.MultiReader(strings.NewReader("event: response.output_text.delta\ndata: {\"type\""), cutReader{})
+	response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}, "X-Request-Id": {"req_stream1"}}, Body: io.NopCloser(body)}
+	result := fixture.adapter.planResult(ctx, response, planRoute(t), 4096, func() {})
+	if failure := fixture.failure(t); result.Failure() != gateway.RouteFailureCancelled || failure.Failure != chatgpt.FailureCancelled {
+		t.Fatalf("cancelled stream cut mid-event = %s, %+v", result.Failure(), *failure)
+	}
+}
+
+// cutReader is a body the transport cut off part way.
+type cutReader struct{}
+
+func (cutReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
 func TestChatGPTPlanOutputCapStopsTheStream(t *testing.T) {
 	closed := make(chan struct{})
 	fixture := newPlanFixture(t, func(w http.ResponseWriter, r *http.Request) {

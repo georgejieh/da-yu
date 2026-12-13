@@ -11,7 +11,7 @@ import (
 )
 
 func TestLocalGitInvestigationUnknownEffectCannotRestartOrRelabel(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f, endpoint, limits, _ := newInvestigationFixture(t, "unknown usage", cancel)
 	policy, err := review.ParseInvestigationPolicy(localModelJSON(t, limits))

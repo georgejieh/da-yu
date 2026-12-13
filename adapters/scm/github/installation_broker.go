@@ -18,6 +18,7 @@ import (
 
 	"github.com/georgejieh/da-yu/internal/evidence"
 	providerconfig "github.com/georgejieh/da-yu/internal/provider"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 var (
@@ -33,7 +34,7 @@ var (
 type BrokerClock interface{ Now() time.Time }
 type SystemBrokerClock struct{}
 
-func (SystemBrokerClock) Now() time.Time { return time.Now() }
+func (SystemBrokerClock) Now() time.Time { return wallclock.Now() }
 
 // BrokerAuthorityConfig contains public host configuration, never credential bytes.
 type BrokerAuthorityConfig struct {

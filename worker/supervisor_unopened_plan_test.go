@@ -8,6 +8,7 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 func TestRepositorySupervisorSkipsPlanSavedBeforeItsRunOpens(t *testing.T) {
@@ -40,7 +41,7 @@ func TestRepositorySupervisorSkipsPlanSavedBeforeItsRunOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Open(context.Background(), plan, time.Now().UTC()); err != nil {
+	if _, err := coordinator.Open(context.Background(), plan, wallclock.Now()); err != nil {
 		t.Fatalf("Open() after the pass=%v", err)
 	}
 	if _, err := supervisor.RunOnce(context.Background()); err != nil {

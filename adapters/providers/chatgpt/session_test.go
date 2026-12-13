@@ -76,14 +76,16 @@ func refreshChild(dir, issuerURL, certificatePath string) int {
 }
 
 // signedIn returns a client with one signed-in account whose access token
-// has expired.
+// has expired. The client's clock stays at the time of sign-in.
 func signedIn(t *testing.T, f *fakeOpenAI) *Client {
 	t.Helper()
 	c := f.client(t)
 	if _, err := signIn(t, f, c, ""); err != nil {
 		t.Fatal(err)
 	}
-	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = time.Now().Add(-time.Minute) })
+	at := time.Now()
+	c.now = func() time.Time { return at }
+	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = at.Add(-time.Minute) })
 	return c
 }
 
@@ -125,7 +127,7 @@ func TestAccessTokenRefreshRotatesTokens(t *testing.T) {
 		t.Fatal("refresh form fields")
 	}
 	after := load(t, c, f.issuedID)
-	if after.RefreshToken == before.RefreshToken || after.AccessToken == before.AccessToken || !after.ExpiresAt.After(time.Now().Add(50*time.Minute)) || after.IDToken != before.IDToken {
+	if after.RefreshToken == before.RefreshToken || after.AccessToken == before.AccessToken || !after.ExpiresAt.After(c.now().Add(50*time.Minute)) || after.IDToken != before.IDToken {
 		t.Fatal("refresh did not replace the access token, expiry and refresh token together")
 	}
 	request, _ := http.NewRequest(http.MethodGet, "https://api.openai.com/v1/responses", nil)
@@ -265,10 +267,10 @@ func TestRefreshErrors(t *testing.T) {
 func TestTemporaryRefreshFailureReturnsValidToken(t *testing.T) {
 	f := newFakeOpenAI(t)
 	c := signedIn(t, f)
-	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = time.Now().Add(time.Minute) })
+	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = c.now().Add(time.Minute) })
 	f.token = func(url.Values) (int, string) { return http.StatusServiceUnavailable, `` }
 	token, err := c.AccessToken(context.Background(), f.issuedID)
-	if err != nil || token.ExpiresAt().Before(time.Now()) {
+	if err != nil || token.ExpiresAt().Before(c.now()) {
 		t.Fatalf("a still valid token was not returned: %v", err)
 	}
 }
@@ -471,7 +473,7 @@ func TestSavedTokenSendsAndWritesNothing(t *testing.T) {
 	}
 	forms := len(f.tokenForms)
 	expires, err := c.SavedToken(context.Background(), f.issuedID)
-	if err != nil || !expires.Before(time.Now()) {
+	if err != nil || !expires.Before(c.now()) {
 		t.Fatalf("saved token: %v %v", expires, err)
 	}
 	after, err := os.ReadFile(path)
@@ -498,7 +500,7 @@ func TestSecretsStayOutOfOutput(t *testing.T) {
 	f.requireNoSecret(t, fmt.Sprintf("%v %+v %#v %s %q %x", token, token, token, token, token, token))
 	f.requireNoSecret(t, fmt.Sprintf("%v %+v %#v", accounts, accounts, accounts))
 
-	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = time.Now().Add(-time.Minute) })
+	edit(t, c, f.issuedID, func(saved *record) { saved.ExpiresAt = c.now().Add(-time.Minute) })
 	echo := func(form url.Values) (int, string) {
 		body, _ := json.Marshal(map[string]any{"error": form.Get("refresh_token"), "error_description": form.Get("refresh_token")})
 		return http.StatusBadRequest, string(body)
