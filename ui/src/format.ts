@@ -309,3 +309,14 @@ export function checkTone(check: CustomCheck): string {
   }
   return check.status === "passed" ? "muted" : "tone-medium";
 }
+
+// fileGlob is the glob that matches path alone: each character a glob gives a
+// meaning to goes in brackets.
+export function fileGlob(path: string): string {
+  return path.replace(/[*?[]/g, (character) => `[${character}]`);
+}
+
+// learningScope names the files a learning applies to.
+export function learningScope(paths: string[] | null): string {
+  return paths && paths.length > 0 ? paths.join(", ") : "the whole repository";
+}

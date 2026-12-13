@@ -19,6 +19,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   The action reads the issues a pull request closes and its description, with the new
   `linked-issues` input. Context versions move to 17 and 18. See
   [linked issues](docs/local-model-review.md#linked-issues).
+- You can save your own message in a finding's discussion as a learning: `yu discuss --learn`
+  (with `--learn-paths` for other globs), `ctrl+l` in the terminal app's discussion, and the
+  web UI's **Save as learning** on your messages. It applies to the finding's file unless
+  you choose a path pattern or the whole repository, records the review and finding it came from,
+  and follows the rules of `yu learn add`. The web UI's Settings now list the learnings, turn
+  them on or off and remove them. See [learnings](docs/learnings.md#save-one-from-a-discussion).
 - A review of the commits since your last review of a branch now asks the checker once more about
   the carried open findings whose lines those commits changed or deleted, at most 16 in one
   ordinary verification request with its own run ID in `yu usage`. A finding the checker confirms
@@ -404,6 +410,7 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- An investigation review no longer fails when the system clock is adjusted while it runs.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
   made in the same second as the last `git add` or commit.
 - An upgrade of the packaged Linux install that stops because someone replaced an installed file
@@ -463,6 +470,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+
+### Security
+
+- The Go toolchain is 1.27.5, which fixes GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
+  `net/http` and GO-2026-7038 in `encoding/json/v2`.
 
 ## 0.1.0-alpha.1 - 2026-11-26
 
