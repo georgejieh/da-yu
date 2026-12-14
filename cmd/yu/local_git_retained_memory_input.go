@@ -96,7 +96,7 @@ func runLocalGitRetainedMemoryInput(ctx context.Context, args []string, stdout, 
 		fmt.Fprintln(stderr, "local-git retained-memory-input: canceled")
 		return 3
 	}
-	execution, cancel := context.WithTimeout(ctx, options.timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	inventory, policy, err := runtimeconfig.LoadProtectedConfiguration(execution, options.inventory, options.policy)
 	if err != nil || inventory.Validate() != nil || policy.ValidateAgainstInventory(inventory) != nil {

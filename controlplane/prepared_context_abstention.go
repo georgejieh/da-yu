@@ -154,7 +154,7 @@ func (c *Coordinator) PrepareContextAbstention(ctx context.Context, plan ReviewR
 			}
 			return PreparedContextAbstention{}, ErrPreparedContextAbstention
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !timely || at.UnixMilli() > runtime.leaseExpiresAtMillis {
 			return PreparedContextAbstention{}, ErrRunTransitionLeaseMismatch
 		}
@@ -197,7 +197,7 @@ func (c *Coordinator) SettlePreparedContextAbstention(ctx context.Context, plan 
 			return state, nil
 		}
 		current, ok := runtime.PreparedContextAbstention()
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !ok || current.Identity() != prepared.Identity() || !timely {
 			return ReviewRunState{}, ErrPreparedContextAbstention
 		}

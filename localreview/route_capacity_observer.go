@@ -83,9 +83,9 @@ type observedVerificationAuthorizer struct {
 	observer *routeFailureObserver
 }
 
-func (a observedVerificationAuthorizer) Authorize(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteExecutionRecord) (modelhandler.VerificationAuthority, error) {
+func (a observedVerificationAuthorizer) Authorize(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteExecutionRecord, at time.Time) (modelhandler.VerificationAuthority, error) {
 	a.observer.setStage(ProgressChecker)
-	authority, err := a.VerificationAuthorizer.Authorize(ctx, scope, request, generation)
+	authority, err := a.VerificationAuthorizer.Authorize(ctx, scope, request, generation, at)
 	a.observer.refused(err)
 	return authority, err
 }
@@ -99,10 +99,10 @@ type observedCheckAuthoringAuthorizer struct {
 	observer *routeFailureObserver
 }
 
-func (a observedCheckAuthoringAuthorizer) AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+func (a observedCheckAuthoringAuthorizer) AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	a.observer.setStage(ProgressCheckWriter)
 	a.observer.recordCheckWriting(request.Identity())
-	return a.CheckAuthoringAuthorizer.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification)
+	return a.CheckAuthoringAuthorizer.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification, at)
 }
 
 // observedCustomChecksAuthorizer names each custom checks request to the
@@ -114,10 +114,10 @@ type observedCustomChecksAuthorizer struct {
 	observer *routeFailureObserver
 }
 
-func (a observedCustomChecksAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+func (a observedCustomChecksAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	a.observer.setStage(ProgressCustomChecks)
 	a.observer.recordCustomChecks(request.Identity())
-	return a.CustomChecksAuthorizer.AuthorizeCustomChecks(ctx, scope, request, generation, verification)
+	return a.CustomChecksAuthorizer.AuthorizeCustomChecks(ctx, scope, request, generation, verification, at)
 }
 
 // observedDiscussionAuthorizer reports the checker's planning refusals in a
@@ -127,9 +127,9 @@ type observedDiscussionAuthorizer struct {
 	observer *routeFailureObserver
 }
 
-func (a observedDiscussionAuthorizer) AuthorizeDiscussion(ctx context.Context, scope audit.ReviewScope, request provider.Request, finder gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute) (gateway.RouteAttemptAuthorization, error) {
+func (a observedDiscussionAuthorizer) AuthorizeDiscussion(ctx context.Context, scope audit.ReviewScope, request provider.Request, finder gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	a.observer.setStage(ProgressChecker)
-	authorization, err := a.DiscussionAuthorizer.AuthorizeDiscussion(ctx, scope, request, finder, recorded)
+	authorization, err := a.DiscussionAuthorizer.AuthorizeDiscussion(ctx, scope, request, finder, recorded, at)
 	a.observer.refused(err)
 	if errors.Is(err, modelhandler.ErrCheckerProposedFinding) {
 		a.observer.recordProposer()

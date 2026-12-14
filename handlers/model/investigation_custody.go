@@ -80,7 +80,7 @@ func (w *InvestigationGenerationCustody) live(at time.Time) bool {
 	c.mu.Lock()
 	bad := c.closed || c.closing || c.failed || c.finalCustody != w
 	c.mu.Unlock()
-	if bad || c.root.Err() != nil || !time.Now().Before(c.wallDeadline) {
+	if bad || c.root.Err() != nil || c.budget.Left() <= 0 {
 		return false
 	}
 	now := c.options.Clock.Now()

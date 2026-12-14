@@ -109,11 +109,11 @@ func TestRuntimeGenerationPinDoesNotPinIndependentVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verifierInventory, ledger, catalogFixedClock{at: time.UnixMilli(200)})
+	verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(configuration, verifierInventory, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := verifier.Authorize(ctx, scope, verificationRequest, execution)
+	verified, err := verifier.Authorize(ctx, scope, verificationRequest, execution, time.UnixMilli(200))
 	if err != nil || verified.Authorization().RouteReference() != routes[1] {
 		t.Fatalf("generation pin blocked independent verifier: %v", err)
 	}
@@ -179,11 +179,11 @@ func TestExplicitVerifierGrantDoesNotFallBackToAnotherEligibleRoute(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(policy, view, audit.NewMemoryLedger(), catalogFixedClock{at: time.UnixMilli(200)})
+	verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(policy, view, audit.NewMemoryLedger())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authority, err := verifier.Authorize(ctx, scope, verificationRequest, execution); err == nil || authority.Identity() != "" {
+	if authority, err := verifier.Authorize(ctx, scope, verificationRequest, execution, time.UnixMilli(200)); err == nil || authority.Identity() != "" {
 		t.Fatalf("unhealthy explicit verifier was replaced by another route: authority=%s err=%v", authority.Identity(), err)
 	}
 }

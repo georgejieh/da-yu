@@ -121,7 +121,7 @@ func (h *InvestigationAcquisitionHandler) Execute(ctx context.Context, request c
 	if sourceTasks == 0 || sourceTasks > 2 {
 		return acquisitionFailure(controlplane.RunFailurePolicy)
 	}
-	at := h.clock.Now()
+	at := request.LeaseTime(h.clock.Now())
 	if at.UnixMilli() <= 0 || at.After(request.Lease().ExpiresAt()) {
 		return acquisitionFailure(controlplane.RunFailureCanceled)
 	}
@@ -167,7 +167,7 @@ func (h *InvestigationAcquisitionHandler) Execute(ctx context.Context, request c
 	if failed {
 		return acquisitionFailure(controlplane.RunFailureCanceled)
 	}
-	handle, err := h.matchCompleted(invocation, completion, h.clock.Now())
+	handle, err := h.matchCompleted(invocation, completion, request.LeaseTime(h.clock.Now()))
 	if err != nil {
 		return acquisitionFailure(controlplane.RunFailureInvalidInput)
 	}
@@ -296,9 +296,10 @@ func (h *InvestigationAcquisitionHandler) Acquisition(ctx context.Context, plan 
 	if h.closing || h.closed || h.planIdentity != plan.Identity() || ctx.Err() != nil {
 		return nil, ErrInvestigationAcquisition
 	}
-	at := h.clock.Now()
+	wall := h.clock.Now()
 	for _, inv := range h.slots {
 		value := inv.handle
+		at := inv.request.LeaseTime(wall)
 		if value != nil && value.headIdentity == headID && value.planIdentity == plan.Identity() && value.scopeIdentity == plan.Scope().Identity() && value.owner == h && at.UnixMilli() > 0 && !at.Before(value.created) && at.Before(value.expires) {
 			return value, nil
 		}

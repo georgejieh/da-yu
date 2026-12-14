@@ -442,7 +442,7 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 			stdout, stderr = stopWriter{progress, stdout}, progressWriter{progress, stderr}
 		}
 	}
-	execution, cancel := context.WithTimeout(ctx, options.timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
 	inputs, status := prepareLocalModelReview(execution, &options, repository, base, head, stderr)
 	defer inputs.index.close()

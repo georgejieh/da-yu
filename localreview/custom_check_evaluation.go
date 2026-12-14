@@ -18,6 +18,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/pathglob"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/runtimecatalog"
 )
 
@@ -75,7 +76,7 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 		s.mu.Unlock()
 		return Result{}, nil, ErrSessionBusy
 	}
-	execution, cancel := context.WithTimeout(ctx, s.options.Timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, s.options.Timeout)
 	done := make(chan struct{})
 	s.cancel, s.done, s.active = cancel, done, true
 	s.mu.Unlock()
@@ -84,7 +85,7 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 	if err != nil || plan.Identity() != prepared.Plan().Identity() || state.Status() != controlplane.ReviewRunSucceeded {
 		return Result{}, nil, ErrCustomChecksUnavailable
 	}
-	now := s.options.Clock.Now()
+	now := s.artifactTime(scope)
 	output := func(key string) (artifact.Artifact, error) {
 		task, ok := state.Task(key)
 		if !ok || task.Status() != controlplane.TaskRuntimeSucceeded {
@@ -128,7 +129,7 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 				retryDelay = definition.RetryDelayMilliseconds()
 			}
 		}
-		outcomes, err = s.customChecks.Evaluate(execution, scope, retryDelay, verificationArtifact, generationArtifact, inputArtifact, contextArtifact, inputs)
+		outcomes, err = s.customChecks.Evaluate(execution, s.coordinator.RunClock(scope), scope, retryDelay, verificationArtifact, generationArtifact, inputArtifact, contextArtifact, inputs)
 		if err != nil {
 			outcomes = unevaluatedCustomChecks(inputs, review.CustomCheckRefused)
 		}

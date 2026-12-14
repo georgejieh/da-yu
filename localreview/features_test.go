@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/sourceoutput"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/runtimecatalog"
 )
 
@@ -206,5 +208,29 @@ func TestStyleConfigCandidatesAreRootLevelRecognizedNames(t *testing.T) {
 	}
 	if want := []string{".editorconfig", "go.mod", "pyproject.toml"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+}
+
+// An earlier run's artifacts are read on that run's lease clock: after the
+// wall clock steps past their retention and a later run opens on the stepped
+// wall clock, the earlier run's change features are still read.
+func TestChangeFeaturesOfAnEarlierRunAfterForwardClockStep(t *testing.T) {
+	var stepped atomic.Int64
+	t.Cleanup(wallclock.SetElapsedSource(func(at time.Time) time.Duration { return time.Duration(at.UnixNano() - stepped.Load()) }))
+	f := newRmModelFixture(t, rmModelFixtureOptions{})
+	clock := rmNewClock()
+	s := rmSession(t, rmOptions(t, f, clock))
+	earlier := rmPrepare(t, s, f, "before-step")
+	if result, err := s.Run(context.Background(), earlier); err != nil || result.wire.RunStatus != "succeeded" {
+		t.Fatalf("run before the step: %v", err)
+	}
+	step := 2 * time.Hour
+	stepped.Store(int64(step))
+	clock.set(clock.Now().Add(step))
+	if result, err := s.Run(context.Background(), rmPrepare(t, s, f, "after-step")); err != nil || result.wire.RunStatus != "succeeded" {
+		t.Fatalf("run after the step: %v", err)
+	}
+	if _, _, err := s.ChangeFeatures(context.Background(), earlier); err != nil {
+		t.Fatalf("change features of the run before the step: %v", err)
 	}
 }

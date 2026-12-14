@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/georgejieh/da-yu/internal/jobobject"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // available is nil: AppContainers and job objects exist on every supported
@@ -94,7 +95,7 @@ func runContained(ctx context.Context, spec Spec, container *appContainer, appli
 	defer windows.CloseHandle(job)
 	restrictUserInterface(job)
 
-	ctx, cancel := context.WithTimeout(ctx, spec.Limits.Time)
+	ctx, cancel := wallclock.WithTimeout(ctx, spec.Limits.Time)
 	defer cancel()
 	stdout, stdoutWrite, err := inheritablePipe()
 	if err != nil {

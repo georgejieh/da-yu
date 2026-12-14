@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/audit"
+	"github.com/georgejieh/da-yu/controlplane"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -19,9 +21,9 @@ var ErrInvalidCustomCheckEvaluator = errors.New("invalid custom check evaluator"
 
 // CustomChecksAuthorizer selects the route of a custom checks request, the
 // route verification was sent on, independent of generation, and durably
-// records its selection.
+// records its selection at at.
 type CustomChecksAuthorizer interface {
-	AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error)
+	AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error)
 }
 
 // CustomCheckEvaluator asks the checker of a stored verification to answer
@@ -44,17 +46,19 @@ func NewCustomCheckEvaluator(store artifact.Store, catalog gateway.RouteDispatch
 
 // Evaluate reads the stored verification of a finished run and the
 // generation result, input and context it rests on, and asks the checker
-// about checks (see review.CustomChecksRequests). retryDelayMilliseconds is
-// the verification task's rate-limit retry delay. It returns one outcome per
+// about checks (see review.CustomChecksRequests). It reads, stores and
+// records on the run's lease clock, runClock. retryDelayMilliseconds is the
+// verification task's rate-limit retry delay. It returns one outcome per
 // check, in the order of checks: a check of a request that was refused, not
 // answered or answered with a document that is not valid could not be
 // evaluated. It fails, before any request is sent, only when the stored
 // verification cannot be read or checks cannot be asked about.
-func (e *CustomCheckEvaluator) Evaluate(ctx context.Context, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, checks []review.CustomCheckInput) ([]review.CustomCheckOutcome, error) {
+func (e *CustomCheckEvaluator) Evaluate(ctx context.Context, runClock *controlplane.RunClock, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, checks []review.CustomCheckInput) ([]review.CustomCheckOutcome, error) {
 	if e == nil || nilInterface(ctx) || scope.Validate() != nil || verification.Scope().Identity() != scope.Identity() {
 		return nil, ErrInvalidCustomCheckEvaluator
 	}
-	stored, err := ParseStoredVerificationResultArtifact(ctx, e.checker.store, e.checker.clock.Now().UTC(), verification, generation, input, contextPacket)
+	clock := controlplane.NewLeaseClock(runClock, e.checker.clock)
+	stored, err := ParseStoredVerificationResultArtifact(ctx, e.checker.store, clock.Now().UTC(), verification, generation, input, contextPacket)
 	if err != nil {
 		return nil, ErrInvalidCustomCheckEvaluator
 	}
@@ -66,7 +70,7 @@ func (e *CustomCheckEvaluator) Evaluate(ctx context.Context, scope audit.ReviewS
 	if err != nil {
 		return nil, ErrInvalidCustomCheckEvaluator
 	}
-	run := checkerRun{scope: scope, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification}
+	run := checkerRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification}
 	for _, request := range requests {
 		outcomes = append(outcomes, e.evaluate(ctx, run, request)...)
 	}

@@ -97,6 +97,12 @@ func (c *LocalControl) GetRun(ctx context.Context, scope audit.ReviewScope) (con
 	}
 	return receipt, nil
 }
+
+// RunClock returns the lease clock of the run in the local journal.
+func (c *LocalControl) RunClock(scope audit.ReviewScope) *controlplane.RunClock {
+	return c.coordinator.RunClock(scope)
+}
+
 func (c *LocalControl) GetRunPlan(ctx context.Context, scope audit.ReviewScope) (controlplane.ReviewRunPlan, error) {
 	plan, found, err := c.journal.LoadPlan(ctx, scope)
 	if err != nil {

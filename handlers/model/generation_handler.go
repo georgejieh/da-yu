@@ -156,7 +156,7 @@ func (h *GenerationHandler) Execute(ctx context.Context, task controlplane.TaskE
 	if ctx.Err() != nil {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
-	started := h.clock.Now().UTC()
+	started := task.LeaseTime(h.clock.Now()).UTC()
 	if started.UnixMilli() <= 0 || started.After(task.Lease().ExpiresAt()) {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}

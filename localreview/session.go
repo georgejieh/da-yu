@@ -27,6 +27,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/scm"
 	"github.com/georgejieh/da-yu/internal/secretscan"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/runtimecatalog"
 	"github.com/georgejieh/da-yu/runtimeconfig"
 	"github.com/georgejieh/da-yu/worker"
@@ -496,7 +497,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 		if err != nil {
 			return nil, ErrInvalidSession
 		}
-		policyVerificationAuthority, err := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(o.Policy, verificationInventory, ledger, o.Clock)
+		policyVerificationAuthority, err := runtimecatalog.NewVerificationPolicyAuthorizerFromRuntimePolicy(o.Policy, verificationInventory, ledger)
 		if err != nil {
 			return nil, ErrInvalidSession
 		}
@@ -801,7 +802,7 @@ func (s *Session) Run(ctx context.Context, prepared runtimecatalog.PreparedRevie
 	if s.investigation != nil {
 		timeout = min(timeout, time.Duration(s.investigation.profile.Policy().TimeoutMilliseconds())*time.Millisecond)
 	}
-	execution, cancel := context.WithTimeout(ctx, timeout)
+	execution, cancel := wallclock.WithTimeout(ctx, timeout)
 	done := make(chan struct{})
 	s.cancel = cancel
 	s.done = done

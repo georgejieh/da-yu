@@ -55,7 +55,15 @@ func (j *FileRunJournal) TerminateExpiredOwnerContextInput(ctx context.Context, 
 			return err
 		}
 		runtime, ok := before.Task(prepared.event.TaskKey())
-		now, timely := transitionTime(state, clock.Now().UTC())
+		wall := clock.Now().UTC()
+		run := j.clocks.get(scope)
+		if !terminated {
+			run = j.clocks.start(state)
+		}
+		now, timely := transitionTime(state, wall)
+		if timely {
+			now = state.TransitionTime(run.At(wall))
+		}
 		if !ok || before.Status() != ReviewRunActive || runtime.Status() != TaskRuntimeLeased || runtime.preparedEventIdentity != prepared.Identity() || now.UnixMilli() <= 0 || now.Before(runtime.LeaseExpiresAt()) || !timely {
 			return ErrPreparedContextInput
 		}
@@ -121,7 +129,7 @@ func (j *FileRunJournal) TerminateExpiredOwnerContextInput(ctx context.Context, 
 		if err != nil {
 			return err
 		}
-		after, err := verifyExpiredOwnerInputBytes(inner, store, ledger, plan, packet, prepared, clock.Now().UTC())
+		after, err := verifyExpiredOwnerInputBytes(inner, store, ledger, plan, packet, prepared, run.At(clock.Now().UTC()))
 		if err != nil {
 			return err
 		}

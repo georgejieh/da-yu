@@ -118,7 +118,7 @@ func (s *Session) checkerAnswer(ctx context.Context, prepared runtimecatalog.Pre
 		if !ok || task.Status() != controlplane.TaskRuntimeSucceeded {
 			return artifact.Artifact{}, DiscussionResult{Status: DiscussionFailed}, ErrInvalidResult
 		}
-		value, err := s.store.Get(cleanup, prepared.Plan().Scope(), task.OutputIdentity(), s.options.Clock.Now())
+		value, err := s.store.Get(cleanup, prepared.Plan().Scope(), task.OutputIdentity(), s.artifactTime(prepared.Plan().Scope()))
 		if err != nil || value.Protection() != artifact.ProtectionProcessPrivate || value.Classification() != s.classification {
 			return artifact.Artifact{}, DiscussionResult{Status: DiscussionFailed}, ErrInvalidResult
 		}

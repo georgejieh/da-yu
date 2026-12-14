@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/audit"
+	"github.com/georgejieh/da-yu/controlplane"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -18,9 +20,9 @@ var ErrInvalidCheckWriter = errors.New("invalid model-written check writer")
 
 // CheckAuthoringAuthorizer selects the route of a check authoring request,
 // the route verification was sent on, independent of generation, and
-// durably records its selection.
+// durably records its selection at at.
 type CheckAuthoringAuthorizer interface {
-	AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error)
+	AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error)
 }
 
 // CheckWriter asks the checker of a stored verification for model-written
@@ -49,16 +51,17 @@ func NewCheckWriter(store artifact.Store, catalog gateway.RouteDispatcherCatalog
 // Write reads the stored verification of a finished run, its verified
 // finding set and the generation result, input and context it rests on, and
 // asks for a test of each verified finding named by findings, in that order,
-// at most review.MaxAuthoredChecks. retryDelayMilliseconds is the
-// verification task's rate-limit retry delay. It returns the tests and the
-// findings whose test was not written, with why. It fails, before any request
-// is sent, only when the stored verification cannot be read or findings
-// cannot be asked for.
-func (w *CheckWriter) Write(ctx context.Context, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, findings []string) ([]review.AuthoredCheck, []review.UnwrittenCheck, error) {
+// at most review.MaxAuthoredChecks. It reads, stores and records on the run's
+// lease clock, runClock. retryDelayMilliseconds is the verification task's
+// rate-limit retry delay. It returns the tests and the findings whose test
+// was not written, with why. It fails, before any request is sent, only when
+// the stored verification cannot be read or findings cannot be asked for.
+func (w *CheckWriter) Write(ctx context.Context, runClock *controlplane.RunClock, scope audit.ReviewScope, retryDelayMilliseconds uint32, verification, generation, input, contextPacket artifact.Artifact, findings []string) ([]review.AuthoredCheck, []review.UnwrittenCheck, error) {
 	if w == nil || nilInterface(ctx) || scope.Validate() != nil || verification.Scope().Identity() != scope.Identity() {
 		return nil, nil, ErrInvalidCheckWriter
 	}
-	stored, err := ParseStoredVerificationResultArtifact(ctx, w.checker.store, w.checker.clock.Now().UTC(), verification, generation, input, contextPacket)
+	clock := controlplane.NewLeaseClock(runClock, w.checker.clock)
+	stored, err := ParseStoredVerificationResultArtifact(ctx, w.checker.store, clock.Now().UTC(), verification, generation, input, contextPacket)
 	if err != nil {
 		return nil, nil, ErrInvalidCheckWriter
 	}
@@ -70,8 +73,8 @@ func (w *CheckWriter) Write(ctx context.Context, scope audit.ReviewScope, retryD
 	if err != nil {
 		return nil, nil, ErrInvalidCheckWriter
 	}
-	files := contextSanitizationFiles(w.checker.store, scope, contextPacket, w.checker.clock.Now().UTC())
-	run := checkerRun{scope: scope, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification, files: files}
+	files := contextSanitizationFiles(w.checker.store, scope, contextPacket, clock.Now().UTC())
+	run := checkerRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification, files: files}
 	var checks []review.AuthoredCheck
 	for _, request := range requests {
 		check, reason := w.writeCheck(ctx, run, request)

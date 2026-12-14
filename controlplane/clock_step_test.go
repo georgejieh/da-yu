@@ -11,7 +11,12 @@ import (
 
 func clockStepPlan(t *testing.T) ReviewRunPlan {
 	t.Helper()
-	scope, _ := audit.NewReviewScope("tenant", "repository", "run-clock-step")
+	return clockStepPlanFor(t, "run-clock-step")
+}
+
+func clockStepPlanFor(t *testing.T, runID string) ReviewRunPlan {
+	t.Helper()
+	scope, _ := audit.NewReviewScope("tenant", "repository", runID)
 	task, err := NewTaskDefinition("source", TaskAcquireSource, strings.Repeat("a", 64), strings.Repeat("d", 64), nil, 1, 100, 60_000, true)
 	if err != nil {
 		t.Fatal(err)

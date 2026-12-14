@@ -67,6 +67,14 @@ type FileRunJournal struct {
 	afterPlanRename           func(audit.ReviewScope) error // test-only instance seam; set before concurrent use
 	afterStreamRename         func(audit.ReviewScope) error // test-only instance seam; set before concurrent use
 	closed                    bool
+	clocks                    runClocks
+}
+
+func (j *FileRunJournal) runClocks() *runClocks {
+	if j == nil {
+		return nil
+	}
+	return &j.clocks
 }
 
 // errOwnedJournalRoot marks a failed sampled identity, private mode, or owner check.
@@ -647,7 +655,15 @@ func (j *FileRunJournal) appendValidated(ctx context.Context, expectedHead strin
 	if len(stream) >= maxRunJournalStreamEvents {
 		return ErrRunJournalStreamTooLarge
 	}
-	return j.replaceStream(ctx, event.Scope(), append(stream, event))
+	err = j.replaceStream(ctx, event.Scope(), append(stream, event))
+	if err != nil {
+		// A failure after the rename leaves the event in the stream.
+		if current, loadErr := j.loadStream(event.Scope()); loadErr != nil || len(current) == 0 || current[len(current)-1].Identity() != event.Identity() {
+			return err
+		}
+	}
+	j.clocks.appended(event)
+	return err
 }
 func (j *FileRunJournal) Head(ctx context.Context, scope audit.ReviewScope) (RunEvent, bool, error) {
 	if j == nil {

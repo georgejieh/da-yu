@@ -136,7 +136,7 @@ func (c *Coordinator) PrepareContextInput(ctx context.Context, plan ReviewRunPla
 			return PreparedContextInput{}, ErrPreparedContextInput
 		}
 		current, ok := runtime.PreparedContextPacket()
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !ok || current.Identity() != packet.Identity() || current.event.Attempt() != lease.Attempt() || current.event.LeaseTokenIdentity() != lease.tokenIdentity || !exactPacketDependencies(state, runtime, current.Descriptor()) || !timely || at.UnixMilli() > runtime.leaseExpiresAtMillis || d.Request.CreatedAtMilliseconds > at.UnixMilli() || d.Receipt.CreatedAtMilliseconds > at.UnixMilli() || d.Input.CreatedAtMilliseconds > at.UnixMilli() || d.Input.ExpiresAtMilliseconds <= at.UnixMilli() || !inputMatchesPacket(d, current.Descriptor(), current.event.occurredAtMillis) {
 			return PreparedContextInput{}, ErrPreparedContextInput
 		}
@@ -181,7 +181,7 @@ func (c *Coordinator) TerminatePreparedContextInput(ctx context.Context, plan Re
 			return state, nil
 		}
 		current, ok := runtime.PreparedContextInput()
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !ok || current.Identity() != prepared.Identity() || !timely || at.UnixMilli() < runtime.leaseExpiresAtMillis {
 			return ReviewRunState{}, ErrPreparedContextInput
 		}

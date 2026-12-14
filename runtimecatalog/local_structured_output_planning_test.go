@@ -167,11 +167,11 @@ func TestLocalStructuredOutputVerificationPlanningReservesTheSchemaFraming(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(policy, view, audit.NewMemoryLedger(), catalogFixedClock{at: time.UnixMilli(200)})
+		verifier, err := NewVerificationPolicyAuthorizerFromRuntimePolicy(policy, view, audit.NewMemoryLedger())
 		if err != nil {
 			t.Fatal(err)
 		}
-		authority, err := verifier.Authorize(ctx, scope, verification, execution)
+		authority, err := verifier.Authorize(ctx, scope, verification, execution, time.UnixMilli(200))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestLocalStructuredOutputVerificationPlanningReservesTheSchemaFraming(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline, err := NewVerificationPolicyAuthorizer(StaticVerificationRouteInventory{inventory: inventory, selected: verifierSnapshot(t, inventory, disabled)}, disabled.Requirements(), disabled.Constraints(), disabled.Budget(), pinned, disabled.Independence(), audit.NewMemoryLedger(), catalogFixedClock{at: time.UnixMilli(200)})
+	baseline, err := NewVerificationPolicyAuthorizer(StaticVerificationRouteInventory{inventory: inventory, selected: verifierSnapshot(t, inventory, disabled)}, disabled.Requirements(), disabled.Constraints(), disabled.Budget(), pinned, disabled.Independence(), audit.NewMemoryLedger())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/runtimeconfig"
 )
@@ -608,7 +609,7 @@ func runLocalModelReviewSet(ctx, execution context.Context, options localModelRe
 			group.Add(1)
 			go func(slot int, specialist review.ContextSpecialist) {
 				defer group.Done()
-				memberExecution, cancel := context.WithTimeout(ctx, options.timeout)
+				memberExecution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 				defer cancel()
 				wave[slot], launched[slot] = runLocalModelReviewMember(ctx, memberExecution, options, inputs, specialist, false)
 				progress.memberDone(memberLabel(specialist))

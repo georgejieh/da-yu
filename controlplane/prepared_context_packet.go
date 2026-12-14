@@ -104,7 +104,7 @@ func (c *Coordinator) PrepareContextPacket(ctx context.Context, plan ReviewRunPl
 	if err := c.validate(ctx, plan); err != nil {
 		return PreparedContextPacket{}, err
 	}
-	if lease.Validate() != nil || !descriptor.valid(plan.Scope()) || descriptor.LeaseIdentity != lease.Identity() || descriptor.LeaseEventIdentity != lease.EventIdentity() || descriptor.ExpiresAtMilliseconds <= at.UnixMilli() || descriptor.CreatedAtMilliseconds > at.UnixMilli() {
+	if lease.Validate() != nil || !descriptor.valid(plan.Scope()) || descriptor.LeaseIdentity != lease.Identity() || descriptor.LeaseEventIdentity != lease.EventIdentity() || at.IsZero() || !validRunMillis(at.UnixMilli()) {
 		return PreparedContextPacket{}, ErrPreparedContextPacket
 	}
 	descriptor = clonePacketDescriptor(descriptor)
@@ -133,7 +133,10 @@ func (c *Coordinator) PrepareContextPacket(ctx context.Context, plan ReviewRunPl
 		if descriptor.LeaseEventIdentity != runtime.lastEventIdentity || descriptor.LeaseIdentity != deriveTaskLeaseIdentity(expectedLease) {
 			return PreparedContextPacket{}, ErrPreparedContextPacket
 		}
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
+		if timely && (descriptor.ExpiresAtMilliseconds <= at.UnixMilli() || descriptor.CreatedAtMilliseconds > at.UnixMilli()) {
+			return PreparedContextPacket{}, ErrPreparedContextPacket
+		}
 		if !timely || at.UnixMilli() > runtime.leaseExpiresAtMillis {
 			return PreparedContextPacket{}, ErrRunTransitionLeaseMismatch
 		}
@@ -178,7 +181,7 @@ func (c *Coordinator) TerminatePreparedContextPacket(ctx context.Context, plan R
 			return state, nil
 		}
 		current, ok := runtime.PreparedContextPacket()
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !ok || current.Identity() != prepared.Identity() || !timely || at.UnixMilli() < runtime.leaseExpiresAtMillis {
 			return ReviewRunState{}, ErrPreparedContextPacket
 		}
@@ -224,7 +227,7 @@ func (c *Coordinator) RefusePreparedContextPacket(ctx context.Context, plan Revi
 			return state, nil
 		}
 		current, ok := runtime.PreparedContextPacket()
-		at, timely := transitionTime(state, at)
+		at, timely := c.transitionTime(state, at)
 		if !ok || current.Identity() != prepared.Identity() || !runtimeMatchesLease(runtime, lease) || !timely || at.UnixMilli() > runtime.leaseExpiresAtMillis {
 			return ReviewRunState{}, ErrPreparedContextPacket
 		}

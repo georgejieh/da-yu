@@ -23,6 +23,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/scm"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 var ErrInvestigationPipeline = errors.New("investigation pipeline unavailable or inconsistent")
@@ -190,7 +191,8 @@ type InvestigationPipeline struct {
 	plan                                                               controlplane.ReviewRunPlan
 	root                                                               context.Context
 	cancel                                                             context.CancelFunc
-	deadline, wallDeadline                                             time.Time
+	deadline                                                           time.Time
+	budget                                                             wallclock.Deadline
 	clock                                                              artifact.Clock
 	assembly                                                           InvestigationAssembly
 	initialStored, intent                                              artifact.Artifact
@@ -285,13 +287,13 @@ func (p *InvestigationPipeline) begin(ctx context.Context, role string) (context
 	}
 	op := &pipelineOperation{p, role, make(chan struct{})}
 	p.active = op
-	root, deadline := p.root, p.wallDeadline
+	root, budget := p.root, p.budget
 	p.mu.Unlock()
 	work := ctx
 	cancel := func() {}
 	stop := func() bool { return true }
 	if role != "start" && role != "readback" {
-		work, cancel = context.WithDeadline(ctx, deadline)
+		work, cancel = wallclock.WithDeadline(ctx, budget)
 		stop = context.AfterFunc(root, cancel)
 	}
 	work = context.WithValue(work, pipelineOperationKey{}, op)
@@ -361,37 +363,33 @@ func (p *InvestigationPipeline) StartRun(ctx context.Context, plan controlplane.
 	if at.UnixMilli() <= 0 || span <= 0 {
 		return ErrInvestigationPipeline
 	}
-	root, cancel := context.WithTimeout(ctx, span)
+	budget := wallclock.DeadlineAfter(span)
+	root, cancel := wallclock.WithDeadline(ctx, budget)
 	p.mu.Lock()
 	p.plan = plan
 	p.root = root
 	p.cancel = cancel
-	p.wallDeadline = time.Now().Add(span)
+	p.budget = budget
 	p.started = true
 	p.mu.Unlock()
 	return nil
 }
 
-// investigationRunClock reads a wall-clock time taken once plus the monotonic
-// time elapsed since, so a step of the wall clock does not move it.
-type investigationRunClock struct{ wall, mono time.Time }
-
-func (c investigationRunClock) Now() time.Time { return c.wall.Add(time.Since(c.mono)) }
-
-// Now reads the run clock once the context task has started it, and the wall
-// clock before that. Artifacts of the run are stamped and read with it.
+// Now reads the run's lease clock, which a wall-clock step does not move.
+// Artifacts of the run are stamped and read with it. The context task keeps
+// its own handle on the clock, so reads still work after the run ends.
 func (p *InvestigationPipeline) Now() time.Time {
 	p.mu.Lock()
-	clock := p.clock
+	clock, scope := p.clock, p.plan.Scope()
 	p.mu.Unlock()
 	if clock == nil {
-		return p.options.Clock.Now()
+		return p.coordinator.RunClock(scope).At(p.options.Clock.Now())
 	}
 	return clock.Now()
 }
 
-// BudgetEnded reports whether the run's time budget has run out: on the
-// monotonic clock, or on the run clock at the deadline that the controller,
+// BudgetEnded reports whether the run's time budget has run out: in elapsed
+// time, or on the run clock at the deadline that the controller,
 // which ends up to a millisecond earlier, was given.
 func (p *InvestigationPipeline) BudgetEnded() bool {
 	if p == nil {
@@ -402,7 +400,7 @@ func (p *InvestigationPipeline) BudgetEnded() bool {
 	if !p.started {
 		return false
 	}
-	if !time.Now().Before(p.wallDeadline) || errors.Is(p.root.Err(), context.DeadlineExceeded) {
+	if p.budget.Left() <= 0 || errors.Is(p.root.Err(), context.DeadlineExceeded) {
 		return true
 	}
 	return p.clock != nil && !p.deadline.IsZero() && !p.clock.Now().Before(p.deadline)
@@ -425,9 +423,9 @@ func (p *InvestigationPipeline) task(ctx context.Context, r controlplane.TaskExe
 	task, ok := s.Task(key)
 	expected, found := p.plan.Task(key)
 	lease := r.Lease()
-	// The lease is stamped on the wall clock; the run's budget is on the monotonic clock.
-	at := p.options.Clock.Now()
-	if !ok || !found || expected.Identity() != r.Task().Identity() || task.Status() != controlplane.TaskRuntimeLeased || !pipelineLeaseMatches(lease, task.LeaseTokenIdentity()) || task.Attempts() != lease.Attempt() || task.WorkerIdentity() != lease.WorkerIdentity() || !at.Before(task.LeaseExpiresAt()) || !time.Now().Before(p.wallDeadline) {
+	// The lease is judged in lease time; the run's budget in elapsed time.
+	at := r.LeaseTime(p.options.Clock.Now())
+	if !ok || !found || expected.Identity() != r.Task().Identity() || task.Status() != controlplane.TaskRuntimeLeased || !pipelineLeaseMatches(lease, task.LeaseTokenIdentity()) || task.Attempts() != lease.Attempt() || task.WorkerIdentity() != lease.WorkerIdentity() || !at.Before(task.LeaseExpiresAt()) || p.budget.Left() <= 0 {
 		return controlplane.ReviewRunState{}, ErrInvestigationPipeline
 	}
 	for _, key := range expected.Dependencies() {
@@ -985,7 +983,7 @@ func (p *InvestigationPipeline) prepareContext(ctx context.Context, r controlpla
 		return artifact.Artifact{}, ErrInvestigationPipeline
 	}
 	p.mu.Lock()
-	p.clock = investigationRunClock{wall: p.options.Clock.Now().Round(0), mono: time.Now()}
+	p.clock = r.LeaseClock(p.options.Clock)
 	p.mu.Unlock()
 	handle, err := p.validateAssembly(ctx, s, a)
 	if err != nil {
@@ -1006,7 +1004,7 @@ func (p *InvestigationPipeline) prepareContext(ctx context.Context, r controlpla
 	// The deadline is the end of the budget read on the run clock, or an
 	// earlier input expiry. The intent is created and put at the same reading.
 	at := p.Now()
-	expiry := time.UnixMilli(at.Add(time.Until(p.wallDeadline)).UnixMilli()).UTC()
+	expiry := time.UnixMilli(at.Add(p.budget.Left()).UnixMilli()).UTC()
 	for _, v := range []artifact.Artifact{a.InitialContextArtifact, a.AnalysisArtifact, a.MemoryArtifact, a.ChangeArtifact, a.BaseSnapshotArtifact, a.HeadSnapshotArtifact} {
 		expiry = minInvestigationTime(expiry, v.ExpiresAt())
 	}

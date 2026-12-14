@@ -17,6 +17,7 @@ import (
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/internal/policy"
 	"github.com/georgejieh/da-yu/internal/provider"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // InvestigationBudgetEstimateVersion identifies the per-turn input estimate
@@ -185,13 +186,14 @@ func (s InvestigationAccountState) UsageKnown() bool              { return s.usa
 
 // InvestigationRouteOwner owns one live monetary account. It has no restore API.
 type InvestigationRouteOwner struct {
-	mu                             sync.Mutex
-	options                        InvestigationRouteOwnerOptions
-	identity                       string
-	wallDeadline, lastProtocolTime time.Time
-	state                          InvestigationAccountState
-	seen                           map[string]bool
-	previous                       string
+	mu               sync.Mutex
+	options          InvestigationRouteOwnerOptions
+	identity         string
+	budget           wallclock.Deadline
+	lastProtocolTime time.Time
+	state            InvestigationAccountState
+	seen             map[string]bool
+	previous         string
 }
 
 func NewInvestigationRouteOwner(o InvestigationRouteOwnerOptions) (*InvestigationRouteOwner, error) {
@@ -252,7 +254,7 @@ func NewInvestigationRouteOwner(o InvestigationRouteOwnerOptions) (*Investigatio
 		preimage = append(preimage, structured)
 	}
 	identity := investigationIdentity(preimage)
-	return &InvestigationRouteOwner{options: o, identity: identity, lastProtocolTime: at, wallDeadline: time.Now().Add(deadline.Sub(at)), state: InvestigationAccountState{remaining: o.Budget.MaxCostMicroUSD(), usageKnown: true}, seen: make(map[string]bool)}, nil
+	return &InvestigationRouteOwner{options: o, identity: identity, lastProtocolTime: at, budget: wallclock.DeadlineAfter(deadline.Sub(at)), state: InvestigationAccountState{remaining: o.Budget.MaxCostMicroUSD(), usageKnown: true}, seen: make(map[string]bool)}, nil
 }
 
 func (o *InvestigationRouteOwner) State() InvestigationAccountState {
@@ -321,7 +323,7 @@ func (o *InvestigationRouteOwner) planning(request provider.Request, role Invest
 
 func (o *InvestigationRouteOwner) current(ctx context.Context, earliest time.Time) bool {
 	at := investigationProtocolTime(o.options.Clock.Now())
-	return ctx.Err() == nil && !at.Before(earliest) && at.Before(o.options.Deadline) && time.Now().Before(o.wallDeadline)
+	return ctx.Err() == nil && !at.Before(earliest) && at.Before(o.options.Deadline) && o.budget.Left() > 0
 }
 
 // Dispatch makes at most one model effect and settles only its own actual result.
@@ -340,11 +342,7 @@ func (o *InvestigationRouteOwner) Dispatch(ctx context.Context, role Investigati
 		return InvestigationTurnRecord{}, ErrInvestigationRouteOwner
 	}
 	started := investigationProtocolTime(o.options.Clock.Now())
-	deadline := time.Now().Add(o.options.Deadline.Sub(started))
-	if o.wallDeadline.Before(deadline) {
-		deadline = o.wallDeadline
-	}
-	execution, cancel := context.WithDeadline(ctx, deadline)
+	execution, cancel := wallclock.WithDeadline(ctx, min(o.budget, wallclock.DeadlineAfter(o.options.Deadline.Sub(started))))
 	o.state.inFlight = true
 	o.state.usageKnown = false
 	o.state.turns++

@@ -103,7 +103,7 @@ func (s *Server) handleRunProgress(ctx context.Context, writer http.ResponseWrit
 		s.writeCoordinatorError(writer, requestID, err)
 		return
 	}
-	progress := s.readRunProgress(ctx, before, at)
+	progress := s.readRunProgress(ctx, before, s.coordinator.RunClock(scope).At(at))
 	after, err := s.coordinator.Receipt(ctx, scope)
 	if err != nil {
 		s.writeCoordinatorError(writer, requestID, err)

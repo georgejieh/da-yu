@@ -126,7 +126,7 @@ func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutio
 	if ctx.Err() != nil {
 		return taskFailure(controlplane.RunFailureCanceled)
 	}
-	now := h.clock.Now().UTC()
+	now := request.LeaseTime(h.clock.Now()).UTC()
 	if now.UnixMilli() <= 0 || now.After(request.Lease().ExpiresAt()) {
 		return taskFailure(controlplane.RunFailureCanceled)
 	}

@@ -45,6 +45,12 @@ type Control interface {
 	CompleteTask(context.Context, audit.ReviewScope, controlplane.TaskLease, controlplane.TaskCompletion) (controlplane.ReviewRunReceipt, error)
 }
 
+// RunClockControl is a control that coordinates the run in this process. Its
+// worker judges leases on the run's own lease clock.
+type RunClockControl interface {
+	RunClock(audit.ReviewScope) *controlplane.RunClock
+}
+
 // NotificationControl supplies optional long-poll scheduling hints.
 type NotificationControl interface {
 	ClaimTaskNotification(context.Context, audit.ReviewScope, time.Duration, time.Duration) (controlplane.TaskNotificationLease, bool, error)
@@ -212,10 +218,12 @@ func (r *Runner) RunOnce(ctx context.Context) (bool, bool, error) {
 		if ctx.Err() != nil {
 			return false, false, ctx.Err()
 		}
-		if !validLeaseForPlan(lease, plan, taskReceipt, r.options.Clock.Now().UTC()) {
+		wall := r.options.Clock.Now().UTC()
+		clock := r.leaseClock(plan, lease, wall)
+		if !validLeaseForPlan(lease, plan, taskReceipt, clock.At(wall)) {
 			return false, false, ErrWorkerLease
 		}
-		completedReceipt, err := r.execute(ctx, plan, receipt, handler, lease)
+		completedReceipt, err := r.execute(ctx, plan, receipt, handler, lease, clock)
 		if err != nil {
 			return false, false, err
 		}
@@ -227,7 +235,17 @@ func (r *Runner) RunOnce(ctx context.Context) (bool, bool, error) {
 	return false, false, nil
 }
 
-func (r *Runner) execute(ctx context.Context, plan controlplane.ReviewRunPlan, receipt controlplane.ReviewRunReceipt, handler controlplane.TaskHandler, lease controlplane.TaskLease) (result controlplane.ReviewRunReceipt, resultErr error) {
+// leaseClock returns the clock a claimed lease is judged on: the run's own
+// clock when the control coordinates the run in this process, and otherwise
+// one that measures the lease from its receipt at the wall time at.
+func (r *Runner) leaseClock(plan controlplane.ReviewRunPlan, lease controlplane.TaskLease, at time.Time) *controlplane.RunClock {
+	if control, ok := r.control.(RunClockControl); ok {
+		return control.RunClock(r.options.Scope)
+	}
+	return controlplane.NewReceiptClock(plan, lease, at)
+}
+
+func (r *Runner) execute(ctx context.Context, plan controlplane.ReviewRunPlan, receipt controlplane.ReviewRunReceipt, handler controlplane.TaskHandler, lease controlplane.TaskLease, clock *controlplane.RunClock) (result controlplane.ReviewRunReceipt, resultErr error) {
 	task, found := plan.Task(lease.TaskKey())
 	if !found {
 		return controlplane.ReviewRunReceipt{}, ErrWorkerState
@@ -240,7 +258,8 @@ func (r *Runner) execute(ctx context.Context, plan controlplane.ReviewRunPlan, r
 	if err != nil {
 		return controlplane.ReviewRunReceipt{}, ErrWorkerState
 	}
-	executionContext, cancel := context.WithTimeout(ctx, r.options.ExecutionTimeout)
+	request = request.WithLeaseClock(clock)
+	executionContext, cancel := wallclock.WithTimeout(ctx, r.options.ExecutionTimeout)
 	defer cancel()
 	// Register synchronously. Wait must never miss an actually spawned handler.
 	r.mu.Lock()
@@ -306,7 +325,7 @@ func (r *Runner) execute(ctx context.Context, plan controlplane.ReviewRunPlan, r
 			taskReceipt, found := settled.Task(task.Key())
 			settledInput := taskReceipt.Status() == controlplane.TaskRuntimeSucceeded
 			settledAbstention := taskReceipt.Status() == controlplane.TaskRuntimeFailed && (taskReceipt.Failure() == controlplane.RunFailurePolicy || taskReceipt.Failure() == controlplane.RunFailureResourceLimit) && taskReceipt.OutputIdentity() != ""
-			expiredOwner := taskReceipt.Status() == controlplane.TaskRuntimeFailed && taskReceipt.Failure() == controlplane.RunFailurePolicy && taskReceipt.OutputIdentity() == "" && !r.options.Clock.Now().UTC().Before(lease.ExpiresAt())
+			expiredOwner := taskReceipt.Status() == controlplane.TaskRuntimeFailed && taskReceipt.Failure() == controlplane.RunFailurePolicy && taskReceipt.OutputIdentity() == "" && !clock.At(r.options.Clock.Now().UTC()).Before(lease.ExpiresAt())
 			// A route refusal is an ordinary outcome the owner records within its lease.
 			refusedOwner := taskReceipt.Status() == controlplane.TaskRuntimeFailed && taskReceipt.Failure() == controlplane.RunFailurePolicy && taskReceipt.OutputIdentity() == "" && (taskReceipt.FailureReason() == controlplane.TaskFailureReasonRouteContextInsufficient || taskReceipt.FailureReason() == controlplane.TaskFailureReasonNoEligibleRoute)
 			if !found || (!settledInput && !settledAbstention && !expiredOwner && !refusedOwner) || settledInput && taskReceipt.OutputIdentity() == "" {
@@ -330,7 +349,7 @@ func (r *Runner) execute(ctx context.Context, plan controlplane.ReviewRunPlan, r
 				timer.Reset(r.options.RenewalInterval)
 				continue
 			}
-			if !r.options.Clock.Now().UTC().Before(currentLease.ExpiresAt()) {
+			if !clock.At(r.options.Clock.Now().UTC()).Before(currentLease.ExpiresAt()) {
 				return controlplane.ReviewRunReceipt{}, ErrWorkerLease
 			}
 			renewed, err := r.control.RenewTaskLease(ctx, r.options.Scope, currentLease)

@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
-	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/policy"
@@ -134,7 +134,6 @@ type PolicyVerificationAuthorizer struct {
 	ranking      gateway.RouteRankingPolicy
 	independence gateway.RouteIndependencePolicy
 	ledger       audit.Ledger
-	clock        artifact.Clock
 	// tokens estimates request tokens for the context ceiling. It is not
 	// bound into the identity: it only refuses a request over the ceiling.
 	tokens *gateway.TokenEstimator
@@ -149,19 +148,19 @@ func (a *PolicyVerificationAuthorizer) WithTokenEstimator(tokens *gateway.TokenE
 }
 
 // NewPolicyVerificationAuthorizer binds exact route policy, inventory, accounting, and audit inputs.
-func NewPolicyVerificationAuthorizer(inventory VerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger, clock artifact.Clock) (*PolicyVerificationAuthorizer, error) {
-	return NewPolicyVerificationAuthorizerForTransport(review.ModelRequestTransportStandard, inventory, requirements, constraints, budget, ranking, independence, ledger, clock)
+func NewPolicyVerificationAuthorizer(inventory VerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger) (*PolicyVerificationAuthorizer, error) {
+	return NewPolicyVerificationAuthorizerForTransport(review.ModelRequestTransportStandard, inventory, requirements, constraints, budget, ranking, independence, ledger)
 }
 
 // NewPolicyVerificationAuthorizerForTransport is NewPolicyVerificationAuthorizer
 // for routes whose adapters send transport's request wire. Its input estimate is
 // review.ModelRequestBudgetForTransport. A non-standard transport is bound into
 // identity schema version 3; the standard transport keeps version 2.
-func NewPolicyVerificationAuthorizerForTransport(transport review.ModelRequestTransport, inventory VerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger, clock artifact.Clock) (*PolicyVerificationAuthorizer, error) {
-	if nilInterface(inventory) || !validDigest(inventory.Identity()) || requirements.Validate() != nil || constraints.Validate() != nil || budget.Validate() != nil || transport.Validate() != nil || ranking.Validate() != nil || independence.Validate() != nil || nilInterface(ledger) || nilInterface(clock) {
+func NewPolicyVerificationAuthorizerForTransport(transport review.ModelRequestTransport, inventory VerificationRouteInventory, requirements provider.ModelRequirements, constraints policy.ProviderDataConstraints, budget provider.ModelCostBudget, ranking gateway.RouteRankingPolicy, independence gateway.RouteIndependencePolicy, ledger audit.Ledger) (*PolicyVerificationAuthorizer, error) {
+	if nilInterface(inventory) || !validDigest(inventory.Identity()) || requirements.Validate() != nil || constraints.Validate() != nil || budget.Validate() != nil || transport.Validate() != nil || ranking.Validate() != nil || independence.Validate() != nil || nilInterface(ledger) {
 		return nil, ErrInvalidVerificationAuthority
 	}
-	a := &PolicyVerificationAuthorizer{inventory: inventory, requirements: requirements, constraints: constraints, budget: budget, transport: transport, ranking: ranking, independence: independence, ledger: ledger, clock: clock}
+	a := &PolicyVerificationAuthorizer{inventory: inventory, requirements: requirements, constraints: constraints, budget: budget, transport: transport, ranking: ranking, independence: independence, ledger: ledger}
 	a.identity = derivePolicyVerificationAuthorizerIdentity(a)
 	if a.Validate() != nil {
 		return nil, ErrInvalidVerificationAuthority
@@ -175,16 +174,20 @@ func (a *PolicyVerificationAuthorizer) Identity() string {
 	return a.identity
 }
 func (a *PolicyVerificationAuthorizer) Validate() error {
-	if a == nil || nilInterface(a.inventory) || !validDigest(a.inventory.Identity()) || a.requirements.Validate() != nil || a.constraints.Validate() != nil || a.budget.Validate() != nil || a.transport.Validate() != nil || a.ranking.Validate() != nil || a.independence.Validate() != nil || nilInterface(a.ledger) || nilInterface(a.clock) || a.identity != derivePolicyVerificationAuthorizerIdentity(a) {
+	if a == nil || nilInterface(a.inventory) || !validDigest(a.inventory.Identity()) || a.requirements.Validate() != nil || a.constraints.Validate() != nil || a.budget.Validate() != nil || a.transport.Validate() != nil || a.ranking.Validate() != nil || a.independence.Validate() != nil || nilInterface(a.ledger) || a.identity != derivePolicyVerificationAuthorizerIdentity(a) {
 		return ErrInvalidVerificationAuthority
 	}
 	return nil
 }
-func (a *PolicyVerificationAuthorizer) Authorize(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteExecutionRecord) (VerificationAuthority, error) {
+
+// Authorize selects the verification route independent of generation and
+// records the selection at at, the verification task's start in its run's
+// lease time, where its first route attempt is claimed.
+func (a *PolicyVerificationAuthorizer) Authorize(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteExecutionRecord, at time.Time) (VerificationAuthority, error) {
 	if a.Validate() != nil || ctx == nil || ctx.Err() != nil || scope.Validate() != nil || request.Validate() != nil || generation.Validate() != nil || generation.Authorization().ReviewScopeIdentity() != scope.Identity() {
 		return VerificationAuthority{}, ErrInvalidVerificationAuthority
 	}
-	authorization, err := a.authorizeIndependentOf(ctx, scope, request, generation.Authorization(), nil, "")
+	authorization, err := a.authorizeIndependentOf(ctx, scope, request, generation.Authorization(), nil, "", at)
 	if err != nil {
 		return VerificationAuthority{}, err
 	}
@@ -195,19 +198,21 @@ func (a *PolicyVerificationAuthorizer) Authorize(ctx context.Context, scope audi
 // Authorize does, independent of generation, among the routes the policy
 // allows, and only the route of verification, the authorization the
 // verification it follows was sent with. It refuses when that route is not
-// eligible for the request, for example over its context ceiling.
-func (a *PolicyVerificationAuthorizer) AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+// eligible for the request, for example over its context ceiling. The
+// selection is recorded at at, as Authorize records it.
+func (a *PolicyVerificationAuthorizer) AuthorizeCheckAuthoring(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	if a.Validate() != nil || ctx == nil || ctx.Err() != nil || scope.Validate() != nil || request.Validate() != nil || generation.Validate() != nil || verification.Validate() != nil ||
 		generation.ReviewScopeIdentity() != scope.Identity() || verification.ReviewScopeIdentity() != scope.Identity() {
 		return gateway.RouteAttemptAuthorization{}, ErrInvalidVerificationAuthority
 	}
-	return a.authorizeIndependentOf(ctx, scope, request, generation, nil, verification.RouteRecordIdentity())
+	return a.authorizeIndependentOf(ctx, scope, request, generation, nil, verification.RouteRecordIdentity(), at)
 }
 
 // AuthorizeCustomChecks selects the route of a custom checks request as
-// AuthorizeCheckAuthoring does: only the route of verification.
-func (a *PolicyVerificationAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
-	return a.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification)
+// AuthorizeCheckAuthoring does: only the route of verification, recorded at
+// at.
+func (a *PolicyVerificationAuthorizer) AuthorizeCustomChecks(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
+	return a.AuthorizeCheckAuthoring(ctx, scope, request, generation, verification, at)
 }
 
 // AuthorizeDiscussion selects the checker route of a finding discussion
@@ -215,12 +220,13 @@ func (a *PolicyVerificationAuthorizer) AuthorizeCustomChecks(ctx context.Context
 // authorized for the rebuilt generation request, which a discussion never
 // sends, and of each recorded route, the finder routes of the review that
 // confirmed the finding. Without a recorded route it refuses, since nothing
-// then says which model proposed the finding.
-func (a *PolicyVerificationAuthorizer) AuthorizeDiscussion(ctx context.Context, scope audit.ReviewScope, request provider.Request, finder gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute) (gateway.RouteAttemptAuthorization, error) {
+// then says which model proposed the finding. The selection is recorded at
+// at, as Authorize records it.
+func (a *PolicyVerificationAuthorizer) AuthorizeDiscussion(ctx context.Context, scope audit.ReviewScope, request provider.Request, finder gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	if a.Validate() != nil || ctx == nil || ctx.Err() != nil || scope.Validate() != nil || request.Validate() != nil || finder.Validate() != nil || finder.ReviewScopeIdentity() != scope.Identity() || len(recorded) == 0 {
 		return gateway.RouteAttemptAuthorization{}, ErrInvalidVerificationAuthority
 	}
-	return a.authorizeIndependentOf(ctx, scope, request, finder, recorded, "")
+	return a.authorizeIndependentOf(ctx, scope, request, finder, recorded, "", at)
 }
 
 // independentOfRecorded checks a verifier route against every recorded finder
@@ -237,8 +243,8 @@ func (a *PolicyVerificationAuthorizer) independentOfRecorded(recorded []gateway.
 // authorizeIndependentOf selects and records the policy route for a
 // verification request among the routes independent of generation and of
 // every recorded route; when only is set, among the route with that record
-// identity alone.
-func (a *PolicyVerificationAuthorizer) authorizeIndependentOf(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute, only string) (gateway.RouteAttemptAuthorization, error) {
+// identity alone. It records the selection at at.
+func (a *PolicyVerificationAuthorizer) authorizeIndependentOf(ctx context.Context, scope audit.ReviewScope, request provider.Request, generation gateway.RouteAttemptAuthorization, recorded []gateway.RecordedRoute, only string, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	if review.ValidateVerificationEgressRequest(request, scope.Identity()) != nil {
 		return gateway.RouteAttemptAuthorization{}, ErrInvalidVerificationAuthority
 	}
@@ -312,7 +318,6 @@ func (a *PolicyVerificationAuthorizer) authorizeIndependentOf(ctx context.Contex
 	if err != nil || gateway.VerifyIndependentRouteAuthorizations(a.independence, generation, authorization) != nil || !a.independentOfRecorded(recorded, authorization.RouteRecordIdentity(), authorization.RouteReference()) {
 		return gateway.RouteAttemptAuthorization{}, ErrInvalidVerificationAuthority
 	}
-	at := a.clock.Now().UTC()
 	if at.UnixMilli() <= 0 {
 		return gateway.RouteAttemptAuthorization{}, ErrVerificationAuthorizationUnavailable
 	}

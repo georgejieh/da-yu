@@ -601,7 +601,7 @@ func (s *Session) withWalkthrough(ctx context.Context, scope audit.ReviewScope, 
 		walk.verifier = &WalkthroughVerifier{Candidates: set.CandidateCount(), Verified: set.VerifiedCount(), Rejected: set.RejectedCount(), Inconclusive: set.InconclusiveCount(), Independence: result.wire.Independence}
 	}
 	readReceipt := func(id string) (review.ScanCompletion, int, error) {
-		value, err := s.store.Get(ctx, scope, id, s.options.Clock.Now())
+		value, err := s.store.Get(ctx, scope, id, s.artifactTime(scope))
 		if err != nil {
 			return review.ScanCompletion{}, 0, err
 		}

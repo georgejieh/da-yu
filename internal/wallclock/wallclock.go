@@ -1,4 +1,5 @@
-// Package wallclock reads the wall clock without ever going back.
+// Package wallclock reads the wall clock without ever going back, and
+// measures elapsed time that wall-clock steps do not move.
 package wallclock
 
 import (

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 const sandboxExec = "/usr/bin/sandbox-exec"
@@ -81,7 +83,7 @@ func run(ctx context.Context, spec Spec, _ []fileID) (result Result, err error) 
 		return Result{}, unavailable("%s", err.Error())
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, spec.Limits.Time)
+	ctx, cancel := wallclock.WithTimeout(ctx, spec.Limits.Time)
 	defer cancel()
 	stdout := newCapture(spec.Limits.OutputBytes, cancel)
 	stderr := newCapture(spec.Limits.OutputBytes, cancel)

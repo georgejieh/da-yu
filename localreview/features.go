@@ -61,7 +61,7 @@ func (s *Session) ChangeFeatures(ctx context.Context, prepared runtimecatalog.Pr
 	if err != nil || plan.Identity() != prepared.Plan().Identity() {
 		return agentprofile.ChangeFeatures{}, nil, ErrChangeFeaturesUnavailable
 	}
-	now := s.options.Clock.Now()
+	now := s.artifactTime(scope)
 	output := func(key string) (string, bool) {
 		task, ok := state.Task(key)
 		if !ok || task.Status() != controlplane.TaskRuntimeSucceeded {
@@ -252,7 +252,7 @@ func (s *Session) readRecordedChange(ctx context.Context, scope audit.ReviewScop
 // unavailable, never silently absent. It never affects the review's status.
 func (s *Session) styleAdvice(ctx context.Context, scope audit.ReviewScope, changeID, analysisID string) StyleAdvice {
 	unavailable := StyleAdvice{Unavailable: true}
-	now := s.options.Clock.Now()
+	now := s.artifactTime(scope)
 	recorded, err := s.readRecordedChange(ctx, scope, changeID, now)
 	if err != nil {
 		return unavailable

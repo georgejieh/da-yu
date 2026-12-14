@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // Paths inside the Linux sandbox.
@@ -111,7 +113,7 @@ func run(ctx context.Context, spec Spec, readOnly []fileID) (result Result, err 
 	}
 	defer statusRead.Close()
 
-	ctx, cancel := context.WithTimeout(ctx, spec.Limits.Time)
+	ctx, cancel := wallclock.WithTimeout(ctx, spec.Limits.Time)
 	defer cancel()
 	stdout := newCapture(spec.Limits.OutputBytes, cancel)
 	stderr := newCapture(spec.Limits.OutputBytes, cancel)

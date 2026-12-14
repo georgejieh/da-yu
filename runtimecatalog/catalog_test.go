@@ -138,7 +138,7 @@ func TestRouteAuthorityFactoriesBindOneInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verification, err := NewVerificationPolicyAuthorizer(verificationInventory, requirements, constraints, budget, ranking, independence, audit.NewMemoryLedger(), catalogFixedClock{time.Unix(1, 0).UTC()})
+	verification, err := NewVerificationPolicyAuthorizer(verificationInventory, requirements, constraints, budget, ranking, independence, audit.NewMemoryLedger())
 	if err != nil || verification.Validate() != nil {
 		t.Fatalf("verification=(%#v,%v)", verification, err)
 	}

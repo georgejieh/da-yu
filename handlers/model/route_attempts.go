@@ -50,6 +50,7 @@ func waitForRetry(ctx context.Context, delay time.Duration) error {
 // rate-limited attempt is returned instead. It returns the last settled
 // attempt, or a failed completion when the task cannot continue.
 func settleRouteAttempts(ctx context.Context, task controlplane.TaskExecutionRequest, ledger audit.Ledger, clock artifact.Clock, wait routeWait, authorization gateway.RouteAttemptAuthorization, started time.Time, dispatch routeDispatch) (routeAttempt, controlplane.TaskCompletion, bool) {
+	clock = task.LeaseClock(clock)
 	attempt, failure, settled := settleRoute(ctx, task.Plan().Scope(), task.Task().RetryDelayMilliseconds(), ledger, clock, wait, authorization, started, dispatch)
 	if !settled {
 		return routeAttempt{}, generationFailure(failure), false
@@ -120,6 +121,7 @@ func settleRoute(ctx context.Context, scope audit.ReviewScope, retryDelayMillise
 // returns the attempt whose answer parse accepted, or the failed completion
 // of the last attempt.
 func settleAnswer(ctx context.Context, task controlplane.TaskExecutionRequest, ledger audit.Ledger, clock artifact.Clock, wait routeWait, gate AnswerRetryGate, authorization gateway.RouteAttemptAuthorization, started time.Time, dispatch routeDispatch, parse func(routeAttempt) error, observe AnswerRejectionObserver) (routeAttempt, controlplane.TaskCompletion, bool) {
+	clock = task.LeaseClock(clock)
 	for retried := false; ; retried = true {
 		attempt, failed, settled := settleRouteAttempts(ctx, task, ledger, clock, wait, authorization, started, dispatch)
 		if !settled {

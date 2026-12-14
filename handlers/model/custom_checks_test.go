@@ -5,6 +5,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/testsupport"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 )
 
 // customChecksAuthorizer authorizes each custom checks request on the
-// verification's route and records its selection, or refuses it with err.
+// verification's route and records its selection at the time it is given,
+// or refuses it with err.
 type customChecksAuthorizer struct {
 	t      *testing.T
 	ledger audit.Ledger
@@ -25,13 +28,13 @@ type customChecksAuthorizer struct {
 	calls  int
 }
 
-func (a *customChecksAuthorizer) AuthorizeCustomChecks(_ context.Context, scope audit.ReviewScope, request provider.Request, _, verification gateway.RouteAttemptAuthorization) (gateway.RouteAttemptAuthorization, error) {
+func (a *customChecksAuthorizer) AuthorizeCustomChecks(_ context.Context, scope audit.ReviewScope, request provider.Request, _, verification gateway.RouteAttemptAuthorization, at time.Time) (gateway.RouteAttemptAuthorization, error) {
 	a.calls++
 	if a.err != nil {
 		return gateway.RouteAttemptAuthorization{}, a.err
 	}
 	authorization := routeAuthorization(a.t, scope, request, "verifier-provider", "test-verifier", "primary/verifier", "verifier-model", "1", strings.Repeat("d", 64), verification.RouteRecordIdentity())
-	appendSelectionEvent(a.t, a.ledger, scope, authorization, time.UnixMilli(220))
+	appendSelectionEvent(a.t, a.ledger, scope, authorization, at)
 	return authorization, nil
 }
 
@@ -49,6 +52,13 @@ func evaluateAfterVerification(t *testing.T, authorizer *customChecksAuthorizer,
 // gate, the checker answering the custom checks requests with answers in
 // turn.
 func evaluateWithAnswerRetry(t *testing.T, authorizer *customChecksAuthorizer, gate AnswerRetryGate, checks []review.CustomCheckInput, answers ...gateway.RouteDispatchResult) (VerificationResult, *sequenceDispatcher, []audit.Event, []review.CustomCheckOutcome) {
+	t.Helper()
+	return evaluateOn(t, authorizer, gate, checks, time.UnixMilli(222), nil, answers...)
+}
+
+// evaluateOn is evaluateWithAnswerRetry with an evaluator whose wall clock
+// reads wall, evaluating on the run's lease clock run.
+func evaluateOn(t *testing.T, authorizer *customChecksAuthorizer, gate AnswerRetryGate, checks []review.CustomCheckInput, wall time.Time, run *controlplane.RunClock, answers ...gateway.RouteDispatchResult) (VerificationResult, *sequenceDispatcher, []audit.Event, []review.CustomCheckOutcome) {
 	t.Helper()
 	scope, store, ledger, contextArtifact, inputArtifact, generationArtifact, generation := completedGenerationFixture(t)
 	verificationContext := generationContextForResult(t, contextArtifact, inputArtifact, generation)
@@ -88,14 +98,14 @@ func evaluateWithAnswerRetry(t *testing.T, authorizer *customChecksAuthorizer, g
 	if err != nil {
 		t.Fatal(err)
 	}
-	evaluator, err := NewCustomCheckEvaluator(store, catalog, ledger, authorizer, fixedClock{at: time.UnixMilli(222)}, sanitizer)
+	evaluator, err := NewCustomCheckEvaluator(store, catalog, ledger, authorizer, fixedClock{at: wall}, sanitizer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gate != nil {
 		evaluator = evaluator.WithAnswerRetry(gate)
 	}
-	outcomes, err := evaluator.Evaluate(context.Background(), scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, checks)
+	outcomes, err := evaluator.Evaluate(context.Background(), run, scope, 1000, output, generationArtifact, inputArtifact, contextArtifact, checks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +182,29 @@ func TestCustomChecksAnswers(t *testing.T) {
 				t.Fatalf("outcomes %+v", outcomes)
 			}
 		})
+	}
+}
+
+// Custom checks are evaluated on the run's lease clock: after the wall clock
+// steps past the stored verification's retention, as in
+// TestCheckAuthoringWritesOnTheRunLeaseClock, the verification is still
+// read, and the request is recorded and settled in lease time.
+func TestCustomChecksEvaluateOnTheRunLeaseClock(t *testing.T) {
+	var stepped atomic.Int64
+	t.Cleanup(wallclock.SetElapsedSource(func(at time.Time) time.Duration { return time.Duration(at.UnixNano() - stepped.Load()) }))
+	run := controlplane.NewReceiptClock(controlplane.ReviewRunPlan{}, controlplane.TaskLease{}, time.UnixMilli(222))
+	step := 400 * 24 * time.Hour
+	stepped.Store(int64(step))
+	wall := time.UnixMilli(222).Add(step)
+	answer := providerDocumentResult(t, `{"schema_version":1,"checks":[{"name":"main-package","status":"pass","reason":"It is.","evidence":[]}]}`)
+	_, _, events, outcomes := evaluateOn(t, &customChecksAuthorizer{}, nil, handlerCustomChecks()[:1], wall, run, answer)
+	if len(outcomes) != 1 || outcomes[0].Status != review.CustomCheckPassed || len(events) != 12 {
+		t.Fatalf("outcomes %+v, events %d", outcomes, len(events))
+	}
+	for _, event := range events[8:] {
+		if event.OccurredAtUnixMilliseconds() != 222 {
+			t.Fatalf("%s recorded at %d, not in lease time", event.Kind(), event.OccurredAtUnixMilliseconds())
+		}
 	}
 }
 

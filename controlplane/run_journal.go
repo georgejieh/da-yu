@@ -48,6 +48,14 @@ type MemoryRunJournal struct {
 	mu      sync.RWMutex
 	streams map[string][]RunEvent
 	plans   map[string]ReviewRunPlan
+	clocks  runClocks
+}
+
+func (j *MemoryRunJournal) runClocks() *runClocks {
+	if j == nil {
+		return nil
+	}
+	return &j.clocks
 }
 
 func NewMemoryRunJournal() *MemoryRunJournal {
@@ -201,6 +209,7 @@ func (j *MemoryRunJournal) Append(ctx context.Context, expectedHead string, even
 		return ErrRunJournalStreamTooLarge
 	}
 	j.streams[event.Scope().Identity()] = append(events, event)
+	j.clocks.appended(event)
 	return nil
 }
 func (j *MemoryRunJournal) Read(ctx context.Context, scope audit.ReviewScope, after uint64, limit int) ([]RunEvent, error) {

@@ -53,3 +53,30 @@ func TestForwardConcurrentReadingsNeverGoBack(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemElapsedIgnoresTheWallReadingAndNeverGoesBack(t *testing.T) {
+	readings := []time.Time{{}, time.Now().Add(100 * time.Hour), time.Unix(0, 0), time.Now().Add(-100 * time.Hour)}
+	previous := systemElapsed(time.Time{})
+	for i := range 1000 {
+		next := systemElapsed(readings[i%len(readings)])
+		if next < previous || next-previous > time.Minute {
+			t.Fatalf("elapsed moved from %s to %s", previous, next)
+		}
+		previous = next
+	}
+}
+
+func TestElapsedSourceIsReplaceable(t *testing.T) {
+	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	if got := Elapsed(at); got != time.Duration(at.UnixNano()) {
+		t.Fatalf("test binaries measure by the wall reading, got %s", got)
+	}
+	restore := SetElapsedSource(func(time.Time) time.Duration { return time.Minute })
+	if got := Elapsed(at); got != time.Minute {
+		t.Fatalf("replaced source=%s", got)
+	}
+	restore()
+	if got := Elapsed(at); got != time.Duration(at.UnixNano()) {
+		t.Fatalf("restored source=%s", got)
+	}
+}

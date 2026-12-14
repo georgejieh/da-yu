@@ -51,7 +51,7 @@ var (
 // recorded finder routes, and durably records its selection.
 type DiscussionAuthorizer interface {
 	Identity() string
-	AuthorizeDiscussion(context.Context, audit.ReviewScope, provider.Request, gateway.RouteAttemptAuthorization, []gateway.RecordedRoute) (gateway.RouteAttemptAuthorization, error)
+	AuthorizeDiscussion(context.Context, audit.ReviewScope, provider.Request, gateway.RouteAttemptAuthorization, []gateway.RecordedRoute, time.Time) (gateway.RouteAttemptAuthorization, error)
 }
 
 // RecordedCandidateHandler admits a saved finding as the one candidate of a
@@ -127,7 +127,7 @@ func (h *RecordedCandidateHandler) Execute(ctx context.Context, task controlplan
 	if ctx.Err() != nil {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
-	at := h.clock.Now().UTC()
+	at := task.LeaseTime(h.clock.Now()).UTC()
 	if at.UnixMilli() <= 0 || at.After(task.Lease().ExpiresAt()) {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
@@ -354,7 +354,7 @@ func (h *DiscussionHandler) Execute(ctx context.Context, task controlplane.TaskE
 	if ctx.Err() != nil {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
-	started := h.clock.Now().UTC()
+	started := task.LeaseTime(h.clock.Now()).UTC()
 	if started.UnixMilli() <= 0 || started.After(task.Lease().ExpiresAt()) {
 		return generationFailure(controlplane.RunFailureCanceled)
 	}
@@ -436,7 +436,7 @@ func (h *DiscussionHandler) Execute(ctx context.Context, task controlplane.TaskE
 	if proof, err = bindSanitizedDispatchProofScope(proof, scope); err != nil {
 		return generationFailure(controlplane.RunFailureInvalidInput)
 	}
-	authorization, err := h.authorizer.AuthorizeDiscussion(ctx, scope, dispatchRequest, input.Authorization(), h.finders)
+	authorization, err := h.authorizer.AuthorizeDiscussion(ctx, scope, dispatchRequest, input.Authorization(), h.finders, started)
 	if err != nil {
 		if errors.Is(err, ErrVerificationAuthorizationUnavailable) {
 			return generationFailure(controlplane.RunFailureTransient)

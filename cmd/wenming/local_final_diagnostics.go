@@ -27,6 +27,9 @@ type LocalFinalDiagnosticProjector struct {
 	analysisHandlerIdentity string
 	// clock reads evidence at the daemon's time; nil means the system clock.
 	clock artifact.Clock
+	// runs reads that time on a finished run's lease clock while its journal
+	// still holds it; nil reads the clock alone.
+	runs *controlplane.Coordinator
 }
 
 func NewLocalFinalDiagnosticProjector(artifacts artifact.Store, destination diagnostics.Store, analysisHandlerIdentity string) (*LocalFinalDiagnosticProjector, error) {
@@ -99,6 +102,7 @@ func (p *LocalFinalDiagnosticProjector) Project(ctx context.Context, state contr
 	if p.clock != nil {
 		at = p.clock.Now().UTC()
 	}
+	at = p.runs.RunClock(scope).At(at).UTC()
 	deterministic, verified, err := publication.BuildFinalDiagnosticParts(ctx, p.artifacts, scope, analysisID, changeID, verificationID, at)
 	if errors.Is(err, artifact.ErrArtifactExpired) {
 		return p.projectExpired(ctx, state)
