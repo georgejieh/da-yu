@@ -33,7 +33,7 @@ const (
 )
 
 // CandidateCategory is the closed advisory defect category of a
-// model-candidate-batch-v2 proposal. It does not affect verification or final
+// model-candidate-batch-v2 or v3 proposal. It does not affect verification or final
 // severity. The zero value means a v1 candidate without a category.
 type CandidateCategory string
 
@@ -227,7 +227,8 @@ type CandidateBatch struct {
 	responseIdentity string
 	snapshotIdentity string
 	findings         []CandidateFinding
-	// categorized marks a model-candidate-batch-v2 batch: every finding carries a category.
+	// categorized marks a model-candidate-batch-v2 or v3 batch: every finding
+	// carries a category.
 	categorized bool
 	// sided marks an uncategorized batch that records sides because at least
 	// one finding is on removed base lines. A categorized batch always records
@@ -261,7 +262,8 @@ func (b CandidateBatch) RepositoryContextAnchorOmittedCount() int {
 
 func (b CandidateBatch) Identity() string { return b.identity }
 
-// SchemaVersion returns the model candidate batch schema the batch was admitted under: 1 or 2.
+// SchemaVersion returns the shape of the batch's candidates: 1, or 2 for the
+// categorized candidates that model-candidate-batch-v2 and v3 share.
 func (b CandidateBatch) SchemaVersion() int {
 	if b.categorized {
 		return 2
@@ -327,6 +329,9 @@ func (b CandidateBatch) Validate() error {
 type candidateDocument struct {
 	SchemaVersion int                        `json:"schema_version"`
 	Candidates    []candidateFindingDocument `json:"candidates"`
+	// ChangeSummary is admitted apart from the candidates; see
+	// parseChangeSummary.
+	ChangeSummary json.RawMessage `json:"change_summary,omitempty"`
 }
 
 type candidateFindingDocument struct {
@@ -358,6 +363,25 @@ func ValidateCandidateDocumentV2Syntax(payload []byte) error {
 	return validateCandidateDocumentSyntax(payload, 2)
 }
 
+// ValidateCandidateDocumentV3Syntax enforces the public model-candidate-batch-v3
+// schema syntax: the v2 candidates and an optional bounded change_summary. It
+// does not establish that a grouped path is a changed file.
+func ValidateCandidateDocumentV3Syntax(payload []byte) error {
+	if err := validateCandidateDocumentSyntax(payload, 3); err != nil {
+		return err
+	}
+	var document candidateDocument
+	if err := json.Unmarshal(payload, &document); err != nil {
+		return ErrInvalidCandidateDocumentJSON
+	}
+	if document.ChangeSummary != nil {
+		if _, err := parseChangeSummary(document.ChangeSummary); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func validateCandidateDocumentSyntax(payload []byte, version int) error {
 	if err := rejectDuplicateCandidateJSONKeys(payload); err != nil {
 		return err
@@ -366,7 +390,13 @@ func validateCandidateDocumentSyntax(payload []byte, version int) error {
 	if err := json.Unmarshal(payload, &root); err != nil {
 		return ErrInvalidCandidateDocumentJSON
 	}
-	if !exactJSONKeys(root, "schema_version", "candidates") || firstNonSpace(root["candidates"]) != '[' {
+	// Only v3 may carry a change_summary; its content is admitted apart, so a
+	// summary that breaks its schema never refuses the candidates.
+	keys := []string{"schema_version", "candidates"}
+	if _, present := root["change_summary"]; present && version == 3 {
+		keys = append(keys, "change_summary")
+	}
+	if !exactJSONKeys(root, keys...) || firstNonSpace(root["candidates"]) != '[' {
 		return ErrInvalidCandidateDocumentShape
 	}
 	var rawCandidates []json.RawMessage
@@ -406,7 +436,7 @@ func validateCandidateDocumentSyntax(payload []byte, version int) error {
 		if !validCandidateTitle(candidate.Title) || !validCandidateClaim(candidate.Claim) {
 			return ErrInvalidCandidateText
 		}
-		if version == 2 {
+		if version >= 2 {
 			if err := CandidateCategory(candidate.Category).Validate(); err != nil {
 				return err
 			}
@@ -437,8 +467,8 @@ func validateCandidateDocumentSyntax(payload []byte, version int) error {
 	return nil
 }
 
-// exactCandidateDocumentKeys requires the exact v1 candidate keys, or for v2 the
-// v1 keys plus a string category and an optional string fix.
+// exactCandidateDocumentKeys requires the exact v1 candidate keys, or for v2
+// and v3 the v1 keys plus a string category and an optional string fix.
 func exactCandidateDocumentKeys(candidate map[string]json.RawMessage, version int) bool {
 	if version == 1 {
 		return exactJSONKeys(candidate, "title", "claim", "severity_hint", "source_range", "evidence_ids")
@@ -476,8 +506,8 @@ func validCandidateFix(value string) bool {
 }
 
 // CandidateBatchMatchesContext reports whether a batch is exactly the candidate
-// schema the recorded context requested: v2 for a generation context and v1
-// for an investigation context. For a v2 batch it also
+// shape the recorded context requested: categorized for a generation context
+// and v1 for an investigation context. For a categorized batch it also
 // checks every recorded location and side against the context source it
 // names: admission drops a proposal located in a repository_context source; a
 // finding is on base lines, with that source's head line, exactly when it is
@@ -534,15 +564,16 @@ func CandidateBatchMatchesContext(contextPayload []byte, batch CandidateBatch) b
 }
 
 // ParseCandidateBatch strictly decodes one model-candidate-batch-v1 response
-// against exact snapshot evidence. Generation contexts request v2; use
+// against exact snapshot evidence. Generation contexts request v3; use
 // ParseContextCandidateBatch for their responses.
 func ParseCandidateBatch(response provider.Response, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem) (CandidateBatch, error) {
-	return parseCandidateBatch(response, snapshot, evidenceItems, 1, candidateAnchorRules{})
+	batch, _, err := parseCandidateBatch(response, snapshot, evidenceItems, 1, candidateAnchorRules{})
+	return batch, err
 }
 
 // ParseContextCandidateBatch strictly decodes one response against the output
 // contract of the exact generation context bytes it answers. It requires
-// model-candidate-batch-v2 and drops, and counts, each
+// model-candidate-batch-v3 and drops, and counts, each
 // candidate whose source_range names a repository_context source: repository
 // instruction files are advisory preferences, not reviewed code, and changed
 // instruction lines are a separate changed_hunk source. It drops, and counts
@@ -552,22 +583,34 @@ func ParseCandidateBatch(response provider.Response, snapshot ReviewSnapshot, ev
 // in a removed_lines source is a base-side finding: its
 // lines are base lines inside that source, it records the source's head line,
 // and only cited removed_lines evidence can cover it. Base and head lines
-// never cover each other.
+// never cover each other. The response's change_summary is left out; see
+// ParseContextCandidateAnswer.
 func ParseContextCandidateBatch(response provider.Response, contextPayload []byte, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem) (CandidateBatch, error) {
+	batch, _, err := ParseContextCandidateAnswer(response, contextPayload, snapshot, evidenceItems)
+	return batch, err
+}
+
+// ParseContextCandidateAnswer is ParseContextCandidateBatch that also returns
+// the finder's change summary from the same strictly parsed document. A
+// change_summary that breaks its schema or bounds is dropped and reported by
+// ChangeSummary.Invalid; it never refuses the candidates. A context that
+// binds a specialist asks for none, so the summary of its answer is always
+// zero.
+func ParseContextCandidateAnswer(response provider.Response, contextPayload []byte, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem) (CandidateBatch, ChangeSummary, error) {
 	if len(contextPayload) == 0 || len(contextPayload) > maxProviderContextPacketBytes {
-		return CandidateBatch{}, ErrInvalidContextPacketRequest
+		return CandidateBatch{}, ChangeSummary{}, ErrInvalidContextPacketRequest
 	}
 	wire, err := decodeGenerationContextWire(contextPayload)
 	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validModelOutputContract(wire.SchemaVersion, wire.Instructions, wire.InstructionsIdentity, wire.OutputSchema, false) {
-		return CandidateBatch{}, ErrInvalidContextPacketRequest
+		return CandidateBatch{}, ChangeSummary{}, ErrInvalidContextPacketRequest
 	}
 	if len(wire.Sources) != len(evidenceItems) {
-		return CandidateBatch{}, ErrInvalidCandidateEvidenceSet
+		return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateEvidenceSet
 	}
 	rules := candidateAnchorRules{dropped: make(map[string]struct{}), notReviewed: make(map[string]struct{}), baseLines: make(map[string]struct{}), baseAnchors: make(map[string]int)}
 	for index, source := range wire.Sources {
 		if source.SourceID != evidenceItems[index].ID() {
-			return CandidateBatch{}, ErrInvalidCandidateEvidenceSet
+			return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateEvidenceSet
 		}
 		if source.NotReviewed {
 			rules.notReviewed[source.SourceID] = struct{}{}
@@ -580,7 +623,14 @@ func ParseContextCandidateBatch(response provider.Response, contextPayload []byt
 			rules.baseAnchors[source.SourceID] = source.HeadLine
 		}
 	}
-	return parseCandidateBatch(response, snapshot, evidenceItems, 2, rules)
+	batch, summary, err := parseCandidateBatch(response, snapshot, evidenceItems, 3, rules)
+	if err != nil {
+		return CandidateBatch{}, ChangeSummary{}, err
+	}
+	if wire.Specialist != nil {
+		summary = ChangeSummary{}
+	}
+	return batch, summary, nil
 }
 
 // candidateAnchorRules names, by source ID, the sources a candidate cannot be
@@ -612,49 +662,57 @@ func removedLinesAnchorRules(sources []ContextSource) candidateAnchorRules {
 	return rules
 }
 
-func parseCandidateBatch(response provider.Response, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem, version int, rules candidateAnchorRules) (CandidateBatch, error) {
+func parseCandidateBatch(response provider.Response, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem, version int, rules candidateAnchorRules) (CandidateBatch, ChangeSummary, error) {
 	if err := response.Validate(); err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
 	if response.Capability() != provider.CapabilityReviewV1 {
-		return CandidateBatch{}, ErrInvalidCandidateResponseEnvelope
+		return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateResponseEnvelope
 	}
 	payload, err := answerDocument(response, ErrInvalidCandidateResponseEnvelope)
 	if err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
 	if err := snapshot.Validate(); err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
 	allowedEvidence, err := validateCandidateEvidenceSet(evidenceItems)
 	if err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
-	batch, err := parseCandidateDocument(response, payload, snapshot, allowedEvidence, version, rules)
+	batch, summary, err := parseCandidateDocument(response, payload, snapshot, allowedEvidence, version, rules)
 	if err != nil {
-		return CandidateBatch{}, modelOutputFailure(err)
+		return CandidateBatch{}, ChangeSummary{}, modelOutputFailure(err)
 	}
-	return batch, nil
+	return batch, summary, nil
 }
 
 // parseCandidateDocument admits the model's document against host inputs
 // parseCandidateBatch has already validated, so every error it returns was
-// caused by the document.
-func parseCandidateDocument(response provider.Response, payload []byte, snapshot ReviewSnapshot, allowedEvidence map[string]evidence.EvidenceItem, version int, rules candidateAnchorRules) (CandidateBatch, error) {
+// caused by the document. A v3 document's change_summary is admitted apart:
+// one that breaks its schema is dropped and marked Invalid.
+func parseCandidateDocument(response provider.Response, payload []byte, snapshot ReviewSnapshot, allowedEvidence map[string]evidence.EvidenceItem, version int, rules candidateAnchorRules) (CandidateBatch, ChangeSummary, error) {
 	if err := validateCandidateDocumentSyntax(payload, version); err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
 	var document candidateDocument
 	if err := json.Unmarshal(payload, &document); err != nil {
-		return CandidateBatch{}, ErrInvalidCandidateDocumentJSON
+		return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateDocumentJSON
+	}
+	var summary ChangeSummary
+	if document.ChangeSummary != nil {
+		var err error
+		if summary, err = parseChangeSummary(document.ChangeSummary); err != nil {
+			summary = ChangeSummary{Invalid: true}
+		}
 	}
 	findings := make([]CandidateFinding, 0, len(document.Candidates))
 	seen := make(map[string]struct{}, len(document.Candidates))
 	omitted, notReviewed := uint8(0), uint8(0)
-	// A v2 batch always records sides. A v1 batch records them only when one
-	// of its candidates is located on removed base lines, so every other v1
-	// batch keeps its historical bytes.
-	recordSides := version == 2
+	// A categorized batch always records sides. A v1 batch records them only
+	// when one of its candidates is located on removed base lines, so every
+	// other v1 batch keeps its historical bytes.
+	recordSides := version >= 2
 	for _, candidate := range document.Candidates {
 		if _, base := rules.baseAnchors[candidate.SourceRange.SourceID]; base {
 			recordSides = true
@@ -662,7 +720,7 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 	}
 	for _, candidate := range document.Candidates {
 		if _, refused := rules.refused[candidate.SourceRange.SourceID]; refused {
-			return CandidateBatch{}, ErrCandidateRangeNotSupported
+			return CandidateBatch{}, ChangeSummary{}, ErrCandidateRangeNotSupported
 		}
 		if _, anchored := rules.dropped[candidate.SourceRange.SourceID]; anchored {
 			// A proposal located in repository instruction context is not
@@ -678,11 +736,11 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 		}
 		finding, err := newCandidateFinding(response.Identity(), snapshot, uint8(len(findings)+1), candidate, allowedEvidence, rules, recordSides)
 		if err != nil {
-			return CandidateBatch{}, err
+			return CandidateBatch{}, ChangeSummary{}, err
 		}
 		fingerprint := deriveCandidateContentFingerprint(finding)
 		if _, exists := seen[fingerprint]; exists {
-			return CandidateBatch{}, ErrDuplicateCandidateFinding
+			return CandidateBatch{}, ChangeSummary{}, ErrDuplicateCandidateFinding
 		}
 		seen[fingerprint] = struct{}{}
 		findings = append(findings, finding)
@@ -690,12 +748,12 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 	if len(findings) == 0 {
 		findings = nil
 	}
-	batch := CandidateBatch{responseIdentity: response.Identity(), snapshotIdentity: snapshot.Identity(), findings: findings, categorized: version == 2, sided: version == 1 && recordSides, repositoryContextOmitted: omitted, notReviewedOmitted: notReviewed}
+	batch := CandidateBatch{responseIdentity: response.Identity(), snapshotIdentity: snapshot.Identity(), findings: findings, categorized: version >= 2, sided: version == 1 && recordSides, repositoryContextOmitted: omitted, notReviewedOmitted: notReviewed}
 	batch.identity = deriveCandidateBatchIdentity(batch)
 	if err := batch.Validate(); err != nil {
-		return CandidateBatch{}, err
+		return CandidateBatch{}, ChangeSummary{}, err
 	}
-	return batch, nil
+	return batch, summary, nil
 }
 
 // newCandidateFinding admits one proposal. rules.baseLines names the

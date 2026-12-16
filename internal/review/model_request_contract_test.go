@@ -49,7 +49,7 @@ func TestModelRequestsCarryReadableOutputContracts(t *testing.T) {
 		schemaIdentity string
 		resultField    string
 	}{
-		{"candidate", generationRequest, "../../schemas/review/model-candidate-batch-v2.schema.json", ModelCandidateBatchSchemaIdentity, "candidates"},
+		{"candidate", generationRequest, "../../schemas/review/model-candidate-batch-v3.schema.json", ModelCandidateBatchSchemaIdentity, "candidates"},
 		{"durable verification", durableRequest, "../../schemas/review/model-verification-batch-v3.schema.json", ModelVerificationBatchSchemaIdentity, "verdicts"},
 		{"verification", verificationRequest, "../../schemas/review/model-verification-batch-v3.schema.json", ModelVerificationBatchSchemaIdentity, "verdicts"},
 	} {
@@ -273,7 +273,7 @@ func TestModelRequestContractVersionsAndTaskInstructions(t *testing.T) {
 	var instructions []string
 	for index, request := range []provider.Request{candidateRequest, verifierRequest} {
 		fields := modelContractFields(t, request.Payload())
-		if want := []string{"17", "19"}[index]; string(fields["schema_version"]) != want {
+		if want := []string{"18", "19"}[index]; string(fields["schema_version"]) != want {
 			t.Errorf("readable contract must have context schema version %s", want)
 		}
 		text, err := TrustedModelRequestInstructions(request.Payload())

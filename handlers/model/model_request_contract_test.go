@@ -118,7 +118,7 @@ func TestGenerationDispatchAndOutputReadbackBindReadableContract(t *testing.T) {
 // or a verification request.
 func expectedDispatchedContractVersion(schemaIdentity string) int {
 	if schemaIdentity == review.ModelCandidateBatchSchemaIdentity {
-		return 17
+		return 18
 	}
 	return 19
 }

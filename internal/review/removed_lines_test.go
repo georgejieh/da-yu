@@ -280,7 +280,7 @@ func spanRequest(t *testing.T, spans ...sentSpan) (ContextPacket, ReviewSnapshot
 // raw with one candidate at line of the head source anchor.
 func verificationRequest(t *testing.T, packet ContextPacket, snapshot ReviewSnapshot, raw provider.Request, anchor string, line int) provider.Request {
 	t.Helper()
-	document := `{"schema_version":2,"candidates":[{"title":"Key changed","claim":"The key is no longer whole.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + anchor + `","start_line":` + itoa(line) + `,"end_line":` + itoa(line) + `},"evidence_ids":["` + anchor + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Key changed","claim":"The key is no longer whole.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + anchor + `","start_line":` + itoa(line) + `,"end_line":` + itoa(line) + `},"evidence_ids":["` + anchor + `"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), raw.Payload(), snapshot, packet.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)
@@ -559,7 +559,7 @@ func requireRemovedLinesSource(t *testing.T, name string, payload []byte, remove
 
 func TestRemovedLinesReachTheGenerationRequestAsBaseEvidence(t *testing.T) {
 	packet, snapshot, payload, window, removed := removedGuardPacket(t, removedGuardText)
-	if string(modelContractFields(t, payload)["schema_version"]) != "17" {
+	if string(modelContractFields(t, payload)["schema_version"]) != "18" {
 		t.Fatal("removed_lines packet is not generation context version 10")
 	}
 	requireRemovedLinesSource(t, "generation", payload, removed, []string{})
@@ -599,7 +599,7 @@ func TestCandidateAnchoredOnRemovedLinesIsABaseSideFinding(t *testing.T) {
 		return `{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + source + `","start_line":` + itoa(start) + `,"end_line":` + itoa(end) + `},"evidence_ids":` + cited + `}`
 	}
 	parse := func(candidates ...string) (CandidateBatch, error) {
-		return ParseContextCandidateBatch(v7Response(t, `{"schema_version":2,"candidates":[`+strings.Join(candidates, ",")+`]}`), payload, snapshot, packet.EvidenceItems())
+		return ParseContextCandidateBatch(v7Response(t, `{"schema_version":3,"candidates":[`+strings.Join(candidates, ",")+`]}`), payload, snapshot, packet.EvidenceItems())
 	}
 	windowID, removedID := window.ReferenceID(), removed.ReferenceID()
 	anchoredOnRemoved := candidate(removedID, 4, 5, `["`+removedID+`"]`)
@@ -643,7 +643,7 @@ func TestCandidateAnchoredOnRemovedLinesIsABaseSideFinding(t *testing.T) {
 
 func TestVerifierReceivesRemovedLinesAtADeletionPoint(t *testing.T) {
 	packet, snapshot, payload, window, removed := removedGuardPacket(t, removedGuardText)
-	document := `{"schema_version":2,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + window.ReferenceID() + `","start_line":3,"end_line":4},"evidence_ids":["` + window.ReferenceID() + `","` + removed.ReferenceID() + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + window.ReferenceID() + `","start_line":3,"end_line":4},"evidence_ids":["` + window.ReferenceID() + `","` + removed.ReferenceID() + `"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), payload, snapshot, packet.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)
@@ -890,7 +890,7 @@ func TestRemovedLinesNeverCoverHeadRanges(t *testing.T) {
 	packet, snapshot, payload, window, removed := removedGuardPacket(t, removedGuardText)
 	windowID, removedID := window.ReferenceID(), removed.ReferenceID()
 	generationDocument := func(cited string) string {
-		return `{"schema_version":2,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + windowID + `","start_line":4,"end_line":5},"evidence_ids":` + cited + `}]}`
+		return `{"schema_version":3,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + windowID + `","start_line":4,"end_line":5},"evidence_ids":` + cited + `}]}`
 	}
 	parseGeneration := func(document string) (CandidateBatch, error) {
 		return ParseContextCandidateBatch(v7Response(t, document), payload, snapshot, packet.EvidenceItems())

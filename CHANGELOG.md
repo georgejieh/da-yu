@@ -6,6 +6,16 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- The walkthrough of `yu review` can group the changed files by purpose, each group with a short
+  title and a one-line purpose, after the reading order. The general review's finder may write the
+  groups in the same answer as its findings, so no request is added. They are labelled as grouped
+  by the model and not checked: they are never evidence, never reach the checker and do not change
+  the exit status. Paths that are not changed files are left out and counted, and changed files
+  that no group names are listed under Other changes. A grouping that breaks its schema is left out
+  with a note, and the review goes on. JSON has them as `walkthrough.change_groups`; text,
+  Markdown, the terminal app and the web UI show them. The finder now answers in
+  `model-candidate-batch-v3`, and the generation context moves to version 18. See
+  [change groups](docs/local-model-review.md#change-groups).
 - Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
   The checker sees which lines each file gained and lost, and the files the change removed.
   The GitHub Action reports them in its summary and in the new `checks-failed` output, and

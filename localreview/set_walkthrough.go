@@ -24,12 +24,13 @@ type WalkthroughMember struct {
 // prepared no request, not_run when none prepared one, unavailable when a
 // member's account could not be read; the totals then cover the members that
 // scanned), and Verified.Verifier sums their verifier counts with the weakest
-// independence among them. Files, the deterministic checks, style detection
-// and semantic impact are the first completed member's (the general review
-// when it completed); missing-verification notes are the completed members'
-// notes, deduplicated, and CandidatesExcluded sums the members' counts. Risk
-// merges the completed members' ratings (see mergeRisks). VerifiedByMember
-// lists each completed member's own account in member order.
+// independence among them. Files, the deterministic checks, style detection,
+// semantic impact and change groups are the first completed member's (the
+// general review when it completed; a specialist's finder groups no files);
+// missing-verification notes are the completed members' notes, deduplicated,
+// and CandidatesExcluded sums the members' counts. Risk merges the completed
+// members' ratings (see mergeRisks). VerifiedByMember lists each completed
+// member's own account in member order.
 type SetWalkthrough struct {
 	Walkthrough
 	VerifiedByMember []WalkthroughMember `json:"verified_by_member"`

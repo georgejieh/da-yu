@@ -187,6 +187,12 @@ type Review struct {
 	Risk             *Risk    `json:"risk,omitempty"`
 	ReadingOrder     []string `json:"reading_order,omitempty"`
 	ReadingOrderMore int      `json:"reading_order_more,omitempty"`
+	// ChangeGroups are the finder's groups of the changed files by purpose,
+	// grouped by the model and not checked; the last may be the host's
+	// Other changes. ChangeGroupsNote says why the grouping, or some of its
+	// paths, were left out. Both are empty without a grouping.
+	ChangeGroups     []ChangeGroup `json:"change_groups,omitempty"`
+	ChangeGroupsNote string        `json:"change_groups_note,omitempty"`
 	// Since is the head of your last review of the branch, for a review of
 	// the commits since it. Carried are the findings of that review this
 	// one did not report, counted ones first, CarriedNotListed the ones the
@@ -230,6 +236,15 @@ type CarriedFinding struct {
 	EndLine     uint32 `json:"end_line"`
 	PreExisting bool   `json:"pre_existing"`
 	State       string `json:"state"`
+}
+
+// ChangeGroup is one group of changed files: Title and Purpose are model
+// text, and Other marks the host's group of the files no group names.
+type ChangeGroup struct {
+	Title   string   `json:"title"`
+	Purpose string   `json:"purpose,omitempty"`
+	Files   []string `json:"files"`
+	Other   bool     `json:"other,omitempty"`
 }
 
 // Risk is a review's risk rating: Level is low, medium, high or critical,

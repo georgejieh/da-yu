@@ -613,10 +613,11 @@ Non-Go hunks that are valid UTF-8 are sent as changed hunks, with semantic analy
 
 ### Walkthrough
 
-The walkthrough is built from the artifacts that the run recorded. It opens with a risk rating and a reading order, then has four parts:
+The walkthrough is built from the artifacts that the run recorded. It opens with a risk rating, a reading order and any change groups, then has four parts:
 
 - Risk (`walkthrough.risk`): one of `low`, `medium`, `high` or `critical`, with every reason in `reasons`. It says how carefully to read the change, never that the change is safe, and it does not change the status, the CI disposition or the exit code. See [risk rating](#risk-rating).
 - Reading order (`walkthrough.reading_order`): the listed files in the order to read them. Code comes first, then tests, then configuration and generated files such as lock files, then docs. Within each group a file comes after the files it imports, from the repository index of the head. Ties and import cycles go by path, and files the index does not know keep path order.
+- Change groups (`walkthrough.change_groups`): the finder's grouping of the changed files by purpose, labelled as grouped by the model and not checked. See [change groups](#change-groups).
 
 1. What was verified (`walkthrough.verified`): the secret scan (requests, bytes and matches), the static checks, style detection, the semantic-impact summary, the context the review saw, the codebase facts it sent, the repository check outcomes, [pattern hygiene](#pattern-hygiene), the verifier counts and independence, and the [token summary](#token-usage) (`walkthrough.verified.tokens`).
 2. A summary of the change for each file (`walkthrough.files`): the change kind, the added and removed line counts and, for Go files, the added, removed and changed declarations. A file that a `paths.exclude` glob of the [review config](config.md) left out of the review has `excluded_by`, the glob that matched it, and `walkthrough.files_excluded` counts those files. The text output marks such a file `not reviewed: excluded by .da-yu/config.yaml`. `walkthrough.candidates_excluded` counts the model's candidate findings dropped because they were located in a file the globs match.
@@ -675,6 +676,30 @@ The host rates every direct review; no model is involved. The rating starts at `
 `partial` is set when the review did not finish, left out source, or did not have a complete repository index. Text output then ends the line with "rating based on a partial review". A review set takes the highest rating of its reviewers.
 
 The text line reads, for example, `risk: medium, because it touches authentication and a changed definition has 63 direct dependents`. Markdown puts it in bold before the walkthrough sections, the terminal app shows it beside the findings, and the web UI shows it under the verdict.
+
+### Change groups
+
+The general review's finder may group the changed files by purpose in the same answer as its candidates, at most 8 groups, each with a short title, a one-line purpose and its files. No extra request is made. A specialist's finder is not asked for groups, and a review set shows the general review's.
+
+The groups are model text that no one checked. They are never evidence or a finding, they are not sent to the checker, and they do not change the status, the CI disposition or the exit code. The host:
+
+- keeps only paths that are listed changed files;
+- gives a file named in two groups to the first one;
+- lists the changed files that no group names in a last group, Other changes, in reading order.
+
+Only the files the walkthrough lists (at most 64) take part, and text and Markdown show at most 32 paths per group, then count the rest.
+
+`walkthrough.change_groups` has `authority` `model_grouped_unchecked` and `groups`, each `{title, purpose, files}`; Other changes has `{title, files, other: true}` and no purpose. `paths_dropped` counts the paths left out. When the finder's grouping broke its schema, or named no listed changed file, the review still finishes: `groups` is empty and `dropped` is `invalid` or `no_changed_files`.
+
+Text output quotes each title and purpose:
+
+```text
+change groups: grouped by the model, not checked
+change group: "Guard division" ("Stops a zero divisor from panicking."): calc/calc.go, calc/calc_test.go
+change group: other changes: README.md
+```
+
+Markdown escapes them under a Change groups heading, the terminal app removes control characters from them, and the web UI shows them as plain text.
 
 ### Commit messages as stated intent
 
