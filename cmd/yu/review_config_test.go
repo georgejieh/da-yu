@@ -93,6 +93,60 @@ func TestReviewStopsOnAnInvalidConfig(t *testing.T) {
 	}
 }
 
+// A review that runs as an investigation uses none of the config's
+// instructions, paths.exclude or checks, and says so for each one it sets.
+func TestInvestigationReviewSaysWhatItDoesNotUseOfTheConfig(t *testing.T) {
+	var out bytes.Buffer
+	(&initWizard{out: &out}).sayInvestigationConfig(reviewConfigUse{})
+	if out.Len() != 0 {
+		t.Fatalf("an empty config: %q", out.String())
+	}
+	config := reviewConfigUse{exclude: []string{"docs/**"}}
+	(&initWizard{out: &out}).sayInvestigationConfig(config)
+	if !initHas(out.String(), ".da-yu/config.yaml sets paths.exclude, which this setup's review does not apply: it runs as an investigation.") || strings.Contains(out.String(), "instructions") || strings.Contains(out.String(), "checks") {
+		t.Fatalf("paths.exclude alone: %q", out.String())
+	}
+}
+
+// An investigation review does not say that paths.exclude leaves files out,
+// since it does not apply it; an ordinary review does.
+func TestReviewConfigNamesExcludedFilesOnlyWhenTheReviewAppliesThem(t *testing.T) {
+	checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": "version: 1\npaths:\n  exclude: [\"a.go\"]\n"}, nil)
+	for _, investigation := range []bool{false, true} {
+		var out bytes.Buffer
+		w := &initWizard{ctx: t.Context(), checkout: checkout, out: &out}
+		use, code := loadReviewConfig(t.Context(), w, "main", "HEAD", false, investigation)
+		if code != 0 || len(use.exclude) != 1 || initHas(out.String(), "leaves out 1 changed file: a.go") == investigation {
+			t.Fatalf("investigation=%t: code=%d exclude=%v\n%s", investigation, code, use.exclude, out.String())
+		}
+	}
+}
+
+// A review run with --ignore-config is saved as such, and a discussion turn of
+// it uses the defaults. Without the record, the turn reads the config file the
+// review did not read, which here excludes the file the finding is in.
+func TestDiscussionOfAReviewThatIgnoredTheConfigUsesTheDefaults(t *testing.T) {
+	checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": "version: 1\npaths:\n  exclude: [\"a.go\"]\n"}, nil)
+	dir := latestChangeSetup(t, checkout)
+	latestFixtureTransport(t)
+	if code, stdout, stderr := runReviewCommand(t, checkout, "--no-checks", "--ignore-config"); code != 4 {
+		t.Fatalf("yu review --ignore-config: exit=%d\n%s\n%s", code, stdout, stderr)
+	}
+	records := readReviewHistory(dir)
+	if len(records) != 1 || !records[0].Review.ConfigIgnored || len(records[0].Review.Findings) != 1 {
+		t.Fatalf("history %+v", records)
+	}
+	record := records[0]
+	if result := discussNow(t, checkout, record); result.Code != 0 || result.Turn == nil {
+		t.Fatalf("discussion of a review that ignored the config: %+v", result)
+	}
+	record.Review.ConfigIgnored = false
+	rewriteRecord(t, dir, record)
+	if result := discussNow(t, checkout, record); result.Code == 0 {
+		t.Fatalf("a record without config_ignored did not read the config file: %+v", result)
+	}
+}
+
 // A config of a newer schema stops the review.
 func TestReviewRefusesANewerConfig(t *testing.T) {
 	checkout := configCheckout(t, map[string]string{".da-yu/config.yaml": "version: 2\n"}, nil)

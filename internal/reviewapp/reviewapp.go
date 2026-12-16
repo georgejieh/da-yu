@@ -180,6 +180,9 @@ type Review struct {
 	// Strictness is the level the repository's config set as the default
 	// for listing the findings: serious or all, or empty for standard.
 	Strictness string `json:"strictness,omitempty"`
+	// ConfigIgnored is set when the review ran with --ignore-config, so a
+	// discussion of it does not read the config file either.
+	ConfigIgnored bool `json:"config_ignored,omitempty"`
 	// Risk is how carefully to read the change, and ReadingOrder the
 	// changed files in the order to read them, with ReadingOrderMore files
 	// past the listed ones. They are empty in older records and for a review
