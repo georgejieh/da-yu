@@ -40,6 +40,9 @@ SHEBANG = b"#!/usr/bin/env python3\n"
 MAX_ARCHIVE_SIZE = 256 * 1024 * 1024
 MAX_MEMBER_SIZE = 128 * 1024 * 1024
 MAX_FILES = 512
+# The longest name derived from a path component is its quarantine's removal name, 91 bytes
+# longer: ".{name}.da-yu-old-{transaction}" set aside as ".{quarantine}.da-yu-remove-{transaction}".
+MAX_PATH_COMPONENT = 255 - 91
 LIFECYCLE_PATH = "usr/local/libexec/da-yu/da-yu-distribution.pyz"
 SIDECAR_PATH = LIFECYCLE_PATH + ".sha256"
 RECEIPT_PATH = "usr/local/share/da-yu/distribution/receipt.json"
@@ -531,7 +534,7 @@ def _safe_relative_path(value: object, *, payload: bool = False) -> str:
     path = PurePosixPath(value)
     if path.is_absolute() or str(path) != value or any(part in {"", ".", ".."} for part in path.parts):
         raise ValueError("invalid distribution path")
-    if not all(re.fullmatch(r"[A-Za-z0-9._+-]+", part) for part in path.parts):
+    if not all(re.fullmatch(r"[A-Za-z0-9._+-]+", part) and len(part) <= MAX_PATH_COMPONENT for part in path.parts):
         raise ValueError("invalid distribution path")
     if payload and not value.startswith("payload/"):
         raise ValueError("payload path is required")
@@ -878,7 +881,9 @@ def _stage_file(parent: Path, final_name: str, mode: int, writer: Callable[[Bina
                 # The open handle keeps the staged inode allocated, so a file
                 # recreated under the temporary name cannot reuse its identity.
                 if owned is not None:
-                    _unlink_owned_file(parent / temporary, None, (owned.st_dev, owned.st_ino))
+                    _unlink_owned_file(
+                        parent / temporary, None, (owned.st_dev, owned.st_ino), _removal_name(temporary, transaction)
+                    )
             finally:
                 handle.close()
         except BaseException as cleanup_error:
@@ -1020,13 +1025,18 @@ def _capture_and_unlink(
         os.close(held)
 
 
-def _unlink_owned_file(path: Path, item: InstalledFile | None, identity: tuple[int, int]) -> bool:
-    """Capture and remove an owned inode; None allows incomplete staging bytes."""
+def _unlink_owned_file(
+    path: Path, item: InstalledFile | None, identity: tuple[int, int], removal: str | None = None
+) -> bool:
+    """Capture and remove an owned inode; None allows incomplete staging bytes.
+
+    Staging passes its transaction's removal name, which recovery restores after a crash.
+    """
     return _capture_and_unlink(
         path,
         identity,
         lambda captured: item is None or _matches_owned_file(captured, item, identity),
-        f".{path.name}.da-yu-remove-{uuid.uuid4().hex}",
+        removal or f".{path.name}.da-yu-remove-{uuid.uuid4().hex}",
     )
 
 
@@ -1291,28 +1301,65 @@ def _holds_prefix(path: Path, body: bytes) -> bool:
 
 
 def _unlink_anchor(root: Path, name: str, raw: bytes) -> None:
-    current, plan = _read_transaction_anchor(root, name)
-    if current != raw:
-        raise ValueError("transaction anchor changed before removal")
-    status = os.lstat(root / name)
-    if not _capture_and_unlink(
-        root / name,
-        (status.st_dev, status.st_ino),
-        lambda captured: _read_limited(captured, len(raw) + 1) == raw,
-        _removal_name(name, plan["transaction"]),
-    ):
-        raise ValueError("transaction anchor changed before removal")
+    # Held from before the read, so the identity removed is the one whose bytes were checked.
+    try:
+        held = os.open(_anchor_path(root, name), os.O_PATH | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as error:
+        raise ValueError("transaction anchor could not be read") from error
+    try:
+        status = os.fstat(held)
+        current, plan = _read_transaction_anchor(root, name)
+        if current != raw or not _capture_and_unlink(
+            _anchor_path(root, name),
+            (status.st_dev, status.st_ino),
+            lambda captured: _read_limited(captured, len(raw) + 1) == raw,
+            _removal_name(name, plan["transaction"]),
+        ):
+            raise ValueError("transaction anchor changed before removal")
+    finally:
+        os.close(held)
+
+
+def _discard_set_aside_bootstrap(root: Path, name: str) -> None:
+    """Delete a bootstrap anchor set aside before a crash: nothing else was changed under it."""
+    held = os.open(root / name, os.O_PATH | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        status = os.fstat(held)
+        expected_owner = 0 if _is_production(root) else None
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or stat.S_IMODE(status.st_mode) != 0o444
+            or status.st_size > MAX_TRANSACTION_SIZE
+            or not _owner_matches(status, expected_owner, expected_owner)
+        ):
+            raise ValueError("set-aside transaction anchor is not a protected regular file")
+        root_descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            current = os.stat(name, dir_fd=root_descriptor, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (status.st_dev, status.st_ino):
+                raise ValueError("set-aside transaction anchor changed before removal")
+            os.unlink(name, dir_fd=root_descriptor)
+            os.fsync(root_descriptor)
+        finally:
+            os.close(root_descriptor)
+    finally:
+        os.close(held)
 
 
 def _restore_interrupted_anchor_removal(root: Path) -> None:
-    """Put back an anchor a crash left under its removal name, so recovery finishes it again."""
+    """Put back a pending or committed anchor a crash left under its removal name, so recovery
+    finishes it again; discard a set-aside bootstrap anchor."""
     try:
         children = [child.name for child in os.scandir(root)]
     except FileNotFoundError:
         return
     for anchor in TRANSACTION_ANCHORS:
         for child in children:
-            if re.fullmatch(re.escape(_removal_name(anchor, "")) + "[0-9a-f]{32}", child):
+            if not re.fullmatch(re.escape(_removal_name(anchor, "")) + "[0-9a-f]{32}", child):
+                continue
+            if anchor == BOOTSTRAP_ANCHOR:
+                _discard_set_aside_bootstrap(root, child)
+            else:
                 _rename_noreplace(root, child, anchor)
                 _fsync_directory(root)
 
@@ -1431,16 +1478,6 @@ def _commit_transaction(root: Path, plan: dict[str, object]) -> None:
     _fsync_directory(root)
 
 
-def _abandon_transaction(root: Path, plan: dict[str, object]) -> None:
-    active = _active_transaction(root)
-    if active is None:
-        return
-    name, raw, active_plan = active
-    if active_plan != plan or name not in {BOOTSTRAP_ANCHOR, PENDING_ANCHOR}:
-        raise ValueError("failed transaction anchor is ambiguous")
-    _unlink_anchor(root, name, raw)
-
-
 def _install_documents(
     validated: ValidatedArchive,
     managed: tuple[InstalledFile, ...],
@@ -1508,13 +1545,12 @@ def _plan_entry(
     }
 
 
-def _unlink_live_owned_file(path: Path, item: InstalledFile, identity: tuple[int, int], transaction: str) -> bool:
-    return _capture_and_unlink(
-        path,
-        identity,
-        lambda captured: _matches_owned_file(captured, item, identity),
-        _removal_name(path.name, transaction),
-    )
+def _recover_or_keep(destdir: Path | None, error: BaseException) -> None:
+    """Recover after a failed operation; if recovery refuses, keep the record and every object for inspection."""
+    try:
+        recover(destdir)
+    except (OSError, ValueError) as recovery_error:
+        raise error from recovery_error
 
 
 def install(archive_path: Path, destdir: Path | None = None) -> None:
@@ -1559,7 +1595,6 @@ def install(archive_path: Path, destdir: Path | None = None) -> None:
     _start_transaction(root, plan)
     created: list[str] = []
     staged: list[tuple[Path, str, str, InstalledFile, tuple[int, int]]] = []
-    published: list[tuple[Path, InstalledFile, tuple[int, int]]] = []
     try:
         _stage_generation(root, validated, transaction, created, staged)
         control_parent = _ensure_directory(root, str(PurePosixPath(RECEIPT_PATH).parent), created)
@@ -1583,21 +1618,12 @@ def install(archive_path: Path, destdir: Path | None = None) -> None:
             if not _matches_owned_file(parent / temporary, item, staged_identity):
                 raise ValueError(f"staged file changed before installation: {relative}")
             identity = _publish_staged(parent, temporary, name)
-            published.append((parent / name, item, identity))
             if identity != staged_identity or not _matches_owned_file(parent / name, item, identity):
                 raise ValueError(f"staged file changed during installation: {relative}")
             _fsync_directory(parent)
         _commit_transaction(root, plan)
-    except BaseException:
-        try:
-            recover(destdir)
-        except (OSError, ValueError):
-            for path, item, identity in reversed(published):
-                _unlink_live_owned_file(path, item, identity, transaction)
-            for parent, temporary, _, item, identity in staged:
-                _unlink_live_owned_file(parent / temporary, item, identity, transaction)
-            _remove_created_directories(root, created)
-            _abandon_transaction(root, plan)
+    except BaseException as error:
+        _recover_or_keep(destdir, error)
         raise
     recover(destdir)
 
@@ -2408,14 +2434,8 @@ def _transition(archive_path: Path, destdir: Path | None, *, rollback_to_previou
             raise ValueError("transition directory inventory changed after preflight")
         _apply_transition(root, staged, old_items, transaction)
         _commit_transaction(root, plan)
-    except BaseException:
-        try:
-            recover(destdir)
-        except (OSError, ValueError):
-            for parent, temporary, _, item, identity in staged:
-                _unlink_live_owned_file(parent / temporary, item, identity, transaction)
-            _remove_created_directories(root, created)
-            _abandon_transaction(root, plan)
+    except BaseException as error:
+        _recover_or_keep(destdir, error)
         raise
     recover(destdir)
 

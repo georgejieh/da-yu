@@ -441,7 +441,7 @@ class RecoveryInterferenceTest(unittest.TestCase):
             self.assertEqual(held, [True])
             self.assertEqual(os.listdir(directory), [])
 
-    def test_failure_cleanup_preserves_a_file_swapped_in_before_capture(self):
+    def test_owned_file_removal_preserves_a_file_swapped_in_before_capture(self):
         item = runtime.InstalledFile("receipt.json", 0o444, len(self.BODY), self.DESCRIPTOR["sha256"], False)
         for swap in (False, True):
             with self.subTest(swap=swap), tempfile.TemporaryDirectory() as directory:
@@ -457,7 +457,7 @@ class RecoveryInterferenceTest(unittest.TestCase):
                     return original(parent, source, destination)
 
                 with patch.object(runtime, "_rename_noreplace", side_effect=replace):
-                    removed = runtime._unlink_live_owned_file(path, item, (status.st_dev, status.st_ino), "a" * 32)
+                    removed = runtime._unlink_owned_file(path, item, (status.st_dev, status.st_ino))
                 self.assertEqual(removed, not swap)
                 self.assertEqual(os.listdir(directory), [path.name] if swap else [])
 
@@ -502,6 +502,147 @@ class RecoveryInterferenceTest(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "injected fsync failure"):
                         runtime._start_transaction(root, _synthetic_install_plan("d" * 32))
                 self.assertEqual(os.listdir(root), [anchor.name] if swap else [])
+
+    def test_anchor_removal_refuses_an_anchor_swapped_in_after_it_was_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = runtime._start_transaction(root, _synthetic_install_plan("c" * 32))
+            anchor = root / runtime.PENDING_ANCHOR
+            original = runtime._read_transaction_anchor
+
+            def read_then_swap(read_root, name):
+                result = original(read_root, name)
+                anchor.unlink()
+                _write(anchor, raw, 0o444)
+                return result
+
+            with patch.object(runtime, "_read_transaction_anchor", side_effect=read_then_swap):
+                with self.assertRaisesRegex(ValueError, "anchor changed before removal"):
+                    runtime._unlink_anchor(root, runtime.PENDING_ANCHOR, raw)
+            self.assertEqual(anchor.read_bytes(), raw)
+            self.assertEqual(os.listdir(root), [anchor.name])
+
+    def test_recovery_discards_a_set_aside_bootstrap_anchor(self):
+        for mode in (0o444, 0o644):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                leftover = root / runtime._removal_name(runtime.BOOTSTRAP_ANCHOR, "e" * 32)
+                _write(leftover, b'{"plan', mode)
+                if mode == 0o444:
+                    runtime.recover(root)
+                    runtime.recover(root)
+                    self.assertEqual(os.listdir(root), [])
+                else:
+                    with self.assertRaisesRegex(ValueError, "set-aside"):
+                        runtime.recover(root)
+                    self.assertEqual(os.listdir(root), [leftover.name])
+
+    def test_recovery_restores_a_staged_file_its_failed_cleanup_set_aside(self):
+        for complete in (True, False):
+            with self.subTest(complete=complete), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                archive, _ = _build(root / "build", b"one", "1.0.0")
+                destdir = root / "root"
+                destdir.mkdir()
+                original_stage = runtime._stage_file
+                original_unlink = os.unlink
+
+                def failing_stage(parent, final_name, mode, writer, transaction, production=False):
+                    if final_name != "receipt.json":
+                        return original_stage(parent, final_name, mode, writer, transaction, production)
+
+                    def failing_writer(handle):
+                        if complete:
+                            writer(handle)
+                        else:
+                            handle.write(b"{")
+                        raise OSError("injected writer failure")
+
+                    return original_stage(parent, final_name, mode, failing_writer, transaction, production)
+
+                def crash_after_capture(path, *args, **kwargs):
+                    if ".da-yu-remove-" in os.fspath(path):
+                        raise KeyboardInterrupt("crash after capture")
+                    return original_unlink(path, *args, **kwargs)
+
+                with patch.object(runtime, "_stage_file", side_effect=failing_stage), \
+                        patch.object(runtime.os, "unlink", side_effect=crash_after_capture), \
+                        patch.object(runtime, "recover", return_value=None):
+                    with self.assertRaisesRegex(OSError, "injected writer failure"):
+                        runtime.install(archive, destdir)
+                self.assertEqual(len([path for path in destdir.rglob("*") if ".da-yu-remove-" in path.name]), 1)
+                if complete:
+                    runtime.recover(destdir)
+                    runtime.recover(destdir)
+                    self.assertEqual(_tree(destdir), {})
+                else:
+                    with self.assertRaisesRegex(ValueError, "staged object is ambiguous"):
+                        runtime.recover(destdir)
+                    self.assertEqual([path for path in destdir.rglob("*") if ".da-yu-remove-" in path.name], [])
+
+    def test_failed_upgrade_keeps_the_record_and_every_object_when_recovery_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, _ = _build(root / "first", b"first", "1.0.0")
+            second, _ = _build(root / "second", b"second", "1.1.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            runtime.install(first, destdir)
+            target = destdir / "usr/local/bin/yu"
+            snapshot: dict[str, object] = {}
+
+            def replace_then_fail(commit_root, plan):
+                target.unlink()
+                _write(target, b"operator replacement\n", 0o555)
+                snapshot.update(_tree(destdir))
+                raise OSError("injected commit failure")
+
+            with patch.object(runtime, "_commit_transaction", side_effect=replace_then_fail):
+                with self.assertRaisesRegex(OSError, "injected commit failure") as caught:
+                    runtime.upgrade(second, destdir)
+            self.assertIsInstance(caught.exception.__cause__, ValueError)
+            self.assertEqual(_tree(destdir), snapshot)
+            self.assertEqual(runtime._active_transaction(destdir)[0], runtime.PENDING_ANCHOR)
+            with self.assertRaisesRegex(ValueError, "usr/local/bin/yu"):
+                runtime.recover(destdir)
+            self.assertEqual(_tree(destdir), snapshot)
+
+    def test_failure_after_the_commit_rename_keeps_a_committed_install_when_recovery_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, _ = _build(root / "build", b"one", "1.0.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            target = destdir / "usr/local/bin/yu"
+            original = runtime._fsync_directory
+            snapshot: dict[str, object] = {}
+
+            def replace_after_commit(path):
+                if (destdir / runtime.COMMITTED_ANCHOR).exists() and not snapshot:
+                    target.unlink()
+                    _write(target, b"operator replacement\n", 0o555)
+                    snapshot.update(_tree(destdir))
+                    raise OSError("injected fsync failure")
+                return original(path)
+
+            with patch.object(runtime, "_fsync_directory", side_effect=replace_after_commit):
+                with self.assertRaisesRegex(OSError, "injected fsync failure") as caught:
+                    runtime.install(archive, destdir)
+            self.assertIsInstance(caught.exception.__cause__, ValueError)
+            self.assertEqual(_tree(destdir), snapshot)
+            self.assertEqual(runtime._active_transaction(destdir)[0], runtime.COMMITTED_ANCHOR)
+            with self.assertRaisesRegex(ValueError, "usr/local/bin/yu"):
+                runtime.recover(destdir)
+            self.assertEqual(_tree(destdir), snapshot)
+
+    def test_path_component_longer_than_its_derived_names_allow_is_refused(self):
+        transaction = "f" * 32
+        accepted = "usr/local/bin/" + "a" * runtime.MAX_PATH_COMPONENT
+        self.assertEqual(runtime._safe_relative_path(accepted), accepted)
+        quarantine = PurePosixPath(runtime._transaction_names(accepted, transaction)[1]).name
+        self.assertEqual(len(runtime._removal_name(quarantine, transaction)), 255)
+        with self.assertRaisesRegex(ValueError, "invalid distribution path"):
+            runtime._safe_relative_path("usr/local/bin/" + "a" * (runtime.MAX_PATH_COMPONENT + 1))
 
     def test_recovery_finishes_an_anchor_removal_a_crash_interrupted(self):
         with tempfile.TemporaryDirectory() as directory:
