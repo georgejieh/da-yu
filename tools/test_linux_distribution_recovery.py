@@ -16,7 +16,7 @@ from typing import NamedTuple
 from unittest.mock import patch
 
 import linux_distribution_runtime as runtime
-from test_linux_distribution import _build, _rewrite_controls_as_legacy, _tree
+from test_linux_distribution import _build, _open_descriptor_status, _rewrite_controls_as_legacy, _tree, _write
 
 
 def _crash_worker(arguments: list[str]) -> int:
@@ -60,6 +60,11 @@ def _crash_worker(arguments: list[str]) -> int:
     else:
         raise ValueError("unknown crash worker action")
     return 0
+
+
+def _copy_tree(source: Path, destination: Path) -> None:
+    """Copy a root with its hard links, which are the proof that a published final is the transaction's."""
+    subprocess.run(["cp", "-a", "--", str(source), str(destination)], check=True)
 
 
 def _trace_events(path: Path) -> list[str]:
@@ -111,6 +116,31 @@ def _schema_1_envelope(plan: dict[str, object]) -> bytes:
     })
 
 
+def _schema_2_envelope(plan: dict[str, object]) -> bytes:
+    """Re-express a plan as the lifecycle that published by rename wrote it."""
+    document = json.loads(runtime._transaction_envelope(plan))
+    document["schema_version"] = 2
+    return runtime._canonical_json(document)
+
+
+def _stop_before_commit(operation, archive: Path, destdir: Path) -> None:
+    """Run a lifecycle operation up to its commit decision and leave the pending record."""
+    with patch.object(runtime, "_commit_transaction", side_effect=KeyboardInterrupt("stop before commit")), \
+            patch.object(runtime, "recover", return_value=None):
+        try:
+            operation(archive, destdir)
+        except KeyboardInterrupt:
+            return
+    raise AssertionError("operation committed")
+
+
+def _rewrite_anchor(destdir: Path, body: bytes) -> None:
+    anchor = destdir / runtime.PENDING_ANCHOR
+    anchor.chmod(0o644)
+    anchor.write_bytes(body)
+    anchor.chmod(0o444)
+
+
 class RecoveryIdentityTest(unittest.TestCase):
     def test_generation_identity_is_canonical_and_domain_separated(self):
         files = (
@@ -143,7 +173,8 @@ class RecoveryIdentityTest(unittest.TestCase):
 
     def test_schema_1_plan_envelope_still_parses_without_a_discarded_predecessor(self):
         plan = _synthetic_install_plan("f" * 32)
-        self.assertEqual(json.loads(runtime._transaction_envelope(plan))["schema_version"], 2)
+        self.assertEqual(json.loads(runtime._transaction_envelope(plan))["schema_version"], 3)
+        self.assertEqual(runtime._parse_transaction_envelope(_schema_2_envelope(plan)), plan)
         legacy = _schema_1_envelope(plan)
         self.assertEqual(runtime._parse_transaction_envelope(legacy), plan)
 
@@ -154,7 +185,7 @@ class RecoveryIdentityTest(unittest.TestCase):
         ).hexdigest()
         with self.assertRaisesRegex(ValueError, "plan fields"):
             runtime._parse_transaction_envelope(runtime._canonical_json(document))
-        for version in (3, True, "2"):
+        for version in (4, True, "3"):
             document = json.loads(runtime._transaction_envelope(plan))
             document["schema_version"] = version
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "schema"):
@@ -363,6 +394,264 @@ class RecoveryStateTest(unittest.TestCase):
                 self.assertEqual(after, before)
 
 
+class RecoveryInterferenceTest(unittest.TestCase):
+    BODY = b"expected\n"
+    DESCRIPTOR = {
+        "elf": False, "gid": None, "mode": 0o444,
+        "sha256": hashlib.sha256(BODY).hexdigest(), "size": len(BODY), "uid": None,
+    }
+
+    def test_removal_preserves_an_object_swapped_in_before_capture(self):
+        for replacement in (self.BODY, b"operator\n"):
+            with self.subTest(identical=replacement == self.BODY), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "receipt.json"
+                _write(path, self.BODY, 0o444)
+                original = runtime._rename_noreplace
+
+                def swap(parent, source, destination):
+                    if source == path.name and ".da-yu-remove-" in destination:
+                        path.unlink()
+                        _write(path, replacement, 0o444)
+                    return original(parent, source, destination)
+
+                with patch.object(runtime, "_rename_noreplace", side_effect=swap):
+                    with self.assertRaisesRegex(ValueError, "changed before removal"):
+                        runtime._unlink_verified(path, self.DESCRIPTOR, "a" * 32)
+                self.assertEqual(path.read_bytes(), replacement)
+                self.assertEqual(os.listdir(directory), [path.name])
+
+    def test_removal_holds_the_verified_inode_until_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receipt.json"
+            _write(path, self.BODY, 0o444)
+            original = runtime._rename_noreplace
+            held = []
+
+            def capture(parent, source, destination):
+                if source == path.name:
+                    status = os.lstat(path)
+                    held.append(any(
+                        (item.st_dev, item.st_ino) == (status.st_dev, status.st_ino)
+                        for item in _open_descriptor_status()
+                    ))
+                return original(parent, source, destination)
+
+            with patch.object(runtime, "_rename_noreplace", side_effect=capture):
+                runtime._unlink_verified(path, self.DESCRIPTOR, "a" * 32)
+            self.assertEqual(held, [True])
+            self.assertEqual(os.listdir(directory), [])
+
+    def test_failure_cleanup_preserves_a_file_swapped_in_before_capture(self):
+        item = runtime.InstalledFile("receipt.json", 0o444, len(self.BODY), self.DESCRIPTOR["sha256"], False)
+        for swap in (False, True):
+            with self.subTest(swap=swap), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / item.path
+                _write(path, self.BODY, 0o444)
+                status = os.lstat(path)
+                original = runtime._rename_noreplace
+
+                def replace(parent, source, destination):
+                    if swap and source == path.name and ".da-yu-remove-" in destination:
+                        path.unlink()
+                        _write(path, self.BODY, 0o444)
+                    return original(parent, source, destination)
+
+                with patch.object(runtime, "_rename_noreplace", side_effect=replace):
+                    removed = runtime._unlink_live_owned_file(path, item, (status.st_dev, status.st_ino), "a" * 32)
+                self.assertEqual(removed, not swap)
+                self.assertEqual(os.listdir(directory), [path.name] if swap else [])
+
+    def test_anchor_removal_preserves_an_anchor_swapped_in_before_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = runtime._start_transaction(root, _synthetic_install_plan("c" * 32))
+            anchor = root / runtime.PENDING_ANCHOR
+            original = runtime._rename_noreplace
+
+            def replace(parent, source, destination):
+                if source == anchor.name and ".da-yu-remove-" in destination:
+                    anchor.unlink()
+                    _write(anchor, raw, 0o444)
+                return original(parent, source, destination)
+
+            with patch.object(runtime, "_rename_noreplace", side_effect=replace):
+                with self.assertRaisesRegex(ValueError, "anchor changed before removal"):
+                    runtime._unlink_anchor(root, runtime.PENDING_ANCHOR, raw)
+            self.assertEqual(anchor.read_bytes(), raw)
+            self.assertEqual(os.listdir(root), [anchor.name])
+
+    def test_failed_start_removes_only_its_own_bootstrap_anchor(self):
+        for swap in (False, True):
+            with self.subTest(swap=swap), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                anchor = root / runtime.BOOTSTRAP_ANCHOR
+                original = runtime._fsync_directory
+                failed = []
+
+                def fail_after_write(path):
+                    if anchor.exists() and not failed:
+                        failed.append(True)
+                        if swap:
+                            body = anchor.read_bytes()
+                            anchor.unlink()
+                            _write(anchor, body, 0o444)
+                        raise OSError("injected fsync failure")
+                    return original(path)
+
+                with patch.object(runtime, "_fsync_directory", side_effect=fail_after_write):
+                    with self.assertRaisesRegex(OSError, "injected fsync failure"):
+                        runtime._start_transaction(root, _synthetic_install_plan("d" * 32))
+                self.assertEqual(os.listdir(root), [anchor.name] if swap else [])
+
+    def test_recovery_finishes_an_anchor_removal_a_crash_interrupted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, _ = _build(root / "build", b"one", "1.0.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            original_unlink = os.unlink
+
+            def crash_after_capture(path, *args, **kwargs):
+                if f"{runtime.COMMITTED_ANCHOR}.da-yu-remove-" in os.fspath(path):
+                    raise KeyboardInterrupt("crash after capture")
+                return original_unlink(path, *args, **kwargs)
+
+            with patch.object(runtime.os, "unlink", side_effect=crash_after_capture):
+                with self.assertRaises(KeyboardInterrupt):
+                    runtime.install(archive, destdir)
+            self.assertIsNone(runtime._active_transaction(destdir))
+            self.assertEqual(len([path for path in destdir.iterdir() if ".da-yu-remove-" in path.name]), 1)
+
+            runtime.recover(destdir)
+            runtime.recover(destdir)
+            runtime.verify_installed(archive, destdir)
+            self.assertEqual([path for path in destdir.rglob("*") if ".da-yu-" in path.name], [])
+
+    def test_recovery_restores_an_object_a_crash_left_under_its_removal_name(self):
+        for action in ("install", "upgrade"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                first, _ = _build(root / "first", b"first", "1.0.0")
+                second, _ = _build(root / "second", b"second", "1.1.0")
+                destdir = root / "root"
+                destdir.mkdir()
+                if action == "install":
+                    before = _tree(destdir)
+                    _stop_before_commit(runtime.install, first, destdir)
+                else:
+                    runtime.install(first, destdir)
+                    before = _tree(destdir)
+                    _stop_before_commit(runtime.upgrade, second, destdir)
+                original_unlink = os.unlink
+
+                def crash_after_capture(path, *args, **kwargs):
+                    if ".da-yu-remove-" in os.fspath(path):
+                        raise KeyboardInterrupt("crash after capture")
+                    return original_unlink(path, *args, **kwargs)
+
+                with patch.object(runtime.os, "unlink", side_effect=crash_after_capture):
+                    with self.assertRaises(KeyboardInterrupt):
+                        runtime.recover(destdir)
+                self.assertEqual(len([path for path in destdir.rglob("*") if ".da-yu-remove-" in path.name]), 1)
+                runtime.recover(destdir)
+                runtime.recover(destdir)
+                self.assertEqual(_tree(destdir), before)
+
+    def test_pending_install_recovery_keeps_an_identical_copy_at_a_new_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, _ = _build(root / "build", b"one", "1.0.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            _stop_before_commit(runtime.install, archive, destdir)
+            target = destdir / "usr/local/bin/yu"
+            body = target.read_bytes()
+            target.unlink()
+            _write(target, body, 0o555)
+
+            runtime.recover(destdir)
+            runtime.recover(destdir)
+            self.assertEqual(target.read_bytes(), body)
+            self.assertEqual([path for path in destdir.rglob("*") if path.is_file()], [target])
+            self.assertIsNone(runtime._active_transaction(destdir))
+
+    def test_pending_upgrade_recovery_refuses_to_remove_an_identical_copy_of_a_replaced_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, _ = _build(root / "first", b"first", "1.0.0")
+            second, _ = _build(root / "second", b"second", "1.1.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            runtime.install(first, destdir)
+            _stop_before_commit(runtime.upgrade, second, destdir)
+            target = destdir / "usr/local/bin/yu"
+            body = target.read_bytes()
+            target.unlink()
+            _write(target, body, 0o555)
+            before = _tree(destdir)
+
+            with self.assertRaisesRegex(ValueError, "usr/local/bin/yu"):
+                runtime.recover(destdir)
+            self.assertEqual(_tree(destdir), before)
+
+    def test_pending_record_from_a_renaming_lifecycle_restores_files_it_published(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, _ = _build(root / "first", b"first", "1.0.0")
+            second, _ = _build(root / "second", b"second", "1.1.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            runtime.install(first, destdir)
+            before = _tree(destdir)
+            _stop_before_commit(runtime.upgrade, second, destdir)
+            _, plan = runtime._read_transaction_anchor(destdir, runtime.PENDING_ANCHOR)
+            # Publication by rename left no staged name behind a published final.
+            for entry in plan["paths"]:
+                staged = destdir / entry["staged"]
+                if staged.exists() and os.path.samefile(staged, destdir / entry["final"]):
+                    staged.unlink()
+            _rewrite_anchor(destdir, _schema_2_envelope(plan))
+
+            runtime.recover(destdir)
+            runtime.recover(destdir)
+            self.assertEqual(_tree(destdir), before)
+            runtime.verify_installed(first, destdir)
+
+    def test_pending_recovery_restores_an_object_captured_before_a_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, _ = _build(root / "first", b"first", "1.0.0")
+            second, _ = _build(root / "second", b"second", "1.1.0")
+            destdir = root / "root"
+            destdir.mkdir()
+            runtime.install(first, destdir)
+            before = _tree(destdir)
+            relative = "usr/local/bin/yu"
+            target = destdir / relative
+            replacement = b"operator replacement\n"
+            original = runtime._rename_noreplace
+
+            def replace_then_crash(parent, source, destination):
+                if source == target.name and ".da-yu-old-" in destination:
+                    target.unlink()
+                    _write(target, replacement, 0o555)
+                    original(parent, source, destination)
+                    raise KeyboardInterrupt("crash before restore")
+                return original(parent, source, destination)
+
+            with patch.object(runtime, "_rename_noreplace", side_effect=replace_then_crash), \
+                    patch.object(runtime, "recover", return_value=None):
+                with self.assertRaises(KeyboardInterrupt):
+                    runtime.upgrade(second, destdir)
+            self.assertFalse(target.exists())
+            self.assertEqual(runtime._active_transaction(destdir)[0], runtime.PENDING_ANCHOR)
+
+            runtime.recover(destdir)
+            runtime.recover(destdir)
+            self.assertEqual(_tree(destdir), {**before, relative: (0o555, replacement)})
+            self.assertIsNone(runtime._active_transaction(destdir))
+
+
 class _Generation(NamedTuple):
     installed: str | None
     slot: str | None
@@ -436,7 +725,7 @@ class CrashMatrixTest(unittest.TestCase):
                     template = root / f"{action}-template"
                     self._prepare(template, scenario.setup, archives)
                     trace_root = root / f"{action}-trace-root"
-                    shutil.copytree(template, trace_root)
+                    _copy_tree(template, trace_root)
                     trace = root / f"{action}-trace"
                     archive = archives[scenario.archive]
                     completed = self._worker(script, worker_action, archive, trace_root, 0, trace)
@@ -449,7 +738,7 @@ class CrashMatrixTest(unittest.TestCase):
                     commit_index = events.index(commit_label) + 1
                     for kill_at in range(1, len(events) + 1):
                         case_root = root / f"{action}-kill-{kill_at}"
-                        shutil.copytree(template, case_root)
+                        _copy_tree(template, case_root)
                         case_trace = root / f"{action}-kill-{kill_at}.trace"
                         killed = self._worker(script, worker_action, archive, case_root, kill_at, case_trace)
                         self.assertEqual(
@@ -477,7 +766,7 @@ class CrashMatrixTest(unittest.TestCase):
                         ("committed", commit_index + 1),
                     ):
                         recovery_template = root / f"{action}-{state_name}-recovery-template"
-                        shutil.copytree(template, recovery_template)
+                        _copy_tree(template, recovery_template)
                         operation_trace = root / f"{action}-{state_name}-operation.trace"
                         killed = self._worker(
                             script, worker_action, archive, recovery_template, operation_kill, operation_trace
@@ -501,7 +790,7 @@ class CrashMatrixTest(unittest.TestCase):
                             )
                             self.assertEqual(len(quarantined), 4, quarantined)
                         discovery = root / f"{action}-{state_name}-recovery-discovery"
-                        shutil.copytree(recovery_template, discovery)
+                        _copy_tree(recovery_template, discovery)
                         recovery_trace = root / f"{action}-{state_name}-recovery.trace"
                         finished = self._worker(script, "recover", archive, discovery, 0, recovery_trace)
                         self.assertEqual(finished.returncode, 0, finished.stderr)
@@ -512,7 +801,7 @@ class CrashMatrixTest(unittest.TestCase):
                         recovery_trace.unlink()
                         for recover_kill in range(1, len(recovery_events) + 1):
                             case_root = root / f"{action}-{state_name}-recover-{recover_kill}"
-                            shutil.copytree(recovery_template, case_root)
+                            _copy_tree(recovery_template, case_root)
                             case_trace = root / f"{action}-{state_name}-recover-{recover_kill}.trace"
                             killed = self._worker(
                                 script, "recover", archive, case_root, recover_kill, case_trace
