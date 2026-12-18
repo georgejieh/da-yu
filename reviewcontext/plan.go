@@ -303,6 +303,10 @@ var mapKinds = map[syntaxanalysis.DefinitionKind]bool{
 	syntaxanalysis.KindEnum: true, syntaxanalysis.KindType: true, syntaxanalysis.KindConstant: true, syntaxanalysis.KindMacro: true,
 }
 
+// MapKind reports a definition kind whose signature the repository map
+// lists.
+func MapKind(kind syntaxanalysis.DefinitionKind) bool { return mapKinds[kind] }
+
 // repositoryMap adds the signatures of the source definitions the ranking
 // places highest that no other item already shows. The ranking covers the
 // neighbourhood of the changed files only, so the stage limit counts the

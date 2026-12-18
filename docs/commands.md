@@ -819,6 +819,8 @@ Prints the repository profile of a commit (default `HEAD`) of the checkout in th
 
 Prints the structure of a commit (default `HEAD`) of the checkout in the current directory, from the [repository index](repository-index.md): its modules and their packages, the imports between them with levels and cycles, its generated, vendored and ignored areas, its CODEOWNERS owners, its features (HTTP routes, CLI commands, UI entries and program mains), its public API and its conventions (naming styles, libraries, call markers and linter rules). It builds the index first when the commit is not indexed. Nothing is run. Flags: `--commit REF`, `--format text|json` (default `text`), `--directory PATH`. The JSON document is described in [codebase](codebase.md).
 
+`yu codebase summary` asks the setup's finder model to summarize the commit for someone new to the codebase, with a citation for every statement. Da Yu checks each citation against the facts and files it sent and drops the ones that do not check. It prints the estimate and asks before it sends anything, keeps the 4 newest summaries in the setup folder, and prints the summary as text, Markdown or JSON. Flags: `--commit REF`, `--directory PATH`, `--note TEXT`, `--max-cost USD`, `--format text|markdown|json`. See [codebase summary](codebase.md#summary).
+
 ### `yu version`
 
 `yu version` and `yu --version` print one line: `Da Yu 0.1.0

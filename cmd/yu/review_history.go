@@ -142,7 +142,7 @@ func ensurePrivateFolder(folder string) error {
 		return fileauthority.MkdirPrivate(folder)
 	}
 	if err != nil || !fileauthority.PrivateDirectory(folder, info) {
-		return errors.New("the reviews folder is not a private folder")
+		return errors.New("the " + filepath.Base(folder) + " folder is not a private folder")
 	}
 	return nil
 }

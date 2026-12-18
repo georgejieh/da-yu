@@ -106,6 +106,47 @@ type remoteModelTransport struct {
 	reasoning         []string                     // each request as "model REASONING", REASONING empty when absent
 }
 
+// remoteSummaryAnswer answers a codebase summary request: an overview
+// statement citing the first line of the request's first signature, or its
+// first module; an architecture statement citing the same and a module the
+// request does not list, whose citation is dropped; and a conventions
+// statement citing only that module, which is dropped.
+func remoteSummaryAnswer(payload []byte) map[string]any {
+	var asked struct {
+		Facts struct {
+			Modules []struct {
+				ID string `json:"id"`
+			} `json:"modules"`
+		} `json:"facts"`
+		Signatures []struct {
+			Path string `json:"path"`
+		} `json:"signatures"`
+	}
+	_ = json.Unmarshal(payload, &asked)
+	var cite any
+	switch {
+	case len(asked.Signatures) > 0:
+		cite = map[string]any{"path": asked.Signatures[0].Path, "start_line": 1, "end_line": 1}
+	case len(asked.Facts.Modules) > 0:
+		cite = map[string]any{"fact": asked.Facts.Modules[0].ID}
+	}
+	unknown := map[string]any{"fact": "m99"}
+	statements := map[string][]any{
+		"overview":     {map[string]any{"text": "Package p divides by its argument.", "cites": []any{cite}}},
+		"architecture": {map[string]any{"text": "Consume calls Changed with zero.", "cites": []any{cite, unknown}}},
+		"conventions":  {map[string]any{"text": "Every name is exported.", "cites": []any{unknown}}},
+	}
+	sections := []any{}
+	for _, id := range review.CodebaseSummarySections() {
+		listed := statements[id]
+		if listed == nil {
+			listed = []any{}
+		}
+		sections = append(sections, map[string]any{"id": id, "statements": listed})
+	}
+	return map[string]any{"contract": review.CodebaseSummaryContract, "schema_version": 1, "sections": sections}
+}
+
 func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	_, hasAuthorization := request.Header["Authorization"]
 	if request.Method != http.MethodPost || request.URL.String() != r.target || r.anonymous == hasAuthorization || !r.anonymous && request.Header.Get("Authorization") != "Bearer "+remoteTestKey {
@@ -188,7 +229,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			caller = source
 		}
 	}
-	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" {
+	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" && packet.Task != "codebase_summary" {
 		return nil, errors.New("remote request omitted changed code or caller")
 	}
 	evidenceIDs := []string{changed.ID, caller.ID}
@@ -255,6 +296,11 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			checks = append(checks, map[string]any{"name": check.Name, "status": status, "reason": "The migration has no down step.", "evidence": evidence})
 		}
 		output = map[string]any{"schema_version": 1, "checks": checks}
+	case "codebase_summary":
+		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil {
+			return nil, errors.New("invalid codebase summary request")
+		}
+		output = remoteSummaryAnswer(payload)
 	default:
 		return nil, errors.New("unexpected task")
 	}

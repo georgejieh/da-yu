@@ -142,6 +142,7 @@ The first review inside `yu init` uses these codes, not the table for
 | `yu checks advisories update` | `0` when every database was downloaded, nothing needed downloading, or you answered no; `1` when a download failed or the checkout's files or the database folder could not be read; `2` for a bad usage, when the folder is not inside a Git checkout, or when it needs your confirmation and has no terminal and no `--yes`. |
 | `yu index build`, `status`, `query` | `0`; `1` for a failure; `2` for a bad usage or a `--commit` that does not resolve. |
 | `yu profile`, `yu codebase` | The same as `yu index`. |
+| `yu codebase summary` | `0` when the summary was kept; `1` for a failure, such as an answer that stayed invalid or a record that could not be written; `2` for a bad usage, a cap below the first request, no terminal and no `--max-cost` on a paid route, or `no` at the question; `3` when nothing or not all was sent: no setup, a missing key, a key at its limit, a secret in the request, a refusal by the policy or the provider, or a stop partway; `4` for a setup that cannot be used. See [codebase](codebase.md#exit-codes). |
 | `yu build-info` | `0`; `1` when the build identity cannot be written; `2` for a bad usage. |
 
 ## Setup

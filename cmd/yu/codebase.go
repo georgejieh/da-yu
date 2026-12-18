@@ -36,9 +36,13 @@ type codebaseReport struct {
 
 func writeCodebaseUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: yu codebase [--commit REF] [--format text|json] [--directory PATH]   (modules, the imports between them, generated, vendored and ignored areas, owners, features, public API and conventions; see docs/codebase.md)")
+	fmt.Fprintln(w, "       yu codebase summary [--commit REF] [--directory PATH] [--note TEXT] [--max-cost USD] [--format text|markdown|json]   (a summary of the codebase written by the finder model)")
 }
 
 func runCodebase(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "summary" {
+		return runCodebaseSummary(ctx, args[1:], stdout, stderr)
+	}
 	var f indexFlags
 	format := "text"
 	flags := flag.NewFlagSet("yu codebase", flag.ContinueOnError)

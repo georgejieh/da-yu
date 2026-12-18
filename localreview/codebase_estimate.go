@@ -50,26 +50,7 @@ func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist
 	}
 	declared := policy.Budget()
 	budget := routeContextBudget(inventory, declared.MaxOutputTokens(), tokens)
-	keyed := map[string]bool{}
-	for _, connection := range policy.Connections() {
-		keyed[connection.AdapterID()] = connection.CredentialEnvironment() != ""
-	}
-	var finderRoutes, checkerRoutes []spending.RequestRoute
-	finderMost, checkerMost := uint64(0), uint64(0)
-	verifier := policy.VerificationRouteRecordIdentity()
-	for _, candidate := range inventory.Candidates() {
-		record := candidate.ResolvedRecord().RouteRegistryRecord()
-		declaration := record.RouteCandidateDeclaration()
-		capability := declaration.RouteCapabilityDeclaration()
-		reference := capability.RouteReference()
-		ratio := tokens.Ratio(reference)
-		route := spending.RequestRoute{Pricing: declaration.RoutePricing(), Ratio: ratio, Free: !spending.ChargesKey(reference.Zone(), keyed[reference.AdapterID()])}
-		most := ratio.BytesFor(uint64(gateway.ContextCeiling(capability.ModelCapabilities().MaxContextTokens(), declared.MaxOutputTokens())))
-		finderRoutes, finderMost = append(finderRoutes, route), max(finderMost, most)
-		if verifier == "" || record.Identity() == verifier {
-			checkerRoutes, checkerMost = append(checkerRoutes, route), max(checkerMost, most)
-		}
-	}
+	finder, checker := estimateRoutes(inventory, policy, tokens)
 	room := uint64(budget.MaxSourceBytes())
 	var estimate CodebaseEstimate
 	for _, unit := range plan.Units {
@@ -81,11 +62,11 @@ func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist
 				return CodebaseEstimate{}, err
 			}
 			run := CodebaseRun{Unit: unit.ID, Specialist: specialist,
-				FinderBytes:  spending.RequestSize{Expected: min(review.ModelRequestFramedBytes(expected, finderSystem), finderMost), Most: finderMost},
-				CheckerBytes: spending.RequestSize{Expected: min(review.ModelRequestFramedBytes(expected+review.CandidateAllowanceBytes(review.ExpectedCandidates), checkerSystem), checkerMost), Most: checkerMost},
+				FinderBytes:  spending.RequestSize{Expected: min(review.ModelRequestFramedBytes(expected, finderSystem), finder.Most), Most: finder.Most},
+				CheckerBytes: spending.RequestSize{Expected: min(review.ModelRequestFramedBytes(expected+review.CandidateAllowanceBytes(review.ExpectedCandidates), checkerSystem), checker.Most), Most: checker.Most},
 			}
-			run.Finder = spending.PriceRequest(finderRoutes, run.FinderBytes, declared)
-			run.Checker = spending.PriceRequest(checkerRoutes, run.CheckerBytes, declared)
+			run.Finder = spending.PriceRequest(finder.Routes, run.FinderBytes, declared)
+			run.Checker = spending.PriceRequest(checker.Routes, run.CheckerBytes, declared)
 			estimate.Total.Add(run.Finder, true)
 			estimate.Total.Add(run.Checker, true)
 			estimate.Total.LargestRunMicroUSD = max(estimate.Total.LargestRunMicroUSD, run.Reservation())
@@ -93,6 +74,57 @@ func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist
 		}
 	}
 	return estimate, nil
+}
+
+// EstimatedRoutes are the routes a request may take, as an estimate prices
+// them, and the fewest and the most input bytes the gateway's context
+// ceiling lets one of them take, at the route's own ratio; both are zero
+// without a route.
+type EstimatedRoutes struct {
+	Routes      []spending.RequestRoute
+	Least, Most uint64
+}
+
+// EstimateFinderRoutes returns the routes a finder request may take: any
+// route of the inventory.
+func EstimateFinderRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) EstimatedRoutes {
+	if tokens == nil {
+		tokens = gateway.NewTokenEstimator()
+	}
+	finder, _ := estimateRoutes(inventory, policy, tokens)
+	return finder
+}
+
+// estimateRoutes returns the routes of a finder request, any route of the
+// inventory, and of a checker request, the policy's verification route when
+// it names one.
+func estimateRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) (finder, checker EstimatedRoutes) {
+	declared := policy.Budget()
+	keyed := map[string]bool{}
+	for _, connection := range policy.Connections() {
+		keyed[connection.AdapterID()] = connection.CredentialEnvironment() != ""
+	}
+	add := func(routes *EstimatedRoutes, route spending.RequestRoute, bytes uint64) {
+		if len(routes.Routes) == 0 || bytes < routes.Least {
+			routes.Least = bytes
+		}
+		routes.Routes, routes.Most = append(routes.Routes, route), max(routes.Most, bytes)
+	}
+	verifier := policy.VerificationRouteRecordIdentity()
+	for _, candidate := range inventory.Candidates() {
+		record := candidate.ResolvedRecord().RouteRegistryRecord()
+		declaration := record.RouteCandidateDeclaration()
+		capability := declaration.RouteCapabilityDeclaration()
+		reference := capability.RouteReference()
+		ratio := tokens.Ratio(reference)
+		route := spending.RequestRoute{Pricing: declaration.RoutePricing(), Ratio: ratio, Free: !spending.ChargesKey(reference.Zone(), keyed[reference.AdapterID()])}
+		most := ratio.BytesFor(uint64(gateway.ContextCeiling(capability.ModelCapabilities().MaxContextTokens(), declared.MaxOutputTokens())))
+		add(&finder, route, most)
+		if verifier == "" || record.Identity() == verifier {
+			add(&checker, route, most)
+		}
+	}
+	return finder, checker
 }
 
 // CodebaseMembers words the members of a codebase review for its estimate:

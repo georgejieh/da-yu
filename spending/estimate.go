@@ -126,7 +126,8 @@ func (e Estimate) CostsNothing() bool { return e.Costless == e.Requests }
 type EstimateView struct {
 	// Subject, when set, is the first line: what the requests are about.
 	Subject string
-	// Members names who sends the requests, such as "general review".
+	// Members names who sends the requests, such as "general review"; empty
+	// leaves them out.
 	Members  string
 	Estimate Estimate
 	// Cap is where the runs stop. Given says the person set it with CapFlag;
@@ -140,7 +141,10 @@ type EstimateView struct {
 // check: the requests, the expected and the most cost, and the cap.
 func (v EstimateView) Lines() []string {
 	e := v.Estimate
-	requests := fmt.Sprintf("Members: %s; %d model request%s", v.Members, e.Requests, plural(e.Requests))
+	requests := fmt.Sprintf("%d model request%s", e.Requests, plural(e.Requests))
+	if v.Members != "" {
+		requests = fmt.Sprintf("Members: %s; %s", v.Members, requests)
+	}
 	if e.Retries > 0 {
 		requests += fmt.Sprintf(", and up to %d more if an answer is not usable and is asked for again", e.Retries)
 	}

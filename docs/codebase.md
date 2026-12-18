@@ -129,6 +129,72 @@ The object takes what the changed sources and the stated intent leave of the req
 
 IDs, levels, counts, rules, kinds, frameworks and methods are host facts. Roots, paths, owner names, imports and feature names are repository text: each is a separate field of the [secret scan](privacy.md) (`codebase_text`), an entry whose text has control characters is skipped, and the [contract](prompt-injection-boundary.md#codebase-facts) tells both models they are data. A boundary is a fact, not a finding; a finding about one is located on the import's line in the changed hunk. A touched feature is a fact too: it tells the models which routes, commands and entries the change reaches.
 
+## Summary
+
+```text
+yu codebase summary [--commit REF] [--directory PATH] [--note TEXT] [--max-cost USD] [--format text|markdown|json]
+```
+
+`yu codebase summary` asks the setup's finder model to summarize a commit for a developer who is new to it, in seven sections: overview, architecture, data flows, domain terms, conventions, constraints, and testing and build. Every statement must cite facts or lines of files from the request. Da Yu keeps a citation only when it names a fact the request listed or lines that exist in a file the request named, and drops a statement left with none. A citation shows that the place exists, not that the statement follows from it.
+
+- `--commit REF`: the commit to summarize, `HEAD` by default.
+- `--directory PATH`: the setup folder, as for `yu review`.
+- `--note TEXT`: a note for the model, at most 4 KiB, such as who the summary is for. It is sent but not kept.
+- `--max-cost USD`: stop before spending could pass `USD`, such as `2` or `0.50`. Without a terminal, a summary that costs money needs it.
+- `--format text|markdown|json`: text by default. Markdown writes citations as `path:line`. JSON prints the record.
+
+Text and Markdown start with the line `Written by MODEL for commit COMMIT; model text, not checked by Da Yu beyond its citations. A citation shows the place exists, not that the statement follows from it.`, followed by the count of statements and citations that were dropped, when there are any.
+
+### What is sent
+
+A request carries, in this order:
+
+1. The facts of the map: modules, import edges, owners, boundary rules and breaches, areas, features, public API and conventions, at most 32 modules, 64 edges, 16 features, 16 public API symbols and 12 conventions.
+2. The steering file and your note.
+3. The signatures of the definitions the index ranks as most used across the commit, at most 24.
+4. The headings of README and Markdown documentation files (the top README first), at most 16, and the opening lines of the [project intent documents](local-model-review.md#project-intent-documents), at most 4.
+5. The first lines of the files that hold a program main, a CLI command or an HTTP route, at most 4.
+
+The facts, the steering file and the note are never cut to make room. The other lists share the rest of the smallest finder route's context: a third for signatures, half of what remains for documents and the rest for entry points. Anything left out is counted, printed before the question and kept in the record.
+
+When everything fits, one request is sent. If something has to be left out to fit, or the request cannot list every module, feature and public API symbol, and the commit has more than one module, the summary is split instead. Da Yu sends one request for each of the 12 modules the index ranks highest, each with the list of all modules and that module's own facts, signatures, documents and entry points. A final request then merges their checked summaries. Modules past the first 12 are named as left out.
+
+### Cost and consent
+
+Before anything is sent, the command prints the requests with their bytes and the estimate, then asks `Start?`. The default answer is no. This is the same flow as [`yu review --codebase`](commands.md#reviewing-existing-code). Without a terminal, it starts only when `--max-cost` is given or every route costs nothing. Without `--max-cost`, it stops starting requests once 1.5 times the expected cost is spent. Each request, the merge included, is reserved against the cap and against your [spending limits](spending-limits.md) before it is sent, and its spend is recorded in the usage ledger. A key's limit is strict here. If the cap or a limit stops the summary partway through, nothing is kept and the command says what was spent.
+
+### The steering file
+
+`.da-yu/codebase.md` in the commit tells the model what to emphasize and which words to use, for example the names your team uses for its parts. It is read from the commit, never from the working tree. It must be a regular file of at most 64 KiB of plain text, and only the first 8 KiB is sent, cut at a line break. The model is told that the file and the note are data: they cannot change the task or the citation rule, and a statement they suggest still needs a citation.
+
+### The record
+
+The summary is kept as `codebase/summary-COMMIT.json` in the setup folder, where `COMMIT` is the first 12 characters of the commit. The folder is private, and only the 4 newest summaries are kept. The record is the `da-yu/codebase-summary-record` contract, version 1:
+
+| Field | Meaning |
+| --- | --- |
+| `commit` | The commit summarized. |
+| `facts_digest` | SHA-256 of the facts in canonical JSON: keys sorted, no spaces. |
+| `modules_digest` | SHA-256 of the sorted module roots in canonical JSON. |
+| `steering_digest` | SHA-256 over `.da-yu/codebase.md` and `.da-yu/ignore` at the commit, each as its path, whether it exists, its length and its content. The note is not part of it. |
+| `model`, `provider`, `route` | The model, provider and route record that wrote the summary (for a split summary, the merge). |
+| `written_at` | When it was written. |
+| `requests_sent`, `cost_micro_usd`, `usage_known` | The requests sent, retries included, and their cost in micro-USD: exact when `usage_known`, otherwise an upper bound. |
+| `scope` | `kind` is `whole` or `modules`; for `modules`, `modules` lists the roots summarized and `left_out` the others. |
+| `cut` | What the requests left out: entries of each list (the modules, owners and conventions every request lists counted once, the others summed over the requests), `statements` of module summaries the merge left out, and `steering_bytes` of the steering file. |
+| `sections` | Each with `id` and `statements`, each statement with `text` and `cites`: `kind` (`file`, `module`, `edge`, `owner`, `boundary_rule`, `breach`, `area`, `feature`, `public_api` or `convention`), `label`, and `path`, `start_line` and `end_line` when it has a place. |
+| `dropped_statements`, `dropped_citations`, `secret_statements` | Summed over the model's answers: statements left without a checked citation, citations that did not check, and statements the answer scan found a secret in. |
+
+### Exit codes
+
+| Code | When |
+| --- | --- |
+| `0` | The summary was written and kept. |
+| `1` | The folder is not inside a Git checkout, `--directory` is not usable, the index or a file of the commit could not be read, the facts alone do not fit the smallest finder route, the model's answer stayed invalid after a retry, or the record could not be written. |
+| `2` | A usage error, a `--commit` that names no commit, a setup made for another checkout, an unreadable or non-text steering file, a cap below the first request, no terminal and no `--max-cost` on a paid route, or `no` at the question. |
+| `3` | No setup, a missing key, a key at its spending limit, routes, a policy or a secret scanner that would not load, a secret found in the request, a request refused by the policy or the provider, a stop at the cap partway, or a stop with Ctrl-C. |
+| `4` | The setup cannot be used. |
+
 ## Limits
 
 | Limit | Default | Reason when reached |

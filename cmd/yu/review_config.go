@@ -100,7 +100,14 @@ func configOverBound() error {
 // readCommitConfig reads the config file of a commit through Git, at most
 // repoconfig.MaxBytes. found is false when the commit has none.
 func readCommitConfig(ctx context.Context, checkout, commit string) (data []byte, found bool, err error) {
-	entry, _, err := initGit(ctx, checkout, "ls-tree", "-z", commit, "--", localreview.ReviewConfigPath)
+	return readCommitBlob(ctx, checkout, commit, localreview.ReviewConfigPath)
+}
+
+// readCommitBlob reads the file at path of a commit through Git, a regular
+// file of at most repoconfig.MaxBytes. found is false when the commit has
+// none.
+func readCommitBlob(ctx context.Context, checkout, commit, path string) (data []byte, found bool, err error) {
+	entry, _, err := initGit(ctx, checkout, "ls-tree", "-z", commit, "--", path)
 	if err != nil {
 		return nil, false, fmt.Errorf("Git could not read commit %s", initShort(commit))
 	}

@@ -137,14 +137,21 @@ func appendDiscussionTurn(ctx context.Context, dir, id, finding string, turn rev
 // folder, waiting up to discussionLockWait; errDiscussionBusy means another
 // turn or prune still holds it.
 func acquireDiscussionLock(ctx context.Context, dir string) (*filelock.Lock, error) {
+	return acquireWaitingLock(ctx, filepath.Join(dir, "reviews", discussionLockName), errDiscussionBusy)
+}
+
+// acquireWaitingLock takes the lock file at path, waiting up to
+// discussionLockWait for another holder; busy is the error when it is still
+// held then.
+func acquireWaitingLock(ctx context.Context, path string, busy error) (*filelock.Lock, error) {
 	deadline := time.Now().Add(discussionLockWait)
 	for {
-		lock, err := filelock.Acquire(filepath.Join(dir, "reviews", discussionLockName))
+		lock, err := filelock.Acquire(path)
 		if !errors.Is(err, filelock.ErrLocked) {
 			return lock, err
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			return nil, errDiscussionBusy
+			return nil, busy
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

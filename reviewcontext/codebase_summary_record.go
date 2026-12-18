@@ -1,0 +1,182 @@
+package reviewcontext
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/georgejieh/da-yu/internal/review"
+)
+
+// A summary record is a checked codebase summary as yu codebase summary
+// keeps it in the setup folder, with the digests that say whether it still
+// describes a commit: of the facts its requests were built from, of the
+// module roots and of the steering files.
+
+const (
+	SummaryRecordContract = "da-yu/codebase-summary-record"
+	SummaryRecordVersion  = 1
+	// SummaryScopeWhole is a summary written by one request; SummaryScopeModules
+	// one written from the module summaries of Modules, with LeftOut not
+	// summarized.
+	SummaryScopeWhole   = "whole"
+	SummaryScopeModules = "modules"
+)
+
+// SummaryRecord is the document of a kept codebase summary. Model,
+// Provider and Route name the route that wrote the summary, the merge
+// request's for a summary of modules. CostMicroUSD is the cost of every
+// request sent, known when UsageKnown is set and otherwise its upper bound.
+type SummaryRecord struct {
+	Contract          string                 `json:"contract"`
+	SchemaVersion     int                    `json:"schema_version"`
+	Commit            string                 `json:"commit"`
+	FactsDigest       string                 `json:"facts_digest"`
+	ModulesDigest     string                 `json:"modules_digest"`
+	SteeringDigest    string                 `json:"steering_digest"`
+	Model             string                 `json:"model"`
+	Provider          string                 `json:"provider"`
+	Route             string                 `json:"route"`
+	WrittenAt         time.Time              `json:"written_at"`
+	RequestsSent      int                    `json:"requests_sent"`
+	CostMicroUSD      uint64                 `json:"cost_micro_usd"`
+	UsageKnown        bool                   `json:"usage_known"`
+	Scope             SummaryRecordScope     `json:"scope"`
+	Cut               SummaryRecordCut       `json:"cut"`
+	Sections          []SummaryRecordSection `json:"sections"`
+	DroppedStatements int                    `json:"dropped_statements"`
+	DroppedCitations  int                    `json:"dropped_citations"`
+	SecretStatements  int                    `json:"secret_statements"`
+}
+
+// SummaryRecordScope is what a summary covers: the whole codebase, or the
+// module roots summarized and those left out.
+type SummaryRecordScope struct {
+	Kind    string   `json:"kind"`
+	Modules []string `json:"modules,omitempty"`
+	LeftOut []string `json:"left_out,omitempty"`
+}
+
+// SummaryRecordCut counts what the requests left out of their input:
+// entries of each list, and the bytes of the steering file past its bound.
+type SummaryRecordCut struct {
+	review.CodebaseSummaryCounts
+	SteeringBytes int `json:"steering_bytes,omitempty"`
+}
+
+// SummaryRecordSection is a section of a kept summary.
+type SummaryRecordSection struct {
+	ID         string                   `json:"id"`
+	Statements []SummaryRecordStatement `json:"statements"`
+}
+
+// SummaryRecordStatement is a statement with its checked citations.
+type SummaryRecordStatement struct {
+	Text  string                  `json:"text"`
+	Cites []SummaryRecordCitation `json:"cites"`
+}
+
+// SummaryRecordCitation is a checked citation: a fact's kind and label with
+// its place when it has one, or the lines of a file.
+type SummaryRecordCitation struct {
+	Kind      string `json:"kind"`
+	Label     string `json:"label,omitempty"`
+	Path      string `json:"path,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+}
+
+// SummaryRecordSections returns the sections of a checked summary as a
+// record keeps them.
+func SummaryRecordSections(s review.CodebaseSummary) []SummaryRecordSection {
+	sections := make([]SummaryRecordSection, 0, len(s.Sections))
+	for _, section := range s.Sections {
+		kept := SummaryRecordSection{ID: section.ID, Statements: []SummaryRecordStatement{}}
+		for _, statement := range section.Statements {
+			cites := make([]SummaryRecordCitation, len(statement.Cites))
+			for i, c := range statement.Cites {
+				cites[i] = SummaryRecordCitation{Kind: c.Kind, Label: c.Label, Path: c.Path, StartLine: c.StartLine, EndLine: c.EndLine}
+			}
+			kept.Statements = append(kept.Statements, SummaryRecordStatement{Text: statement.Text, Cites: cites})
+		}
+		sections = append(sections, kept)
+	}
+	return sections
+}
+
+// FactsDigest is the SHA-256 of the canonical JSON of facts.
+func FactsDigest(facts review.CodebaseSummaryFacts) (string, error) {
+	return canonicalDigest(facts)
+}
+
+// ModulesDigest is the SHA-256 of the canonical JSON of the sorted module
+// roots of facts.
+func ModulesDigest(facts review.CodebaseSummaryFacts) (string, error) {
+	roots := make([]string, len(facts.Modules))
+	for i, m := range facts.Modules {
+		roots[i] = m.Root
+	}
+	slices.Sort(roots)
+	return canonicalDigest(roots)
+}
+
+// SteeringFile is a file that steers a summary: its path, whether the
+// commit has it and its content.
+type SteeringFile struct {
+	Path    string
+	Found   bool
+	Content []byte
+}
+
+// SteeringDigest is the SHA-256 over files in order, each as its path, a
+// NUL, 1 or 0 for found, a NUL, its length in decimal, a NUL and its
+// content.
+func SteeringDigest(files []SteeringFile) string {
+	h := sha256.New()
+	for _, f := range files {
+		found := 0
+		if f.Found {
+			found = 1
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00%d\x00", f.Path, found, len(f.Content))
+		h.Write(f.Content)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func canonicalDigest(value any) (string, error) {
+	encoded, err := canonicalJSON(value)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// canonicalJSON encodes value as JSON with every object's keys sorted, no
+// space between tokens, no HTML escaping and numbers as json.Marshal writes
+// them: json.Marshal's encoding, decoded with numbers kept as written and
+// encoded again.
+func canonicalJSON(value any) ([]byte, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(decoded); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}

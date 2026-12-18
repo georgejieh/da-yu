@@ -59,6 +59,9 @@ type localModelReviewOptions struct {
 	// note is the reviewer's note (--note) that every member's finder and
 	// checker receive; empty means none.
 	note string
+	// summary prepares a codebase summary, which reads the index itself and
+	// runs no review, so no review index is prepared.
+	summary bool
 }
 
 // renderOptions are the text and Markdown options the flags select.
@@ -649,7 +652,7 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 		}
 	}
 	inputs.base, inputs.head = base, head
-	if options.investigation == "" {
+	if options.investigation == "" && !options.summary {
 		inputs.pathFilters, inputs.pathInstructions, inputs.learnings = reviewPathFiltersOf(execution), reviewPathInstructionsOf(execution), reviewLearningsOf(execution)
 		inputs.linkedIssues, inputs.linkedIssuesNotListed = reviewLinkedIssuesOf(execution)
 		inputs.index = prepareReviewIndex(execution, openReviewIndexSession(execution, *options, base), base, head, inputs.policyTree, stderr)

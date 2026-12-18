@@ -76,9 +76,15 @@ The setup folder holds:
 | `last-review.json` | The time, status, finding count and two commits of the last review, for `yu status`. |
 | `token-ratios.json` | For each route, the input tokens it reported and the bytes that were sent, so a review estimates its first request from them. It holds route IDs and two counts per route, no source, prompt or key. |
 | `reviews/` | The review history: one file for each of the 50 newest reviews that `yu review` ran, codebase reviews included. Each holds the review as you read it: its status, the reviewed branch's name, the confirmed findings with their titles, claims, fixes and locations, the test regressions, any kept model-written test, the cost, the [reviewer note](local-model-review.md#the-reviewer-note) as you typed it, and each [linked issue](local-model-review.md#linked-issues) read, with its title and text as read from GitHub, cut to 256 bytes and 8 KiB, and when it was read (the models can receive less, with secrets masked), with the model route that proposed each finding and the IDs of the sources its verdict cites. It holds no source, prompt, model reply or key. Beside a review's file, `ID.discussion.json` keeps the [discussions](local-model-review.md#discussing-a-finding) of its findings: each message as you typed it, the checker's answer and verdict, the time and the cost. `.discussion.lock` runs the turns one at a time and keeps pruning away from a review that a turn is about; a turn prunes when it ends. A review that is dropped takes its discussions with it. |
+| `codebase/` | The [codebase summaries](codebase.md#the-record): `summary-COMMIT.json` for each of the 4 newest, named by the first 12 characters of the commit, and `summary.lock`, which keeps two summaries from writing at once. A summary holds the model's statements with their checked citations, the digests of what it was written from, the model and route, and the cost. It holds no source, prompt, note or key. |
 | `checks.json` | Whether reviews may run the [repository checks](repository-checks.md), and when that was answered. |
 | `NEXT-STEPS.txt` | The commands to run next. It never holds a key. |
 | `index/` | The [repository index](repository-index.md): its private segment and snapshot files and, on Linux, the compiled grammar modules. |
+
+`yu codebase summary` also reads `.da-yu/codebase.md` from the commit it
+summarizes: the [steering file](codebase.md#the-steering-file), notes that
+tell the model what to emphasize. It is optional, a regular file of at most
+64 KiB, and only its first 8 KiB is sent.
 
 The usage folder holds `limit-<64 hex>.json`, one per limited key and provider,
 and `ledger-YYYY-MM.jsonl`, one per UTC month. A ledger line is one review run

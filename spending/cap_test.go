@@ -191,6 +191,9 @@ func TestPriceRequestCountsUnknownAndFreeRoutes(t *testing.T) {
 			t.Fatalf("lines lack %q:\n%s", want, lines)
 		}
 	}
+	if lines := (EstimateView{Estimate: e, Cap: CapFor(e, 0, false), CapFlag: "--max-cost"}).Lines(); lines[0] != "2 model requests, and up to 1 more if an answer is not usable and is asked for again." {
+		t.Fatalf("without members: %q", lines[0])
+	}
 }
 
 func TestEstimateLinesOfWorkThatCostsNothing(t *testing.T) {
