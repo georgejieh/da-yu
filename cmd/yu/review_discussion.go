@@ -534,11 +534,17 @@ func runDiscuss(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandFail(stderr, problem.code, "discuss", problem.text, problem.next...)
 	}
 	if recordID == "" {
+		// The newest review whose findings can be discussed: a codebase
+		// review's cannot yet.
 		history := readReviewHistory(dir)
 		if len(history) == 0 {
 			return commandFail(stderr, 3, "discuss", "this repository has no saved review yet. Nothing was sent.", "yu review")
 		}
-		recordID = history[0].ID
+		newest := slices.IndexFunc(history, func(record reviewapp.Record) bool { return record.Review.Kind != reviewKindCodebase })
+		if newest < 0 {
+			return commandFail(stderr, 3, "discuss", "this repository has only codebase reviews saved, whose findings cannot be discussed yet. Nothing was sent.", "yu review")
+		}
+		recordID = history[newest].ID
 	}
 	record, ok := findReviewRecord(dir, recordID)
 	if !ok {

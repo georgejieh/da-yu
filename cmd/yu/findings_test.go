@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/findingtrack"
+	"github.com/georgejieh/da-yu/internal/reviewapp"
 )
 
 func runFindingsCommand(t *testing.T, checkout string, args ...string) (int, string, string) {
@@ -287,5 +289,53 @@ func TestFindingsIgnoresAndReopensEitherKind(t *testing.T) {
 	unchanged("reopen --kind codebase", findingsFileName, change)
 	if state := stateInFile(t, folder, codebaseFindingsFileName, "F-000000000001"); state != findingtrack.StateOpen {
 		t.Fatalf("the reopened codebase finding is %s", state)
+	}
+}
+
+// The terminal app and the web UI act on a change review's finding first: a
+// key of both kinds changes the change finding, and a change finding is
+// ignored and reopened while the codebase file cannot be read. A key only a
+// codebase finding has changes that finding.
+func TestServiceFindingsActOnAChangeFindingFirst(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetup(t, checkout)
+	fakeBriefMasker(t)
+	resolved, err := filepath.EvalSymlinks(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := reviewStateFolderFor(t, checkout)
+	writeTrackedFile(t, folder, findingsFileName, []findingtrack.Tracked{trackedFixture("F-000000000001", "high", "a.go", 1, 2, "A change finding")})
+	writeTrackedFile(t, folder, codebaseFindingsFileName, []findingtrack.Tracked{
+		trackedFixture("F-000000000001", "high", "src/b.go", 5, 9, "A codebase finding with the same key"),
+		trackedFixture("F-000000000003", "medium", "src/b.go", 12, 12, "A codebase finding"),
+	})
+	codebase := stateFileBytes(t, folder, codebaseFindingsFileName)
+	if err := serviceIgnore(t.Context(), resolved, "F-000000000001", "fixture"); err != nil || stateInFile(t, folder, findingsFileName, "F-000000000001") != findingtrack.StateIgnored {
+		t.Fatalf("ignore a key of both kinds: %v", err)
+	}
+	if !bytes.Equal(stateFileBytes(t, folder, codebaseFindingsFileName), codebase) {
+		t.Fatal("ignoring a key of both kinds changed the codebase finding")
+	}
+	if err := serviceReopen(t.Context(), resolved, "F-000000000001"); err != nil || stateInFile(t, folder, findingsFileName, "F-000000000001") != findingtrack.StateOpen {
+		t.Fatalf("reopen a key of both kinds: %v", err)
+	}
+	if err := serviceIgnore(t.Context(), resolved, "F-000000000003", "fixture"); err != nil || stateInFile(t, folder, codebaseFindingsFileName, "F-000000000003") != findingtrack.StateIgnored {
+		t.Fatalf("ignore a codebase key: %v", err)
+	}
+	if err := serviceReopen(t.Context(), resolved, "F-000000000003"); err != nil || stateInFile(t, folder, codebaseFindingsFileName, "F-000000000003") != findingtrack.StateOpen {
+		t.Fatalf("reopen a codebase key: %v", err)
+	}
+	if err := fileauthority.ReplaceProtectedFile(t.Context(), filepath.Join(folder, codebaseFindingsFileName), []byte("{"), findingtrack.MaxBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := serviceIgnore(t.Context(), resolved, "F-000000000001", "fixture"); err != nil || stateInFile(t, folder, findingsFileName, "F-000000000001") != findingtrack.StateIgnored {
+		t.Fatalf("ignore a change key beside an unreadable codebase file: %v", err)
+	}
+	if err := serviceReopen(t.Context(), resolved, "F-000000000001"); err != nil || stateInFile(t, folder, findingsFileName, "F-000000000001") != findingtrack.StateOpen {
+		t.Fatalf("reopen a change key beside an unreadable codebase file: %v", err)
+	}
+	if err := serviceIgnore(t.Context(), resolved, "F-000000000003", "fixture"); err == nil || errors.Is(err, reviewapp.ErrUnknownFinding) {
+		t.Fatalf("a codebase key in an unreadable file: %v", err)
 	}
 }

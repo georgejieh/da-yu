@@ -116,6 +116,10 @@ const maxEstimatedRoutes = maxRouteFilterCandidates
 type TokenEstimator struct {
 	mu     sync.Mutex
 	routes map[provider.RouteReference]TokenRatio
+	// pinned marks an estimator whose ratios never change: it passes each
+	// report to learner instead (see Pinned).
+	pinned  bool
+	learner *TokenEstimator
 }
 
 func NewTokenEstimator() *TokenEstimator {
@@ -144,6 +148,10 @@ func (e *TokenEstimator) Observe(route provider.RouteReference, bytes uint64, us
 	if e == nil || bytes == 0 || !usage.IsKnown() || usage.InputTokens() == 0 {
 		return
 	}
+	if e.pinned {
+		e.learner.Observe(route, bytes, usage)
+		return
+	}
 	tokens := min(max(uint64(usage.InputTokens()), (bytes+7)/8), bytes)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -168,7 +176,7 @@ func (e *TokenEstimator) Observe(route provider.RouteReference, bytes uint64, us
 // Restore sets route's ratio to one kept from earlier reports. A ratio that
 // is not reported, or a route past the estimator's bound, changes nothing.
 func (e *TokenEstimator) Restore(route provider.RouteReference, ratio TokenRatio) {
-	if e == nil || !ratio.reported {
+	if e == nil || !ratio.reported || e.pinned {
 		return
 	}
 	e.mu.Lock()
@@ -191,6 +199,15 @@ func (e *TokenEstimator) Copy() *TokenEstimator {
 		copied.routes[route] = ratio
 	}
 	return copied
+}
+
+// Pinned returns an estimator that keeps e's current ratios and passes each
+// report to learner, so that requests are sized at the ratios of now while
+// learner keeps learning. A nil learner drops the reports.
+func (e *TokenEstimator) Pinned(learner *TokenEstimator) *TokenEstimator {
+	pinned := e.Copy()
+	pinned.pinned, pinned.learner = true, learner
+	return pinned
 }
 
 // Reported returns a copy of the ratios that come from reported usage.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +133,10 @@ func TestCodebaseReviewJudgesAReviewThatDidNotFinish(t *testing.T) {
 		{"a failed unit beside a high finding", []*codebaseTestRun{failed, {status: "findings", findings: high}}, "", "findings", "blocked", false, 4, 4, 4, 0},
 		{"every unit failed", []*codebaseTestRun{failed, failed}, "", "failed", "error", false, 1, 1, 1, 1},
 		{"stopped at the cost cap", []*codebaseTestRun{clean, nil}, codebaseStopCap, "refused", "blocked", false, 4, 4, 4, 0},
+		{"stopped at the cost cap after a failed run and a finished one", []*codebaseTestRun{failed, clean}, codebaseStopCap, "refused", "blocked", false, 4, 4, 4, 0},
+		{"canceled after a failed run and a finished one", []*codebaseTestRun{failed, clean}, codebaseStopCanceled, "canceled", "inconclusive", false, 3, 3, 3, 0},
+		{"stopped at the cost cap after the only run failed", []*codebaseTestRun{failed, nil}, codebaseStopCap, "failed", "error", false, 1, 1, 1, 1},
+		{"stopped on a repeating failure", []*codebaseTestRun{clean, failed}, codebaseStopFailure, "failed", "error", false, 1, 1, 1, 0},
 		{"canceled", []*codebaseTestRun{clean, nil}, codebaseStopCanceled, "canceled", "inconclusive", false, 3, 3, 3, 0},
 		{"complete with a medium finding", []*codebaseTestRun{clean, {status: "findings", findings: medium}}, "", "findings", "blocked", true, 4, 0, 4, 0},
 		{"complete and clean", []*codebaseTestRun{clean, clean}, "", "no_candidates", "inconclusive", true, 3, 0, 0, 0},
@@ -139,12 +144,112 @@ func TestCodebaseReviewJudgesAReviewThatDidNotFinish(t *testing.T) {
 		r := codebaseTestReview(t, test.runs...)
 		if test.stop != "" {
 			r.Stop = &codebaseStopWire{Reason: test.stop, UnitsDone: 1, Message: "Stopped after 1 of 2 units."}
-			r.Units[1].Reason = test.stop
+			if test.runs[1] == nil {
+				r.Units[1].Reason = test.stop
+			}
 		}
 		codebaseTestFinish(r)
 		codes := []int{r.exitCode(localreview.ExitPolicyDefault), r.exitCode(localreview.ExitPolicyFindings), r.exitCode(localreview.ExitPolicyStrict), r.exitCode(localreview.ExitPolicyAlwaysZero)}
 		if r.Status != test.status || r.CI != test.ci || r.Complete != test.complete || !slices.Equal(codes, []int{test.standard, test.findings, test.strict, test.always}) {
 			t.Fatalf("%s: status %s ci %s complete %v codes %v", test.name, r.Status, r.CI, r.Complete, codes)
+		}
+	}
+}
+
+// A finding you ignored does not block a review that stopped early: a
+// canceled review whose only high finding is ignored is inconclusive, and
+// one that stopped at the cost cap stays blocked by its stop.
+func TestAnIgnoredFindingDoesNotBlockACodebaseReviewThatStopped(t *testing.T) {
+	high := []localreview.ReportFinding{codebaseTestFinding("f1", "a.go", "Division by zero", diagnostics.SeverityError)}
+	for stop, want := range map[string]struct {
+		ci   string
+		code int
+	}{codebaseStopCanceled: {"inconclusive", 3}, codebaseStopCap: {"blocked", 4}} {
+		r := codebaseTestReview(t, &codebaseTestRun{status: "findings", findings: high}, nil)
+		r.Stop = &codebaseStopWire{Reason: stop, UnitsDone: 1, Message: "Stopped after 1 of 2 units."}
+		r.Units[1].Reason = stop
+		codebaseTestFinish(r)
+		if len(r.Findings) != 1 || r.CI != "blocked" || r.exitCode(localreview.ExitPolicyDefault) != 4 {
+			t.Fatalf("%s: ci %s with %d findings before the ignore", stop, r.CI, len(r.Findings))
+		}
+		identity := r.Findings[0].FindingIdentity
+		r.ignore(map[string]string{identity: "F-000000000001"}, map[string]string{identity: "test fixture"}, nil)
+		if r.Ignored == nil || r.CI != want.ci || r.exitCode(localreview.ExitPolicyDefault) != want.code {
+			t.Fatalf("%s: ci %s exit %d after the ignore", stop, r.CI, r.exitCode(localreview.ExitPolicyDefault))
+		}
+	}
+}
+
+// A SARIF log over its byte bound keeps the top-ranked results that fit and
+// counts the rest in a notification; the JSON report keeps every finding.
+func TestCodebaseSARIFKeepsTheTopFindingsThatFit(t *testing.T) {
+	r := codebaseTestReview(t, &codebaseTestRun{status: "findings", findings: []localreview.ReportFinding{codebaseTestFinding("f1", "a.go", "Division by zero", diagnostics.SeverityError)}}, &codebaseTestRun{status: "no_candidates"})
+	codebaseTestFinish(r)
+	first := r.Findings[0]
+	r.Findings = nil
+	for rank := 1; rank <= 40; rank++ {
+		finding := first
+		finding.Rank, finding.FindingIdentity, finding.Key = rank, fmt.Sprintf("%064x", rank), fmt.Sprintf("key-%d", rank)
+		finding.report.Identity, finding.report.Claim = finding.FindingIdentity, strings.Repeat("x", 200<<10)
+		r.Findings = append(r.Findings, finding)
+	}
+	encoded, err := encodeCodebaseReviewSARIF(*r)
+	if err != nil || len(encoded) > maxDiagnosticSARIFBytes {
+		t.Fatalf("%d bytes, %v", len(encoded), err)
+	}
+	var log sarifLog
+	if err := json.Unmarshal(encoded, &log); err != nil {
+		t.Fatal(err)
+	}
+	kept := len(log.Runs[0].Results)
+	if kept == 0 || kept >= 40 {
+		t.Fatalf("kept %d results", kept)
+	}
+	for _, result := range log.Runs[0].Results {
+		var rank int
+		if _, err := fmt.Sscanf(result.PartialFingerprints["daYuFindingKey/v1"], "key-%d", &rank); err != nil || rank > kept {
+			t.Fatalf("kept the finding of rank %d of %d (%v)", rank, kept, err)
+		}
+	}
+	notice := fmt.Sprintf("the %d lowest-ranked do not fit", 40-kept)
+	if !slices.ContainsFunc(log.Runs[0].Invocations[0].ToolExecutionNotifications, func(n sarifNotification) bool { return strings.Contains(n.Message.Text, notice) }) {
+		t.Fatalf("no notification says %q: %+v", notice, log.Runs[0].Invocations[0].ToolExecutionNotifications)
+	}
+}
+
+// A review stopped because a run's session did not shut down counts what
+// that run still holds against the cost cap as spent, as an upper bound,
+// and is judged failed.
+func TestACodebaseReviewCountsTheHoldOfASessionThatDidNotClose(t *testing.T) {
+	r := codebaseTestReview(t, &codebaseTestRun{status: "failed", detail: "model_output_invalid"}, nil)
+	r.Stop = &codebaseStopWire{Reason: codebaseStopUndrained, Message: "Stopped after 0 of 2 units: the session did not shut down."}
+	costCap := spending.NewCap(1_000, true)
+	if !costCap.Reserve(400) {
+		t.Fatal("the run's reservation was refused")
+	}
+	r.finish(spending.Estimate{Requests: 4}, costCap, true)
+	if r.SpentMicroUSD != 400 || r.SpentExact || r.Status != "failed" || r.Complete {
+		t.Fatalf("spent %d (exact %v), status %s", r.SpentMicroUSD, r.SpentExact, r.Status)
+	}
+}
+
+// The kept record says a review finished only when it is complete: one
+// that ran to its end with a run that did not finish is kept as not finished.
+func TestACodebaseRecordIsFinishedOnlyWhenComplete(t *testing.T) {
+	failed := &codebaseTestRun{status: "failed", detail: "model_output_invalid"}
+	clean := &codebaseTestRun{status: "no_candidates"}
+	for _, test := range []struct {
+		name     string
+		runs     []*codebaseTestRun
+		finished bool
+	}{
+		{"complete", []*codebaseTestRun{clean, clean}, true},
+		{"a run that did not finish", []*codebaseTestRun{failed, clean}, false},
+	} {
+		r := codebaseTestReview(t, test.runs...)
+		codebaseTestFinish(r)
+		if kept := r.record(); r.Stop != nil || kept.Finished != test.finished || kept.Finished != r.Complete {
+			t.Fatalf("%s: finished %v, complete %v", test.name, kept.Finished, r.Complete)
 		}
 	}
 }
@@ -207,23 +312,62 @@ func TestCodebaseReviewProgressAndCapText(t *testing.T) {
 	}
 }
 
-// Only a run that every later run would end like stops the review.
-func TestCodebaseRepeats(t *testing.T) {
+// Only a run that failed for a reason no unit causes stops the review at
+// once; a provider's refusal of one request, which may be its size or its
+// content, does not.
+func TestCodebaseStopsAtOnce(t *testing.T) {
 	for _, test := range []struct {
 		member codebaseMemberWire
 		want   bool
 	}{
 		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_authentication_failed"}, true},
-		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "no_eligible_route"}, true},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_payment_required"}, true},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_model_unavailable"}, true},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_model_retired"}, true},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: localreview.FailureDetailProviderNoAllowedEndpoint}, true},
 		{codebaseMemberWire{Status: "refused", RunStatus: "not_opened"}, true},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_request_rejected"}, false},
+		{codebaseMemberWire{Status: "refused", RunStatus: "failed", FailureDetail: "provider_authorization_denied"}, false},
 		{codebaseMemberWire{Status: "failed", RunStatus: "failed", FailureDetail: "model_output_invalid"}, false},
 		{codebaseMemberWire{Status: "failed", RunStatus: "failed", FailureDetail: "provider_rate_limited"}, false},
 		{codebaseMemberWire{Status: "canceled", RunStatus: "not_opened"}, false},
 		{codebaseMemberWire{Status: "failed", RunStatus: "unknown"}, false},
 		{codebaseMemberWire{Status: "findings", RunStatus: "succeeded"}, false},
 	} {
-		if got := codebaseRepeats(test.member); got != test.want {
+		if got := codebaseStopsAtOnce(test.member); got != test.want {
 			t.Fatalf("%+v: %v", test.member, got)
+		}
+	}
+}
+
+// Three runs in a row that end with the same failure and detail stop the
+// review once they reviewed two units, also when the failure has no detail;
+// a run that finished or failed otherwise starts the count again.
+func TestCodebaseFailureStreak(t *testing.T) {
+	down := codebaseMemberWire{Status: "failed", RunStatus: "failed", Failure: "provider_server_error"}
+	rejected := codebaseMemberWire{Status: "refused", RunStatus: "failed", Failure: "provider_request_rejected", FailureDetail: "provider_request_rejected"}
+	ok := codebaseMemberWire{Status: "findings", RunStatus: "succeeded"}
+	for _, test := range []struct {
+		name  string
+		units []string
+		runs  []codebaseMemberWire
+		stop  int
+	}{
+		{"three units down", []string{"u1", "u2", "u3"}, []codebaseMemberWire{down, down, down}, 2},
+		{"two units, three runs", []string{"u1", "u1", "u2"}, []codebaseMemberWire{down, down, down}, 2},
+		{"one unit's three runs", []string{"u1", "u1", "u1"}, []codebaseMemberWire{down, down, down}, -1},
+		{"a success between", []string{"u1", "u2", "u3", "u4"}, []codebaseMemberWire{down, down, ok, down}, -1},
+		{"another failure between", []string{"u1", "u2", "u3", "u4", "u5"}, []codebaseMemberWire{down, down, rejected, down, down}, -1},
+	} {
+		var streak codebaseFailureStreak
+		stopped := -1
+		for i, member := range test.runs {
+			if streak.add(test.units[i], member) && stopped < 0 {
+				stopped = i
+			}
+		}
+		if stopped != test.stop {
+			t.Fatalf("%s: stopped at run %d, want %d", test.name, stopped, test.stop)
 		}
 	}
 }

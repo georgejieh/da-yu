@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/georgejieh/da-yu/internal/evidence"
@@ -120,7 +119,7 @@ func (u codebaseUnitWire) finished() bool {
 // head and no base, what it covered and its findings in rank order with
 // their keys.
 func (r codebaseReview) record() *reviewapp.Review {
-	out := &reviewapp.Review{Status: r.Status, CI: r.CI, Finished: r.Stop == nil, Head: r.HeadDigest, Kind: reviewKindCodebase, Reviewers: r.Members,
+	out := &reviewapp.Review{Status: r.Status, CI: r.CI, Finished: r.Complete, Head: r.HeadDigest, Kind: reviewKindCodebase, Reviewers: r.Members,
 		Findings: []reviewapp.Finding{}, CostMicroUSD: r.SpentMicroUSD, CostKnown: r.SpentExact}
 	if r.Stop != nil {
 		out.Failure = reviewViewText(r.Stop.Message)
@@ -157,9 +156,9 @@ func fitCodebaseRecord(review *reviewapp.Review) {
 		encoded, err := encodeReviewRecord(id, at, trial)
 		return err == nil && len(encoded) <= maxReviewRecordBytes
 	}
-	if fits(len(all)) {
+	kept := mostThatFit(len(all), fits)
+	if kept == len(all) {
 		return
 	}
-	kept := sort.Search(len(all), func(count int) bool { return !fits(count + 1) })
 	review.Findings, review.Codebase.FindingsNotKept = all[:kept], len(all)-kept
 }

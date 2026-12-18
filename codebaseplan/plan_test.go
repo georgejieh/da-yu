@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/syntaxwasm"
+	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoindex"
 	"github.com/georgejieh/da-yu/semanticimpact"
 	"github.com/georgejieh/da-yu/syntaxanalysis"
@@ -515,6 +517,81 @@ func TestPlanLeavesFilesOutWithTheirReason(t *testing.T) {
 	in.Limits.MaxEntries = 3
 	if plan := build(t, in); !slices.Contains(plan.Incomplete, IncompleteTree) || plan.Files != 3 {
 		t.Fatalf("cut tree: %+v", plan)
+	}
+}
+
+// A file larger than the bytes left to read is left out past the read
+// limit, not as too large, and no read passes MaxReadBytes.
+func TestPlanReadsWithinTheBytesLeft(t *testing.T) {
+	tree, in := leftOutInput(t)
+	// The map reads .da-yu/ignore, 8 bytes; 20 are left, less than either
+	// file of tool.
+	in.Path, in.Limits.MaxReadBytes = "tool", 28
+	plan := build(t, in)
+	checkPlan(t, plan, tree)
+	if got := plan.LeftOutOf(ReasonReadLimit); got.Files != 2 || len(plan.Units) != 0 {
+		t.Fatalf("read limit %+v, %d units", got, len(plan.Units))
+	}
+	if got := plan.LeftOutOf(ReasonFileSize); got.Files != 0 {
+		t.Fatalf("too large %+v", got)
+	}
+}
+
+// A .da-yu/ignore that cannot be applied in full stops the plan: no units,
+// and an error that names the bound it passed.
+func TestPlanRefusesAnIgnoreFileItCannotApply(t *testing.T) {
+	limits := repoarch.DefaultLimits()
+	var rules strings.Builder
+	for i := range limits.MaxIgnoreRules + 1 {
+		fmt.Fprintf(&rules, "dir%d/\n", i)
+	}
+	for name, test := range map[string]struct {
+		ignore, reason, words string
+	}{
+		"rules":     {rules.String(), repoarch.ReasonIgnoreRules, fmt.Sprintf("more than %d rules", limits.MaxIgnoreRules)},
+		"file size": {strings.Repeat("#", limits.MaxFileBytes+1) + "\n", repoarch.ReasonIgnoreFile, fmt.Sprintf("its bound of %d KiB", limits.MaxFileBytes>>10)},
+	} {
+		files := maps.Clone(leftOut)
+		files[".da-yu/ignore"] = test.ignore
+		in := input(t, newTree(files, nil, nil), nil, unitBytes)
+		plan, err := Build(context.Background(), in)
+		var refused *IgnoreNotAppliedError
+		if !errors.As(err, &refused) || !slices.Contains(refused.Reasons, test.reason) || !strings.Contains(err.Error(), test.words) || len(plan.Units) != 0 {
+			t.Fatalf("%s: %v, %d units", name, err, len(plan.Units))
+		}
+	}
+}
+
+// When the map lists fewer modules than the commit has, a file is still in
+// the module of the nearest folder with a manifest: two small modules past
+// the list are a unit each, not part of the root module.
+func TestPlanFindsModulesPastTheMapsList(t *testing.T) {
+	files := map[string]string{"go.mod": "module root\n", "main.go": "package main\n\nfunc main() {}\n",
+		"z/c1/go.mod": "module c1\n", "z/c1/x.go": "package c1\n\nfunc X() {}\n",
+		"z/c2/go.mod": "module c2\n", "z/c2/y.go": "package c2\n\nfunc Y() {}\n"}
+	for i := range repoarch.DefaultLimits().MaxModules {
+		files[fmt.Sprintf("a%04d/go.mod", i)] = fmt.Sprintf("module a%d\n", i)
+	}
+	tree := newTree(files, nil, nil)
+	in := input(t, tree, nil, unitBytes)
+	in.Path = "z"
+	plan := build(t, in)
+	checkPlan(t, plan, tree)
+	if !slices.Contains(plan.Incomplete, repoarch.ReasonModules) {
+		t.Fatalf("the map's list of modules was not cut: %v", plan.Incomplete)
+	}
+	modules, sources := map[string]string{}, 0
+	for _, u := range plan.Units {
+		if u.Config {
+			continue
+		}
+		sources++
+		for _, r := range u.Ranges {
+			modules[r.Path] = u.Module
+		}
+	}
+	if sources != 2 || modules["z/c1/x.go"] != "z/c1" || modules["z/c2/y.go"] != "z/c2" {
+		t.Fatalf("units %+v", plan.Units)
 	}
 }
 

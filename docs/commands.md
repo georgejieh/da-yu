@@ -173,7 +173,8 @@ context of the setup's models allows, never more than 64 KiB. A larger file is
 split into parts, at the end of a top-level definition when the index has
 one. The index ranks the units by how central their code is to the codebase;
 when it cannot be built in time, the review plans without it and the
-report says the ranking is incomplete.
+report says the ranking is incomplete. Planning has the same time an index
+build has, 2 minutes; when it takes longer, nothing is sent and it exits `3`.
 
 The units are reviewed in that order, one run at a time, each in a session of
 its own. Each unit is reviewed by the general review and then by each
@@ -190,13 +191,18 @@ Tests, generated, vendored, lock and minified files, other configuration,
 docs and data, empty files, links, files that are not UTF-8 text, files over
 2 MiB or with a line longer than a unit, files whose path a review cannot
 name, files `.da-yu/ignore` removes, and files a `paths.exclude` glob of the
-[review config](config.md) matches are left out and counted by reason. They
-and the rest of the repository can reach the finder only as context, and a
+[review config](config.md) matches are left out and counted by reason. When
+`.da-yu/ignore` is too large to read, or has more rules or needs more matching
+work than its bounds allow, nothing is planned or sent; it says which bound it
+passed and exits `2`. Left-out files and the rest of the repository can reach
+the finder only as context, and a
 candidate it locates outside its unit is dropped and counted.
 `--max-units N` plans at most `N` units, 200 by default; files past them are
 left out and counted.
 
-It uses the setup's routes and review config, with no new setup. A setup
+It uses the setup's routes, with no new setup, and reads the review config
+at `HEAD` on the default branch, and on another branch at its merge base
+with the default branch, so a branch does not steer its own review. It names that commit when it is not `HEAD`. A setup
 whose review runs as an investigation or with retained memory is refused. It
 cannot be combined with `--branch`, `--since-last`, `--last-commit`,
 `--base`, `--head`, `--uncommitted`, `--staged`, `--checks`,
@@ -211,20 +217,21 @@ src at 4c1d2e9a7b3f: 12 source files in 2 units.
 Members: general review; 4 model requests, and up to 4 more if an answer is not usable and is asked for again.
 Expected about $0.16.
 At most $1.10. Stops before spending could pass $1.00 (--max-cost).
-Left out: 40 outside the folder, 3 test files (context only), 1 generated.
-Start? (y/N):
+Left out: 40 outside the folder, 1 generated, 3 test files (context only).
 ```
+
+Then it asks `Start?`.
 
 "Expected" is what the requests are likely to cost at each route's price;
 "at most" is every request and every retry at what the gateway reserves for
 it, never more than the setup's per-request bound, and a route with no
 declared price counts at that bound. A model on this machine, the Ollama
 sign-in route and a ChatGPT plan cost nothing; when every request goes to one
-of them, no cost cap applies.
+of them, there is no cost cap unless `--max-cost` gives one.
 
-In a terminal it always asks `Start?`; the default is no, and no sends
-nothing. With `--max-cost USD`, a run is not started when what it may cost,
-its requests at their reservation, could pass `USD` with what was spent.
+In a terminal it always asks; the default is no, and no sends nothing.
+`--max-cost` takes US dollars with at most two decimals. With it, a run is not started when what it may cost,
+its requests at their reservation, could pass that amount with what was spent.
 Without it, no new run starts once spending passes 1.5 times the expected
 cost, and runs already started can add at most the reservation of the
 largest run. An answer sent again after one that was not usable is checked
@@ -243,11 +250,20 @@ reach the limit, or when a limit is set but cannot be read; the review stops
 there. Each run that sends requests records its spend as any review does.
 
 A run that does not finish is reported and the next one starts. The review
-stops early only at the cost cap or a spending limit, on Ctrl-C, or after a
-run that failed for a reason every later run would meet: the provider refused
-the key, the account, the payment or the model, rejected the request, no
-route may take it, or the run could not be opened. The units it did not
-start are reported as left out with that reason.
+stops early at the cost cap or a spending limit, on Ctrl-C, and:
+
+- at once, after a run that failed for a reason no unit causes: the provider
+  did not accept the key, wants payment, or does not serve the model, no
+  endpoint the setup allows serves it, or the run could not be opened;
+- after three runs in a row, on at least two units, that ended with the same
+  failure;
+- when a run's spend could not be recorded in the usage ledger; that spend
+  stays held against the spending limits;
+- when a run's session did not shut down; what the run reserved stays held,
+  and the report counts it as spent.
+
+A unit is reviewed when one of its runs was opened. The units it did not
+review are reported as left out with the reason it stopped.
 
 The report is one document for the whole review. Text and Markdown start
 with a summary: what was reviewed, the units and files reviewed and left
@@ -286,15 +302,17 @@ SARIF suppression, and leaves it out of the brief. See
 `--format sarif` writes SARIF as a change review does, with the key as the
 partial fingerprint `daYuFindingKey/v1`, a `baselineState` of `new`,
 `unchanged` or `updated` against the findings tracked before, and
-`yuOrigin: existing`. `--format brief` prints a [brief](brief.md) for a
-coding agent.
+`yuOrigin: existing`. A log that would pass 4 MiB keeps the top-ranked
+results and counts the rest in a notification. `--format brief` prints a
+[brief](brief.md) for a coding agent.
 
-Every codebase review, also one that stopped early, is kept in the review
-history as one record of kind `codebase`, with its head and no base. A record
+Every codebase review that got past `Start?`, also one that stopped early,
+is kept in the review history as one record of kind `codebase`, with its head and no base. A record
 that would pass 4 MiB keeps the top-ranked findings and counts the rest. `yu
 brief` prints it, and the terminal app and web UI list it as a codebase
 review. It is never your last review of a branch: `--since-last` and the
-automatic choice of a review ignore it.
+automatic choice of a review ignore it, and so does `yu discuss` without
+`--review`.
 
 Not yet: `yu discuss` does not work on a codebase finding, and a later
 review reviews every unit again.

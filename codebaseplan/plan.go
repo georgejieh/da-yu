@@ -8,6 +8,7 @@ package codebaseplan
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -72,6 +73,33 @@ const (
 )
 
 var ErrInvalidInput = errors.New("invalid codebase plan input")
+
+// IgnoreNotAppliedError is the error of a plan whose .da-yu/ignore could not
+// be applied in full, so files it removes could be planned; no plan is
+// made. Reasons are the repoarch reasons, sorted.
+type IgnoreNotAppliedError struct {
+	Reasons []string
+}
+
+func (e *IgnoreNotAppliedError) Error() string {
+	limits := repoarch.DefaultLimits()
+	var parts []string
+	for _, reason := range e.Reasons {
+		switch reason {
+		case repoarch.ReasonIgnoreFile:
+			parts = append(parts, fmt.Sprintf("it could not be read within its bound of %d KiB", limits.MaxFileBytes>>10))
+		case repoarch.ReasonIgnoreRules:
+			parts = append(parts, fmt.Sprintf("it has more than %d rules", limits.MaxIgnoreRules))
+		case repoarch.ReasonIgnorePattern:
+			parts = append(parts, "a rule in it cannot be applied")
+		case repoarch.ReasonPatternWork:
+			parts = append(parts, fmt.Sprintf("matching it against the files takes more than %d pattern checks", limits.MaxPatternWork))
+		default:
+			parts = append(parts, reason)
+		}
+	}
+	return repoarch.IgnorePath + " could not be applied in full: " + strings.Join(parts, "; ") + "."
+}
 
 // MaxUnitsBound is the largest Limits.MaxUnits a plan admits.
 const MaxUnitsBound = 1_000_000
@@ -251,6 +279,9 @@ type planner struct {
 	invalid int
 	m       repoarch.Map
 	kinds   []string
+	// manifests are the folders with a module manifest, when the map's list
+	// of modules was cut.
+	manifests map[string]bool
 	// modules caches the module root of each folder of source files.
 	modules    map[string]string
 	incomplete map[string]bool
@@ -345,9 +376,20 @@ func (p *planner) mapCommit(ctx context.Context) error {
 		p.incomplete[IncompleteNoIndex] = true
 	}
 	p.m = repoarch.Build(in, limits)
-	p.kinds = repoarch.AreaKinds(in, limits)
+	var notApplied []string
+	if p.kinds, notApplied = repoarch.AreaKinds(in, limits); len(notApplied) > 0 {
+		return &IgnoreNotAppliedError{Reasons: notApplied}
+	}
 	for _, reason := range append(slices.Clone(p.m.Incomplete), p.m.FeaturesIncomplete...) {
 		p.incomplete[reason] = true
+	}
+	if p.incomplete[repoarch.ReasonModules] {
+		p.manifests = map[string]bool{}
+		for i, e := range p.entries {
+			if e.Kind == repoindex.EntryFile && p.kinds[i] == "" && repoarch.IsModuleManifest(e.Path) {
+				p.manifests[path.Dir(e.Path)] = true
+			}
+		}
 	}
 	return nil
 }
@@ -363,7 +405,7 @@ func (p *planner) readSmall(ctx context.Context, paths []string, maxBytes int) (
 	}
 	contents := map[string][]byte{}
 	next, current := 0, ""
-	err := p.in.Tree.ReadBlobsWithin(ctx, maxBytes, func() (string, bool) {
+	err := p.readWithin(ctx, maxBytes, func() (string, bool) {
 		for next < len(paths) {
 			current = paths[next]
 			next++
@@ -373,13 +415,13 @@ func (p *planner) readSmall(ctx context.Context, paths []string, maxBytes int) (
 			}
 		}
 		return "", false
-	}, func(content []byte, err error) error {
+	}, func(content []byte, err error, bound int) error {
 		switch {
 		case err == nil:
 			p.readBytes += int64(len(content))
 			contents[current] = slices.Clone(content)
 		case errors.Is(err, repoindex.ErrBlobTooLarge):
-			p.readBytes += int64(maxBytes)
+			p.readBytes += int64(bound)
 		}
 		return ctx.Err()
 	})
@@ -388,6 +430,36 @@ func (p *planner) readSmall(ctx context.Context, paths []string, maxBytes int) (
 
 func (p *planner) budget() bool {
 	return p.readFiles < p.limits.MaxReadFiles && p.readBytes < p.limits.MaxReadBytes
+}
+
+// readWithin reads blobs as ReadBlobsWithin does, each within the smaller of
+// most and the bytes MaxReadBytes leaves, and passes deliver that bound, so
+// the blobs read never pass MaxReadBytes. next must return no blob once
+// budget is false.
+func (p *planner) readWithin(ctx context.Context, most int, next func() (string, bool), deliver func(content []byte, err error, bound int) error) error {
+	for {
+		bound := int64(most)
+		if left := p.limits.MaxReadBytes - p.readBytes; left > 0 && left < bound {
+			bound = left
+		}
+		// A round ends when the bytes left fall below its bound; the next
+		// round reads within the smaller bound.
+		ended, smaller := false, false
+		err := p.in.Tree.ReadBlobsWithin(ctx, int(bound), func() (string, bool) {
+			if left := p.limits.MaxReadBytes - p.readBytes; left > 0 && left < bound {
+				smaller = true
+				return "", false
+			}
+			object, ok := next()
+			ended = !ok
+			return object, ok
+		}, func(content []byte, err error) error {
+			return deliver(content, err, int(bound))
+		})
+		if err != nil || ended || !smaller {
+			return err
+		}
+	}
 }
 
 // leave records a file left out.
@@ -453,14 +525,18 @@ func fileReason(e repoindex.TreeEntry, kind string, exclude []string) (reason st
 }
 
 // moduleOf returns the root of the module of a source file: its module in
-// the map, or for a file of a module the map left out, its top-level
-// folder.
+// the map, or when the map's list of modules was cut, the nearest folder
+// with a module manifest. A file of no module found that way is in its
+// top-level folder's.
 func (p *planner) moduleOf(filePath string) string {
 	dir := path.Dir(filePath)
 	if root, ok := p.modules[dir]; ok {
 		return root
 	}
-	root, ok := p.m.ModuleOf(filePath)
+	root, ok := p.nearestManifest(dir)
+	if !ok {
+		root, ok = p.m.ModuleOf(filePath)
+	}
 	if !ok {
 		root = "."
 		if top, _, found := strings.Cut(filePath, "/"); found {
@@ -469,4 +545,20 @@ func (p *planner) moduleOf(filePath string) string {
 	}
 	p.modules[dir] = root
 	return root
+}
+
+// nearestManifest returns dir or its nearest parent folder that has a
+// module manifest, when the map's list of modules was cut.
+func (p *planner) nearestManifest(dir string) (string, bool) {
+	if p.manifests == nil {
+		return "", false
+	}
+	for d := dir; ; d = path.Dir(d) {
+		if p.manifests[d] {
+			return d, true
+		}
+		if d == "." {
+			return "", false
+		}
+	}
 }

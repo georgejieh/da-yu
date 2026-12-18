@@ -230,6 +230,9 @@ type reviewConfigUse struct {
 	linkedIssuesOff bool
 	record          *localreview.ReviewConfig
 	digest          string
+	// commit is the commit the file was read from, and where names it in a
+	// phrase.
+	commit, where string
 }
 
 // reviewConfigDigest names the config a review used: the file's content, that
@@ -258,6 +261,7 @@ func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ign
 	if label != "" {
 		where += ", the " + label
 	}
+	use.commit, use.where = commit, where
 	data, found, err := readCommitConfig(ctx, w.checkout, commit)
 	config := repoconfig.Default()
 	if err == nil && found {

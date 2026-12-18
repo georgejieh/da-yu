@@ -26,7 +26,8 @@ type placed struct {
 // read reads the candidates within the plan's Path, configuration files
 // first and then source files in rank order, and packs them a package at a
 // time. Once the units are full, or the read bounds are reached, the rest
-// is left out unread.
+// is left out unread; a file larger than the bytes left to read is left out
+// past the read limit.
 func (p *planner) read(ctx context.Context) error {
 	order := slices.Clone(p.configs)
 	for _, c := range p.sources {
@@ -46,7 +47,7 @@ func (p *planner) read(ctx context.Context) error {
 	}
 	var current *candidate
 	i := 0
-	err := p.in.Tree.ReadBlobsWithin(ctx, p.limits.MaxFileBytes, func() (string, bool) {
+	err := p.readWithin(ctx, p.limits.MaxFileBytes, func() (string, bool) {
 		for ; i < len(order); i++ {
 			c := order[i]
 			if len(pending) > 0 && !sameGroup(pending[0].c, c) {
@@ -67,8 +68,12 @@ func (p *planner) read(ctx context.Context) error {
 			}
 		}
 		return "", false
-	}, func(content []byte, err error) error {
+	}, func(content []byte, err error, bound int) error {
 		switch {
+		case errors.Is(err, repoindex.ErrBlobTooLarge) && bound < p.limits.MaxFileBytes:
+			// Too large for the bytes left to read, not for a file.
+			p.readBytes += int64(bound)
+			p.leave(current.path, ReasonReadLimit)
 		case errors.Is(err, repoindex.ErrBlobTooLarge):
 			p.readBytes += int64(p.limits.MaxFileBytes)
 			p.reject(current, ReasonFileSize)

@@ -157,3 +157,31 @@ func TestTokenEstimatorCopyKeepsTheRatiosOfItsTime(t *testing.T) {
 		t.Fatal("a nil estimator copies ratios")
 	}
 }
+
+// A pinned estimator keeps the ratios of its time whatever is reported to
+// it, and passes the reports to its learner.
+func TestTokenEstimatorPinnedPassesReportsToItsLearner(t *testing.T) {
+	route, err := provider.NewRouteReference(provider.ProviderZoneLocal, "provider", "adapter", "connection", "model", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := provider.NewRouteTokenUsage(5_000, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	learner := NewTokenEstimator()
+	pinned := learner.Pinned(learner)
+	pinned.Observe(route, 40_000, usage)
+	if pinned.Ratio(route) != DefaultTokenRatio() || len(pinned.Reported()) != 0 {
+		t.Fatalf("the pinned estimator learned: %+v", pinned.Ratio(route))
+	}
+	if got := learner.Ratio(route).Estimate(40_000); got != 5_000 {
+		t.Fatalf("the learner estimates %d, want 5000", got)
+	}
+	ratio, _ := ReportedTokenRatio(1, 8)
+	pinned.Restore(route, ratio)
+	if pinned.Ratio(route) != DefaultTokenRatio() {
+		t.Fatal("a restore changed the pinned estimator")
+	}
+	NewTokenEstimator().Pinned(nil).Observe(route, 40_000, usage)
+}

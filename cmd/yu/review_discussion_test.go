@@ -19,6 +19,7 @@ import (
 
 	"github.com/georgejieh/da-yu/internal/brief"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/learning"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
@@ -220,6 +221,48 @@ func TestDiscussRefusesWithoutSending(t *testing.T) {
 	}
 	if code, _, stderr := runDiscussCommand(t, checkout, "--review", record.ID, "--finding", "1", "why?"); code != 3 || !strings.Contains(stderr, "has no Da Yu setup yet") {
 		t.Fatalf("without a setup: exit=%d\n%s", code, stderr)
+	}
+}
+
+// saveCodebaseRecord keeps a codebase review of head with one finding in
+// the history of dir, an hour after now, so it is the newest record.
+func saveCodebaseRecord(t *testing.T, dir, head string) reviewapp.Record {
+	t.Helper()
+	review := reviewapp.Review{Status: "findings", CI: "blocked", Finished: true, Head: head, Kind: reviewKindCodebase, Codebase: &reviewapp.CodebaseScope{Path: ".", Units: 1, UnitsFinished: 1},
+		Findings: []reviewapp.Finding{{Rank: 1, Identity: fmt.Sprintf("%064x", 1), Severity: "high", Title: "Unchecked error", Claim: "Load drops the error of Close.", Path: "calc.go", Side: findingtrack.SideHead, StartLine: 1, EndLine: 1}}}
+	at := spendingNow().UTC().Truncate(time.Second).Add(time.Hour)
+	id := reviewRecordID(at, head)
+	encoded, err := encodeReviewRecord(id, at, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fileauthority.ReplaceProtectedFile(t.Context(), filepath.Join(dir, "reviews", id+".json"), encoded, maxReviewRecordBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	return reviewapp.Record{ID: id, Review: review}
+}
+
+// Without --review a turn is about the newest review whose findings can be
+// discussed, past a newer codebase review; --review naming the codebase
+// review is still refused, and with only codebase reviews nothing is sent.
+func TestDiscussPassesOverACodebaseReview(t *testing.T) {
+	checkout, dir, transport, record := reviewedChange(t)
+	codebase := saveCodebaseRecord(t, dir, record.Review.Head)
+	if history := readReviewHistory(dir); len(history) != 2 || history[0].ID != codebase.ID {
+		t.Fatalf("history %+v", history)
+	}
+	code, _, stderr := runDiscussCommand(t, checkout, "--finding", "1", "Why does a zero matter?")
+	if code != 0 || !strings.Contains(stderr, "Finding 1 of review "+record.ID+": ") || len(transport.payloads) != 3 {
+		t.Fatalf("exit=%d, %d requests\n%s", code, len(transport.payloads), stderr)
+	}
+	if code, _, stderr := runDiscussCommand(t, checkout, "--review", codebase.ID, "--finding", "1", "why?"); code != 3 || !strings.Contains(stderr, "is a codebase review") || len(transport.payloads) != 3 {
+		t.Fatalf("--review of the codebase review: exit=%d\n%s", code, stderr)
+	}
+	if err := os.Remove(filepath.Join(dir, "reviews", record.ID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runDiscussCommand(t, checkout, "--finding", "1", "why?"); code != 3 || !strings.Contains(stderr, "has only codebase reviews saved") || len(transport.payloads) != 3 {
+		t.Fatalf("only a codebase review: exit=%d\n%s", code, stderr)
 	}
 }
 

@@ -82,9 +82,13 @@ type reviewSpending struct {
 	// strict is set for a codebase review: no run starts, and no answer
 	// retry is sent, when a limited key's recorded spend plus held and its
 	// own reservation could reach the limit, or a limit cannot be read.
-	// held is what the runs and answer retries in flight reserve.
-	strict bool
-	held   uint64
+	// held is what the runs and answer retries in flight reserve, and the
+	// spend that could not be recorded, which stays held. unrecorded is that
+	// spend, and notRecorded is set once an entry could not be recorded.
+	strict      bool
+	held        uint64
+	unrecorded  uint64
+	notRecorded bool
 	// turn words the lines for a discussion turn instead of a review.
 	turn bool
 }
@@ -318,6 +322,17 @@ func (s *reviewSpending) hold(amount uint64) []string {
 	return lines
 }
 
+// unrecordedSpend returns the spend strict mode could not record in the
+// usage ledger, and whether any entry could not be recorded.
+func (s *reviewSpending) unrecordedSpend() (uint64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unrecorded, s.notRecorded
+}
+
 // release gives back amount that reserve or a strict answer retry held,
 // once the run's spend is in the ledger.
 func (s *reviewSpending) release(amount uint64) {
@@ -429,6 +444,12 @@ func (s *reviewSpending) recordCost(runID string, observed localreview.SpendObse
 	ctx, cancel := context.WithTimeout(context.Background(), spendingRecordTimeout)
 	defer cancel()
 	if err := s.store.Append(ctx, entry); err != nil {
+		if s.strict {
+			// The spend stays held, so the limit checks of later runs count it.
+			s.held, s.unrecorded, s.notRecorded = spending.Sum(s.held, entry.CostMicroUSD), spending.Sum(s.unrecorded, entry.CostMicroUSD), true
+			s.say(fmt.Sprintf("This review's spend (up to %s) was not recorded in the usage ledger: %v. It stays held against your spending limits for the rest of this review.", spending.FormatUSD(entry.CostMicroUSD), err))
+			return
+		}
 		s.say(fmt.Sprintf("This review's spend (up to %s) was not recorded in the usage ledger: %v. Spending limits do not count it; your provider's own limit still applies.", spending.FormatUSD(entry.CostMicroUSD), err))
 		return
 	}

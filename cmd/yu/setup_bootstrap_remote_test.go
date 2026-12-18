@@ -69,12 +69,14 @@ type remoteModelTransport struct {
 	otherFiles bool
 	// targetInvalid answers the target generation requests of these units
 	// with text that is not JSON, and targetStatus, when set, every target
-	// generation request with that HTTP status and no usage. targetHook runs
-	// while a target generation request is in flight, with the request's
-	// context and unit; a request whose context it ends fails.
-	targetInvalid map[string]bool
-	targetStatus  int
-	targetHook    func(ctx context.Context, unit string)
+	// generation request with that HTTP status and no usage; targetStatuses
+	// does so for the requests of each unit it names. targetHook runs while
+	// a target generation request is in flight, with the request's context
+	// and unit; a request whose context it ends fails.
+	targetInvalid  map[string]bool
+	targetStatus   int
+	targetStatuses map[string]int
+	targetHook     func(ctx context.Context, unit string)
 	// promptTokens, when set, is the prompt tokens every answer reports
 	// using instead of 120.
 	promptTokens int
@@ -303,6 +305,9 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		}
 		if r.targetStatus != 0 {
 			failure = r.targetStatus
+		}
+		if status := r.targetStatuses[unit.ReviewTarget.UnitID]; status != 0 {
+			failure = status
 		}
 	}
 	if packet.Task == "candidate_verification" && r.verificationStatus != 0 {

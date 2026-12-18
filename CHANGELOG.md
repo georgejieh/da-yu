@@ -13,28 +13,34 @@ All notable changes to released versions of Da Yu will be documented in this fil
   `--specialists` chooses. A unit holds the source files of one module, or only repository
   configuration such as CI workflows, Dockerfiles and dependency manifests, at most 16 files and
   64 KiB; a larger file is split at the end of a definition. Tests, generated, vendored and
-  excluded files, and files `.da-yu/ignore` removes, are left out and counted. It needs no new
-  setup. Before anything is sent it prints what the review
+  excluded files, and files `.da-yu/ignore` removes, are left out and counted; an ignore file
+  that cannot be applied in full stops it before anything is sent. It needs no new setup and
+  reads the review config at `HEAD` on the default branch and at the merge base with it on
+  another branch. Before anything is sent it
+  prints what the review
   may cost, expected and at most, and asks `Start?`, default no. With `--max-cost USD` no run
   starts that could pass that amount; the review stops there and says after how many units.
   Without it, no new run starts once spending passes 1.5 times the expected cost, and runs
   already started can add at most the reservation of the largest run. Without a terminal, a
   review that costs money needs `--max-cost`. A spending limit on the API key is strict: no run
   starts that could reach the limit or when the limit cannot be read. A run that does not finish
-  is reported and the review goes on, except after Ctrl-C or a failure every later run would
-  meet. It writes one report in text, Markdown or JSON (`da-yu/codebase-review-result`), with the
-  findings of every unit ranked together and grouped by module, and exits as a review set does.
+  is reported and the review goes on. It stops after Ctrl-C, a failure no unit causes, three
+  runs in a row on two or more units that end the same way, spend that could not be recorded,
+  or a session that did not shut down. It writes one report in text, Markdown or JSON
+  (`da-yu/codebase-review-result`), with the findings of every unit ranked together and grouped
+  by module, and exits as a review set does.
   `--max-units N` plans at most N units. Each finding gets a key that later codebase reviews keep,
   tracked apart from a change review's findings in `codebase-findings.json`; a finding is closed
   only in a file of a unit whose every run finished. `yu findings` lists codebase findings after a
   change review's, under `Codebase findings,` headings, and ignores or reopens one by its key;
   `--kind change|codebase` picks one when both kinds have the key. A later codebase review lists a
   finding you ignored apart and never blocks on it, as a change review does. `--format sarif` carries the key as
-  `daYuFindingKey/v1` with a `baselineState` of `new`, `unchanged` or `updated`, and
-  `--format brief` prints a brief for a coding agent. Every codebase review, also one that
-  stopped early, is kept in the review history as kind `codebase`, which `yu brief`, the terminal
-  app and the web UI show, and which `--since-last` never starts from. When `HEAD` is the first
-  commit, `yu review` now suggests `yu review --codebase`.
+  `daYuFindingKey/v1` with a `baselineState` of `new`, `unchanged` or `updated`, and keeps the
+  top-ranked results that fit 4 MiB; `--format brief` prints a brief for a coding agent. Every
+  codebase review that got past `Start?`, also one that stopped early, is kept in the review history as kind
+  `codebase`, which `yu brief`, the terminal app and the web UI show, and which `--since-last`
+  and `yu discuss` without `--review` pass over. When `HEAD` is the first commit, `yu review`
+  now suggests `yu review --codebase`.
   See [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the

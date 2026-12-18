@@ -199,10 +199,11 @@ change review never touches a codebase finding; the same defect can have a
 key in each.
 
 A codebase review covers a file when a unit holds it and every run of that
-unit finished, and no unit left unfinished holds part of it. A tracked
-finding in a covered file that the review does not report becomes
-`not_reported`; one in a file the review did not cover stays as it was. When
-the file's bound pushes out older findings, the report says how many in a
+unit finished, and no unit left unfinished holds part of it. An open
+finding in a covered file that the review does not report is closed as a
+change review closes one, as `not_reported` or, when its lines were deleted,
+`gone`; one in a file the review did not cover stays as it was. When the
+file's bound pushes out older findings, the report says how many in a
 `tracking:` line, and JSON has the count as `tracked_findings_dropped`.
 
 `yu findings` lists the codebase findings after a change review's, under
@@ -228,9 +229,10 @@ yu findings
 one you ignored. In the [terminal app](terminal-app.md), `i` on the findings
 screen ignores the selected finding or reopens it; the [web UI](web-ui.md) has
 **Ignore** and **Reopen** on each finding, an **Ignored** filter, and the
-findings you ignore under **Settings**. The terminal app and the web UI do
-this for a change review's findings only; ignore a
-[codebase finding](#codebase-findings) with `yu findings`.
+findings you ignore under **Settings**. They act on a change review's finding
+with the key first, and on a [codebase finding](#codebase-findings) only when
+no change review's finding has it; to choose the codebase finding of a key in
+both files, use `yu findings` with `--kind codebase`.
 
 A finding on removed lines cannot be ignored: later reviews cannot follow
 removed lines, so such a finding gets a key for its review only and is

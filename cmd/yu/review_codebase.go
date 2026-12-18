@@ -109,6 +109,9 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if code != 0 {
 		return code
 	}
+	if !options.ignoreConfig && config.commit != source.head {
+		w.say("  %s is read at %s, not at HEAD: a branch does not steer its own review.", localreview.ReviewConfigPath, config.where)
+	}
 	if len(config.checks) > 0 {
 		return refuse(2, fmt.Sprintf("%s lists custom checks, which a codebase review cannot answer yet. Nothing was sent. Run it with --ignore-config, or without the checks.", localreview.ReviewConfigPath))
 	}
@@ -171,11 +174,19 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if options.units > 0 {
 		limits.MaxUnits = options.units
 	}
-	plan, err := codebasePlan(ctx, inputs.index, head, dir, config.exclude, limits)
-	if err != nil {
-		if ctx.Err() != nil {
-			return refuse(3, "The review was stopped before anything was sent.")
-		}
+	planning, stopPlanning := wallclock.WithTimeout(ctx, maxReviewIndexTime)
+	plan, err := codebasePlan(planning, inputs.index, head, dir, config.exclude, limits)
+	planned := err == nil || planning.Err() == nil
+	stopPlanning()
+	var ignore *codebaseplan.IgnoreNotAppliedError
+	switch {
+	case ctx.Err() != nil:
+		return refuse(3, "The review was stopped before anything was sent.")
+	case !planned:
+		return refuse(3, fmt.Sprintf("Planning the review took longer than %d minutes, the time an index build is given, so it was stopped. Nothing was sent.", int(maxReviewIndexTime.Minutes())))
+	case errors.As(err, &ignore):
+		return refuse(2, ignore.Error()+" Nothing was sent. Fix or shorten the file and run the review again.")
+	case err != nil:
 		return refuse(2, "The files of HEAD could not be read. Nothing was sent.")
 	}
 	if len(plan.Units) == 0 {
@@ -206,6 +217,10 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 		return 2
 	}
 	w.say("  Running the review. This can take several minutes; press Ctrl-C to stop.")
+	// Every run is sized at the ratios the estimate priced, so no request
+	// carries more than its reservation counts; what the runs report is
+	// learned for later reviews.
+	inputs.tokens = inputs.budgetTokens.Pinned(inputs.tokens)
 	inputs.spending = newReviewSpending(inputs, parsed, stderr)
 	if inputs.spending != nil {
 		inputs.spending.strict = true
@@ -336,7 +351,8 @@ func codebasePlanSize(units []codebaseplan.Unit) (files, size int) {
 // capRefusal words a stop at the cost cap before a run that reserves
 // reservation, naming the smallest cap that lets the run start. Before the
 // review starts, units is zero and nothing was sent; later it says after
-// how many of units the review stopped and what it spent.
+// how many of units the review stopped and what it spent, and when spending
+// passed the default cap's stop, that no new run starts past it.
 func capRefusal(costCap *spending.Cap, reservation uint64, done, units int) string {
 	limit, _ := costCap.Limit()
 	spent, exact := costCap.Spent()
@@ -347,6 +363,9 @@ func capRefusal(costCap *spending.Cap, reservation uint64, done, units int) stri
 	upTo := ""
 	if !exact {
 		upTo = "up to "
+	}
+	if stop, stops := costCap.StopsAt(); stops && spent > stop {
+		return fmt.Sprintf("Stopped at the cost cap after %d of %d units (%s%s spent): no new run starts once %s, 1.5 times the expected cost, is spent. Continue with yu review --codebase --max-cost %s or more.", done, units, upTo, spending.FormatUSD(spent), spending.FormatUSD(stop), need)
 	}
 	return fmt.Sprintf("Stopped at the cost cap after %d of %d units (%s%s spent). The next run may cost up to %s, which could pass the cap of %s. Continue with yu review --codebase --max-cost %s or more.", done, units, upTo, spending.FormatUSD(spent), spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
 }
@@ -438,6 +457,9 @@ type codebaseRunOutcome struct {
 	reserved, spent uint64
 	known           bool
 	partialCheckout bool
+	// undrained is set when the run's session did not close, so its spend
+	// is not final: what the run reserved stays held.
+	undrained bool
 }
 
 // runCodebaseRun runs one member's review of one unit of a codebase review
@@ -445,8 +467,9 @@ type codebaseRunOutcome struct {
 // change runs its one member. The run reserves cost.reservation against the
 // cost cap and then the keys' spending limits before it starts, each answer
 // retry its own reservation, and it settles them once its spend is in the
-// ledger. Runs share inputs: the index, the token estimators, the scanner
-// factory and the spending state.
+// ledger. A run whose session did not close settles nothing: it may still
+// send, so what it reserved stays held. Runs share inputs: the index, the
+// token estimators, the scanner factory and the spending state.
 func runCodebaseRun(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, unit targethandler.Unit, specialist review.ContextSpecialist, cost codebaseRunCost) codebaseRunOutcome {
 	if !cost.costCap.Reserve(cost.reservation) {
 		return codebaseRunOutcome{stop: codebaseStopCap}
@@ -466,6 +489,9 @@ func runCodebaseRun(ctx context.Context, options localModelReviewOptions, inputs
 		inputs.chatGPT.finish(execution)
 	}
 	held := spending.Sum(cost.reservation, retried.Load())
+	if member.closeFailed {
+		return codebaseRunOutcome{result: member.result, reserved: held, spent: held, undrained: true, partialCheckout: member.partialCheckout}
+	}
 	spent, known := runCost(member.result, member.spent)
 	if member.spent.RequestsSent == 0 {
 		spent, known = 0, true
@@ -479,14 +505,18 @@ func runCodebaseRun(ctx context.Context, options localModelReviewOptions, inputs
 // in order, one run at a time; runs are the estimate's, in the same order.
 // A run that does not finish is recorded and the next one starts, except
 // that no run starts once the next one could pass the cost cap or a key's
-// spending limit, once the review is canceled, or after a run that did not
-// finish for a reason every later run would meet (codebaseRepeats). bad
+// spending limit, once the review is canceled, after a run whose session did
+// not close or whose spend could not be recorded, after a run that did not
+// finish for a reason no unit causes (codebaseStopsAtOnce), or after runs
+// that end the same way in a row (codebaseFailureStreak). A unit is reviewed
+// when one of its runs was opened, and done when every run finished. bad
 // marks the line that says why it stopped.
 func runCodebaseUnits(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, plan codebaseplan.Plan, members []review.ContextSpecialist, runs []localreview.CodebaseRun, costCap *spending.Cap, bad string, stderr io.Writer) *codebaseReview {
 	result := newCodebaseReview(plan, members)
 	progress := reviewProgressOf(ctx)
 	defer progress.setUnit("")
 	total, done := len(plan.Units), 0
+	var streak codebaseFailureStreak
 	stop := func(reason, message string) {
 		result.Stop = &codebaseStopWire{Reason: reason, UnitsDone: done, Message: message}
 		fmt.Fprintf(stderr, "  %s %s\n", bad, message)
@@ -519,40 +549,81 @@ func runCodebaseUnits(ctx context.Context, options localModelReviewOptions, inpu
 				continue
 			}
 			member := result.addRun(index, specialist, outcome)
+			unrecorded, notRecorded := inputs.spending.unrecordedSpend()
 			switch {
 			case ctx.Err() != nil:
 				stop(codebaseStopCanceled, fmt.Sprintf("Stopped after %d of %d units: the review was canceled.", done, total))
-			case codebaseRepeats(member):
+			case outcome.undrained:
+				stop(codebaseStopUndrained, fmt.Sprintf("Stopped after %d of %d units: the session of the %s review of %s did not shut down, so its spend is not final. Up to %s stays held against the cost cap and spending limits, and nothing more was sent.", done, total, member.Member, unit.ID, spending.FormatUSD(outcome.reserved)))
+			case notRecorded:
+				stop(codebaseStopUnrecorded, fmt.Sprintf("Stopped after %d of %d units: spend of up to %s could not be recorded in the usage ledger, so it stays held against your spending limits for the rest of this review. Nothing more was sent.", done, total, spending.FormatUSD(unrecorded)))
+			case codebaseStopsAtOnce(member):
 				stop(codebaseStopFailure, fmt.Sprintf("Stopped after %d of %d units: the %s review of %s did not finish (%s), and every later run would end the same way.", done, total, member.Member, unit.ID, codebaseMemberProblem(member)))
+			case streak.add(unit.ID, member):
+				stop(codebaseStopFailure, fmt.Sprintf("Stopped after %d of %d units: %d runs in a row, on %d units, did not finish (%s), so later runs would likely end the same way.", done, total, streak.runs, len(streak.units), codebaseMemberProblem(member)))
 			}
 		}
 		state.State = codebaseUnitReviewed
-		switch {
-		case !slices.ContainsFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status != codebaseNotRun }):
-			state.State, state.Reason, state.Members = codebaseUnitLeftOut, result.Stop.Reason, []codebaseMemberWire{}
-		case !slices.ContainsFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status == codebaseNotRun }):
+		if !slices.ContainsFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status != codebaseNotRun && m.RunStatus != "not_opened" }) {
+			state.State = codebaseUnitLeftOut
+			state.Members = slices.DeleteFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status == codebaseNotRun })
+			if result.Stop != nil {
+				state.Reason = result.Stop.Reason
+			}
+		}
+		if state.finished() {
 			done++
 		}
 	}
 	return result
 }
 
-// codebaseRepeatingDetails are the failure details of a run that every
-// later run of the review would meet: the provider refused the key, the
-// account or the route, or no route may take the request.
-var codebaseRepeatingDetails = []string{"provider_authentication_failed", "provider_authorization_denied", "provider_payment_required", "provider_model_unavailable",
-	"provider_model_retired", "provider_request_rejected", "no_eligible_route", localreview.FailureDetailProviderNoAllowedEndpoint}
+// codebaseUnitIndependentDetails are the failure details no unit can cause:
+// the provider did not accept the key, wants payment, or does not serve the
+// model, or no endpoint the setup allows serves it.
+var codebaseUnitIndependentDetails = []string{"provider_authentication_failed", "provider_payment_required", "provider_model_unavailable", "provider_model_retired",
+	localreview.FailureDetailProviderNoAllowedEndpoint}
 
-// codebaseRepeats reports a run that did not finish for a reason every
-// later run would meet: it was not opened, because the scan helper, the
+// codebaseStopsAtOnce reports a run that did not finish for a reason that
+// cannot depend on its unit: it was not opened, because the scan helper, the
 // credentials, the objects, the ChatGPT plan's usage limit or the session
-// refused it, or it failed with one of codebaseRepeatingDetails. A canceled
-// run is not one.
-func codebaseRepeats(member codebaseMemberWire) bool {
+// refused it, or it failed with one of codebaseUnitIndependentDetails. A
+// canceled run is not one.
+func codebaseStopsAtOnce(member codebaseMemberWire) bool {
 	if member.RunStatus == "succeeded" || member.RunStatus == "unknown" || member.Status == "canceled" {
 		return false
 	}
-	return member.RunStatus == "not_opened" || slices.Contains(codebaseRepeatingDetails, member.FailureDetail)
+	return member.RunStatus == "not_opened" || slices.Contains(codebaseUnitIndependentDetails, member.FailureDetail)
+}
+
+// codebaseStreakRuns is how many runs in a row that end the same way stop a
+// codebase review, when they reviewed at least two units.
+const codebaseStreakRuns = 3
+
+// codebaseFailureStreak counts the last runs in a row that did not finish
+// with the same failure and failure detail, and the units they reviewed.
+type codebaseFailureStreak struct {
+	failure, detail string
+	runs            int
+	units           []string
+}
+
+// add counts the run of member on unit and reports whether the streak now
+// stops the review: codebaseStreakRuns runs on at least two units. A run
+// that finished, or was canceled, ends the streak.
+func (s *codebaseFailureStreak) add(unit string, member codebaseMemberWire) bool {
+	if member.RunStatus == "succeeded" || member.Status == "canceled" {
+		*s = codebaseFailureStreak{}
+		return false
+	}
+	if s.runs == 0 || s.failure != member.Failure || s.detail != member.FailureDetail {
+		*s = codebaseFailureStreak{failure: member.Failure, detail: member.FailureDetail}
+	}
+	s.runs++
+	if !slices.Contains(s.units, unit) {
+		s.units = append(s.units, unit)
+	}
+	return s.runs >= codebaseStreakRuns && len(s.units) >= 2
 }
 
 // codebaseProgressText leads the progress of the runs of unit, the

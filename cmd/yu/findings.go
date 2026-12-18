@@ -256,18 +256,39 @@ var errScannerMissing = errors.New("the secret scanner is not installed")
 // ignoreFinding masks the reason with the secret scanner and ignores the
 // finding with key, of kind when it is set (see changeTrackedFinding).
 func ignoreFinding(ctx context.Context, folder, key, kind, reason string, stderr io.Writer) error {
+	ignore, err := maskedIgnore(ctx, key, reason, stderr)
+	if err != nil {
+		return err
+	}
+	return changeTrackedFinding(ctx, folder, key, kind, ignore)
+}
+
+// maskedIgnore masks the reason with the secret scanner and returns the
+// change that ignores the finding with key for it.
+func maskedIgnore(ctx context.Context, key, reason string, stderr io.Writer) (func([]findingtrack.Tracked) error, error) {
 	masker := briefMasker(stderr)
 	if masker == nil {
-		return errScannerMissing
+		return nil, errScannerMissing
 	}
 	masked, err := masker.Mask(ctx, [][]byte{[]byte(reason)})
 	if err != nil || len(masked) != 1 {
-		return errors.New("the secret scan of the reason did not complete")
+		return nil, errors.New("the secret scan of the reason did not complete")
 	}
 	at := spendingNow().UTC().Truncate(time.Second)
-	return changeTrackedFinding(ctx, folder, key, kind, func(findings []findingtrack.Tracked) error {
+	return func(findings []findingtrack.Tracked) error {
 		return findingtrack.IgnoreFinding(findings, key, string(masked[0]), at)
-	})
+	}, nil
+}
+
+// changeServiceFinding changes the tracked finding with key for the terminal
+// app and the web UI: a change review's, and a codebase review's only when
+// no change review finding has the key.
+func changeServiceFinding(ctx context.Context, folder, key string, change func([]findingtrack.Tracked) error) error {
+	err := changeTrackedFinding(ctx, folder, key, findingKindChange, change)
+	if errors.Is(err, reviewapp.ErrUnknownFinding) {
+		err = changeTrackedFinding(ctx, folder, key, findingKindCodebase, change)
+	}
+	return err
 }
 
 // changeTrackedFinding changes the tracked findings of the file that holds
@@ -324,7 +345,8 @@ func changeTrackedFinding(ctx context.Context, folder, key, kind string, change 
 }
 
 // serviceIgnore ignores a tracked finding of either kind for the terminal
-// app and the web UI, as `yu findings ignore` does.
+// app and the web UI, as `yu findings ignore` does (see
+// changeServiceFinding).
 func serviceIgnore(ctx context.Context, checkout, key, reason string) error {
 	folder, err := serviceFindingsFolder(ctx, checkout, key)
 	if err != nil {
@@ -333,7 +355,11 @@ func serviceIgnore(ctx context.Context, checkout, key, reason string) error {
 	if _, err := reviewapp.IgnoreReason(reason); err != nil {
 		return err
 	}
-	err = ignoreFinding(ctx, folder, key, "", reason, io.Discard)
+	ignore, err := maskedIgnore(ctx, key, reason, io.Discard)
+	if err != nil {
+		return err
+	}
+	err = changeServiceFinding(ctx, folder, key, ignore)
 	if errors.Is(err, reviewapp.ErrUnknownFinding) && baseSideKey(ctx, checkout, key) {
 		return reviewapp.ErrBaseSideFinding
 	}
@@ -354,13 +380,14 @@ func baseSideKey(ctx context.Context, checkout, key string) bool {
 }
 
 // serviceReopen reopens a finding of either kind that you ignored for the
-// terminal app and the web UI, as `yu findings reopen` does.
+// terminal app and the web UI, as `yu findings reopen` does (see
+// changeServiceFinding).
 func serviceReopen(ctx context.Context, checkout, key string) error {
 	folder, err := serviceFindingsFolder(ctx, checkout, key)
 	if err != nil {
 		return err
 	}
-	return changeTrackedFinding(ctx, folder, key, "", func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
+	return changeServiceFinding(ctx, folder, key, func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
 }
 
 func serviceFindingsFolder(ctx context.Context, checkout, key string) (string, error) {

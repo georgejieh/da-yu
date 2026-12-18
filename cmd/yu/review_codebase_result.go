@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/georgejieh/da-yu/codebaseplan"
@@ -26,8 +27,8 @@ const (
 	codebaseReviewVersion  = 1
 )
 
-// Unit states: a unit is reviewed once a run of it started, and left out
-// when the review stopped before any did.
+// Unit states: a unit is reviewed once a run of it was opened, and left out
+// when the review stopped before any was.
 const (
 	codebaseUnitReviewed = "reviewed"
 	codebaseUnitLeftOut  = "left_out"
@@ -40,6 +41,11 @@ const (
 	codebaseStopLimit    = "spending_limit"
 	codebaseStopCanceled = "canceled"
 	codebaseStopFailure  = "repeating_failure"
+	// codebaseStopUnrecorded: a run's spend could not be recorded in the
+	// usage ledger.
+	codebaseStopUnrecorded = "spend_not_recorded"
+	// codebaseStopUndrained: a run's session did not close.
+	codebaseStopUndrained = "session_not_closed"
 )
 
 // codebaseNotRun is the status of a member whose run the stop left out.
@@ -47,10 +53,12 @@ const codebaseNotRun = "not_run"
 
 // codebaseStopWords words each stop reason in a summary.
 var codebaseStopWords = map[string]string{
-	codebaseStopCap:      "stopped at the cost cap",
-	codebaseStopLimit:    "stopped at a spending limit",
-	codebaseStopCanceled: "the review was canceled",
-	codebaseStopFailure:  "stopped after a failure every later run would meet",
+	codebaseStopCap:        "stopped at the cost cap",
+	codebaseStopLimit:      "stopped at a spending limit",
+	codebaseStopCanceled:   "the review was canceled",
+	codebaseStopFailure:    "stopped after a failure later runs would meet",
+	codebaseStopUnrecorded: "stopped when spend could not be recorded",
+	codebaseStopUndrained:  "stopped when a session did not shut down",
 }
 
 type codebaseReview struct {
@@ -259,6 +267,10 @@ func (r *codebaseReview) addRun(index int, specialist review.ContextSpecialist, 
 func (r *codebaseReview) finish(estimate spending.Estimate, costCap *spending.Cap, given bool) {
 	r.Estimate = codebaseEstimateWire{Requests: estimate.Requests, Retries: estimate.Retries, ExpectedMicroUSD: estimate.ExpectedMicroUSD, MostMicroUSD: estimate.MostMicroUSD, PriceUnknown: estimate.PriceUnknown, Costless: estimate.Costless}
 	r.SpentMicroUSD, r.SpentExact = costCap.Spent()
+	// A run whose session did not close still holds its reservation.
+	if held := costCap.Held(); held > 0 {
+		r.SpentMicroUSD, r.SpentExact = spending.Sum(r.SpentMicroUSD, held), false
+	}
 	if limit, limited := costCap.Limit(); limited {
 		r.CapMicroUSD = &limit
 	}
@@ -316,11 +328,12 @@ func (r *codebaseReview) merge() {
 // a medium or higher one. As a failed specialist does not fail a set whose
 // general review finished, runs that failed do not fail a review that ran
 // to its end and finished another run: it is judged by its findings and
-// stays incomplete.
+// stays incomplete. Nor do they change the status of a stop once a run
+// finished.
 func (r *codebaseReview) judge() {
-	complete, worst, clean, finished := r.Stop == nil, "", true, false
+	complete, worst, stopped, clean, finished := r.Stop == nil, "", "", true, false
 	if r.Stop != nil {
-		worst = map[string]string{codebaseStopCap: "refused", codebaseStopLimit: "refused", codebaseStopCanceled: "canceled"}[r.Stop.Reason]
+		stopped = map[string]string{codebaseStopCap: "refused", codebaseStopLimit: "refused", codebaseStopCanceled: "canceled", codebaseStopUnrecorded: "refused", codebaseStopUndrained: "failed"}[r.Stop.Reason]
 	}
 	for _, unit := range r.Units {
 		for _, member := range unit.Members {
@@ -335,15 +348,15 @@ func (r *codebaseReview) judge() {
 			}
 		}
 	}
+	if stopped != "" && (setStatusRank(stopped) > setStatusRank(worst) || worst == "failed" && finished) {
+		worst = stopped
+	}
 	r.Complete = complete
 	failedRuns := !complete && r.Stop == nil && worst == "failed" && finished
 	switch {
 	case !complete && !failedRuns:
 		r.Status = cmp.Or(worst, "incomplete")
-		r.CI = cmp.Or(map[string]string{"failed": "error", "refused": "blocked"}[r.Status], "inconclusive")
-		if hasErrorSeverityFinding(r.setFindings()) {
-			r.CI = "blocked"
-		}
+		r.CI = r.statusCI()
 	case len(r.Findings) > 0:
 		r.Status, r.CI = "findings", "inconclusive"
 		if slices.ContainsFunc(r.Findings, func(finding codebaseFindingWire) bool { return finding.merged.Blocking() }) {
@@ -355,6 +368,16 @@ func (r *codebaseReview) judge() {
 			r.Status = "no_candidates"
 		}
 	}
+}
+
+// statusCI is the CI disposition of a review that its status judges, not
+// its findings: blocked by a high or critical finding you do not ignore or
+// by a refusal, an error after a failure, and inconclusive otherwise.
+func (r codebaseReview) statusCI() string {
+	if hasErrorSeverityFinding(r.setFindings()) {
+		return "blocked"
+	}
+	return cmp.Or(map[string]string{"failed": "error", "refused": "blocked"}[r.Status], "inconclusive")
 }
 
 func (r codebaseReview) setFindings() []setFindingWire {
@@ -407,7 +430,8 @@ func (r codebaseReview) onlyIgnored() bool {
 // are marked: reasons maps a finding identity to your reason, keys to its
 // tracked key and resembles to the key it resembles. When no finding that
 // is not ignored blocks, a blocked review with findings becomes
-// inconclusive.
+// inconclusive, and a review its status judges is no longer blocked by its
+// findings.
 func (r *codebaseReview) ignore(keys, reasons, resembles map[string]string) {
 	refs := make([]*setFindingWire, len(r.Findings))
 	for index := range r.Findings {
@@ -419,7 +443,10 @@ func (r *codebaseReview) ignore(keys, reasons, resembles map[string]string) {
 		return
 	}
 	r.Ignored = list
-	if r.Status == "findings" && r.CI == "blocked" && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking) {
+	switch {
+	case r.Status != "findings":
+		r.CI = r.statusCI()
+	case r.CI == "blocked" && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking):
 		r.CI = "inconclusive"
 	}
 }
@@ -483,8 +510,27 @@ func writeCodebaseReview(format string, policy localreview.ExitPolicy, options l
 // encodeCodebaseReviewSARIF writes the report as one SARIF run, as a review
 // set's is written: each finding a result with its tracked key as a partial
 // fingerprint, its baseline state and its origin. A review that did not
-// finish says so in an error notification.
+// finish says so in an error notification. A log over maxDiagnosticSARIFBytes
+// keeps the top-ranked results that fit and counts the rest in a warning
+// notification.
 func encodeCodebaseReviewSARIF(r codebaseReview) ([]byte, error) {
+	kept := mostThatFit(len(r.Findings), func(count int) bool {
+		encoded, err := encodeCodebaseReviewSARIFOf(r, count)
+		return err == nil && len(encoded)+1 <= maxDiagnosticSARIFBytes
+	})
+	encoded, err := encodeCodebaseReviewSARIFOf(r, kept)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded)+1 > maxDiagnosticSARIFBytes {
+		return nil, fmt.Errorf("codebase review SARIF exceeds %d-byte limit", maxDiagnosticSARIFBytes)
+	}
+	return append(encoded, '\n'), nil
+}
+
+// encodeCodebaseReviewSARIFOf encodes the SARIF log of r with its count
+// top-ranked findings as results.
+func encodeCodebaseReviewSARIFOf(r codebaseReview, count int) ([]byte, error) {
 	runStatus := "succeeded"
 	if !r.Complete {
 		runStatus = codebaseNotRun
@@ -504,7 +550,7 @@ func encodeCodebaseReviewSARIF(r codebaseReview) ([]byte, error) {
 		report.Ignored = append([]localreview.IgnoredFinding{}, r.Ignored.Findings...)
 	}
 	contributors, keys, findings := map[string][]string{}, map[string]string{}, map[string]codebaseFindingWire{}
-	for _, finding := range r.Findings {
+	for _, finding := range r.Findings[:count] {
 		value := finding.report
 		value.Rank, value.DuplicateOf, value.PreExisting, value.UnprovenOrigin = finding.Rank, "", finding.PreExisting, finding.UnprovenOrigin
 		report.Findings = append(report.Findings, value)
@@ -522,17 +568,28 @@ func encodeCodebaseReviewSARIF(r codebaseReview) ([]byte, error) {
 		finding := findings[results[index].Fingerprints["daYuVerifiedFindingId/v1"]]
 		results[index].BaselineState, results[index].Properties.Origin = finding.baseline, finding.Origin
 	}
+	invocation := &log.Runs[0].Invocations[0]
 	if !r.Complete {
-		log.Runs[0].Invocations[0].ToolExecutionNotifications = []sarifNotification{{Level: "error", Message: sarifMessage{Text: "Not every unit of the codebase review was reviewed to the end (status=" + r.Status + "); the results list only verified findings of the runs that finished. This is not a clean result."}}}
+		invocation.ToolExecutionNotifications = []sarifNotification{{Level: "error", Message: sarifMessage{Text: "Not every unit of the codebase review was reviewed to the end (status=" + r.Status + "); the results list only verified findings of the runs that finished. This is not a clean result."}}}
+	}
+	if left := len(r.Findings) - count; left > 0 {
+		invocation.ToolExecutionNotifications = append(invocation.ToolExecutionNotifications, sarifNotification{Level: "warning", Message: sarifMessage{Text: fmt.Sprintf("The log keeps the %d top-ranked of the review's %d findings; the %d lowest-ranked do not fit its %d-byte bound. The JSON report lists every finding.", count, len(r.Findings), left, maxDiagnosticSARIFBytes)}})
 	}
 	encoded, err := json.Marshal(log)
 	if err != nil {
 		return nil, fmt.Errorf("encode codebase review SARIF: %w", err)
 	}
-	if len(encoded)+1 > maxDiagnosticSARIFBytes {
-		return nil, fmt.Errorf("codebase review SARIF exceeds %d-byte limit", maxDiagnosticSARIFBytes)
+	return encoded, nil
+}
+
+// mostThatFit is the largest count, at most n, of leading items for which
+// fits holds; fits must hold for every count below one it holds for. It is
+// zero when none fits.
+func mostThatFit(n int, fits func(count int) bool) int {
+	if fits(n) {
+		return n
 	}
-	return append(encoded, '\n'), nil
+	return sort.Search(n, func(count int) bool { return !fits(count + 1) })
 }
 
 // codebaseSummaryItem is one line of a report's summary.

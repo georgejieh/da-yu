@@ -715,6 +715,9 @@ type localModelReviewMember struct {
 	// spent is what the run's requests were seen to cost, once closeMember
 	// closed its session.
 	spent localreview.SpendObservation
+	// closeFailed is set when closeMember could not close the session, which
+	// then may still hold its resources and a request in flight.
+	closeFailed bool
 }
 
 // openMemberSession is a member's review session kept open after its run,
@@ -743,7 +746,9 @@ func closeMember(inputs localModelReviewInputs, member *localModelReviewMember) 
 		return
 	}
 	open.closed = true
-	if closeErr := open.close(); closeErr != nil || open.runErr != nil {
+	closeErr := open.close()
+	member.closeFailed = closeErr != nil
+	if closeErr != nil || open.runErr != nil {
 		member.result = open.session.FailureResult()
 	}
 	member.spent = open.session.SpendObservation()

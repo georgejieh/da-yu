@@ -110,6 +110,35 @@ func TestCapForStopsAtOneAndAHalfTimesExpectedPlusOneRun(t *testing.T) {
 	}
 }
 
+// The default cap's stop does not rest on every run reserving the same
+// amount: a run smaller than the largest does not start once spending is over
+// the stop, though the cap would hold it. A given cap has no stop.
+func TestCapForStopsSmallerRunsPastItsStop(t *testing.T) {
+	priced := Estimate{Requests: 2, ExpectedMicroUSD: 1_000, LargestRunMicroUSD: 400}
+	c := CapFor(priced, 0, false)
+	if stop, stops := c.StopsAt(); !stops || stop != 1_500 {
+		t.Fatalf("stop %d %v", stop, stops)
+	}
+	if !c.Reserve(400) {
+		t.Fatal("the first run did not start")
+	}
+	c.Settle(400, 1_500, true)
+	if !c.Allows(10) {
+		t.Fatal("a small run did not start at the stop")
+	}
+	if !c.Reserve(10) {
+		t.Fatal("a small run was refused at the stop")
+	}
+	c.Settle(10, 1, true)
+	if c.Allows(10) || c.Reserve(10) || c.Held() != 0 {
+		t.Fatalf("a run smaller than the largest started past the stop: held %d", c.Held())
+	}
+	given := CapFor(priced, 1_000_000, true)
+	if _, stops := given.StopsAt(); stops || !given.Reserve(1_600) || !given.Allows(10) {
+		t.Fatal("a given cap stops before its limit")
+	}
+}
+
 func estimateTestBudget(t *testing.T, bound uint64) provider.ModelCostBudget {
 	t.Helper()
 	budget, err := provider.NewModelCostBudget(0, 8_192, bound)

@@ -36,6 +36,10 @@ type Cap struct {
 	// estimated is set once a run settled without known usage, so spent
 	// holds an upper bound.
 	estimated bool
+	// stop, when stops is set, is the spending past which no run starts,
+	// whatever it reserves.
+	stop  uint64
+	stops bool
 }
 
 // NewCap returns a cap of limit micro-USD. One that is not limited refuses
@@ -46,10 +50,9 @@ func NewCap(limit uint64, limited bool) *Cap {
 
 // CapFor is the cap of runs estimated at e: maxCost when the person gave it,
 // no cap when every request goes to a route that costs nothing, and otherwise
-// DefaultStop(e) plus e.LargestRunMicroUSD. With that cap, a run that reserves
-// the largest run's amount starts only while spending is at most
-// DefaultStop(e), and what runs already started reserved keeps the total
-// within the cap.
+// DefaultStop(e) plus e.LargestRunMicroUSD, which stops at DefaultStop(e): no
+// run starts once spending is over it, and what runs already started
+// reserved keeps the total within the cap.
 func CapFor(e Estimate, maxCost uint64, given bool) *Cap {
 	switch {
 	case given:
@@ -57,7 +60,9 @@ func CapFor(e Estimate, maxCost uint64, given bool) *Cap {
 	case e.CostsNothing():
 		return NewCap(0, false)
 	}
-	return NewCap(Sum(DefaultStop(e), e.LargestRunMicroUSD), true)
+	c := NewCap(Sum(DefaultStop(e), e.LargestRunMicroUSD), true)
+	c.stop, c.stops = DefaultStop(e), true
+	return c
 }
 
 // DefaultStop is the spending past which runs estimated at e start no more
@@ -74,8 +79,17 @@ func (c *Cap) Limit() (uint64, bool) {
 	return c.limit, c.limited
 }
 
+// StopsAt returns the spending past which no run starts, and false for a cap
+// without one.
+func (c *Cap) StopsAt() (uint64, bool) {
+	if c == nil {
+		return 0, false
+	}
+	return c.stop, c.stops
+}
+
 // Allows reports whether amount fits the cap with what was spent and what
-// runs in flight hold.
+// runs in flight hold, and spending is not over the cap's stop.
 func (c *Cap) Allows(amount uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -85,6 +99,9 @@ func (c *Cap) Allows(amount uint64) bool {
 func (c *Cap) allows(amount uint64) bool {
 	if !c.limited {
 		return true
+	}
+	if c.stops && c.spent > c.stop {
+		return false
 	}
 	left := c.limit
 	for _, used := range []uint64{c.spent, c.held, amount} {
@@ -97,7 +114,8 @@ func (c *Cap) allows(amount uint64) bool {
 }
 
 // Reserve holds amount for a run about to start, or reports false, holding
-// nothing, when spent, held and amount together would pass the cap.
+// nothing, when spent, held and amount together would pass the cap, or
+// spending is over its stop.
 func (c *Cap) Reserve(amount uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

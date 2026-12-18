@@ -30,11 +30,14 @@ refused, or when the repository checks proved a test regression. See
 [the set table](local-model-review.md#specialist-review-set-opt-in).
 
 A codebase review (`--codebase`) is judged the same way, with each run of
-each unit as a member. A review that stopped at the cost cap or a spending
-limit exits `4`, one that was canceled `3` unless a high or critical finding
-blocks it. A failed run gives `1`, or `4` with a high or critical finding,
-when no run finished or the review stopped early; otherwise the review is
-incomplete and exits `4` or `3` by its findings. An incomplete review never
+each unit as a member. A review that stopped at the cost cap, at a spending
+limit or because spend could not be recorded exits `4`, and one that was
+canceled `3` unless a high or critical finding blocks it; a run that failed
+earlier changes neither once a run finished. A review whose session did not
+shut down, that stopped on a repeating failure, or in which a run failed and
+none finished exits `1`, or `4` with a high or critical finding. Otherwise a
+failed run leaves the review incomplete, and it exits `4` or `3` by its
+findings. A finding you ignored does not block. An incomplete review never
 exits `0` under `findings` or `strict`, and `always-zero` exits `0` once a
 run finished. See [codebase review
 output](local-model-review.md#codebase-review-output).
@@ -71,7 +74,7 @@ nothing about whether the review ran, so read the SARIF or the JSON `status`.
 | Code | Meaning |
 | --- | --- |
 | `0` | The checker answered. The verdict, whatever it is, never changes the review's own exit code. |
-| `3` | The turn was refused: there is no setup or no saved review, a key is missing or at its spending limit, the setup's review is an investigation, another turn is running, the discussion has no room for another turn, the record does not say which model proposed the finding, the finding's lines or a source its verdict cites cannot be rebuilt, or the policy or the provider refused the checker's request. A provider refusal and a reported cost over the review's cost limit come after a request was sent. |
+| `3` | The turn was refused: there is no setup or no saved review, without `--review` only codebase reviews are saved, the review is a codebase review, a key is missing or at its spending limit, the setup's review is an investigation, another turn is running, the discussion has no room for another turn, the record does not say which model proposed the finding, the finding's lines or a source its verdict cites cannot be rebuilt, or the policy or the provider refused the checker's request. A provider refusal and a reported cost over the review's cost limit come after a request was sent. |
 | `2` | Invalid usage: no `--finding` or no message, a `--format` other than `text` or `json`, an unknown review or finding, or a message that is over 2 KiB or not text. |
 | `1` | The request failed or was stopped, for example when the checker's reply could not be accepted, or the checker answered but the turn could not be kept. The answer is then printed all the same. |
 
