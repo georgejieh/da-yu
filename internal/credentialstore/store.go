@@ -107,7 +107,7 @@ func (s *Store) prepare(create bool) (*fileauthority.DirectoryPin, bool, error) 
 			return nil, false, fmt.Errorf("%w: cannot create %s", ErrUnavailable, s.dir)
 		}
 	}
-	info, err := os.Lstat(s.dir)
+	info, err := fileauthority.Lstat(s.dir)
 	if errors.Is(err, os.ErrNotExist) && !create {
 		return nil, false, nil
 	}
@@ -127,7 +127,7 @@ func (s *Store) prepare(create bool) (*fileauthority.DirectoryPin, bool, error) 
 // checkTarget refuses an existing entry that is not a protected regular file:
 // a symbolic link, a folder, broader permissions or another owner.
 func checkTarget(path, name string) (bool, error) {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}

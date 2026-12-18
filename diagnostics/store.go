@@ -128,7 +128,7 @@ func NewFileStore(root string) (*FileStore, error) {
 	if err := os.Chmod(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("%w: protect root", ErrStorePersistence)
 	}
-	information, err := os.Lstat(absolute)
+	information, err := fileauthority.Lstat(absolute)
 	if err != nil || !fileauthority.PrivateDirectory(absolute, information) {
 		return nil, ErrInvalidStoreRoot
 	}
@@ -237,14 +237,14 @@ func (s *FileStore) ensureOpen() error {
 	if s.closed || s.lock == nil {
 		return ErrStoreClosed
 	}
-	information, err := os.Lstat(s.root)
+	information, err := fileauthority.Lstat(s.root)
 	if err != nil || !fileauthority.PrivateDirectory(s.root, information) || !os.SameFile(information, s.rootInfo) {
 		return ErrInvalidStoreRoot
 	}
 	return nil
 }
 func (s *FileStore) load(filePath string, scope audit.ReviewScope) (Set, bool, error) {
-	information, err := os.Lstat(filePath)
+	information, err := fileauthority.Lstat(filePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return Set{}, false, nil
 	}

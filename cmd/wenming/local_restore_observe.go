@@ -13,6 +13,7 @@ import (
 	"github.com/georgejieh/da-yu/controlplane"
 	"github.com/georgejieh/da-yu/diagnostics"
 	"github.com/georgejieh/da-yu/internal/evidence"
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/filelock"
 )
 
@@ -67,7 +68,7 @@ func observeLocalRecoveryPoint(ctx context.Context, statePath string, repository
 			if request.root != nil {
 				info, err = request.root.Lstat(request.leaf)
 			} else {
-				info, err = os.Lstat(request.path)
+				info, err = fileauthority.Lstat(request.path)
 			}
 			if err != nil || !recordedPrivateSingleLink(info) || !lock.SameFile(info) {
 				return errRestoreObservationMismatch
@@ -190,7 +191,7 @@ func observeLocalRecoveryPoint(ctx context.Context, statePath string, repository
 			if held.root != nil {
 				info, err = held.root.Lstat(held.leaf)
 			} else {
-				info, err = os.Lstat(setupPath + ".lock")
+				info, err = fileauthority.Lstat(setupPath + ".lock")
 			}
 			if err != nil || !recordedPrivateSingleLink(info) || !held.lock.SameFile(info) {
 				return errRestoreObservationMismatch

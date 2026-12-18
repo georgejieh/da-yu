@@ -88,7 +88,7 @@ func (j *FileRunJournal) inspectStartupInventory(ctx context.Context, historical
 	if j.closed {
 		return zero, ErrRunJournalClosed
 	}
-	rootInfo, err := os.Lstat(j.root)
+	rootInfo, err := fileauthority.Lstat(j.root)
 	if err != nil {
 		return zero, fmt.Errorf("%w: %v", ErrRunJournalPersistence, err)
 	}
@@ -116,7 +116,7 @@ func (j *FileRunJournal) inspectStartupInventory(ctx context.Context, historical
 			return zero, err
 		}
 		name := entry.Name()
-		info, err := entry.Info()
+		info, err := fileauthority.Lstat(filepath.Join(j.root, name))
 		if err != nil {
 			return zero, fmt.Errorf("%w: %v", ErrRunJournalPersistence, err)
 		}
