@@ -406,6 +406,9 @@ func FindingSections(ranked []MergedFinding, options RenderOptions) (confirmed, 
 // Markdown output.
 const unprovenOriginNote = "unproven (on unchanged lines that the change may affect, so it blocks like a new finding)"
 
+// ExistingOriginNote explains the origin of a codebase review's finding.
+const ExistingOriginNote = "found in existing code"
+
 // FindingText renders one ranked finding as its text block. contributors,
 // when not nil, adds the review set's "confirmed by" line: the members whose
 // verifier confirmed the defect. key, when set, follows the location.
@@ -429,6 +432,9 @@ func FindingText(group MergedFinding, contributors []string, key string) string 
 	}
 	if group.UnprovenOrigin() {
 		buffer.WriteString("origin: " + unprovenOriginNote + "\n")
+	}
+	if finding.Origin == FindingOriginExisting {
+		buffer.WriteString("origin: " + ExistingOriginNote + "\n")
 	}
 	if contributors != nil {
 		fmt.Fprintf(&buffer, "confirmed by: %s\n", strings.Join(contributors, ", "))
@@ -683,6 +689,9 @@ func findingMarkdown(group MergedFinding, contributors []string, key string) str
 	if group.UnprovenOrigin() {
 		buffer.WriteString("   Origin: " + unprovenOriginNote + "\n")
 	}
+	if finding.Origin == FindingOriginExisting {
+		buffer.WriteString("   Origin: " + ExistingOriginNote + "\n")
+	}
 	if len(contributors) > 0 {
 		escaped := make([]string, 0, len(contributors))
 		for _, label := range contributors {
@@ -770,6 +779,9 @@ func RenderResultMarkdown(writer io.Writer, r Result, options RenderOptions) err
 	}
 	if report.SpecialistProfileID != "" {
 		fmt.Fprintf(&buffer, "\nSpecialist profile: %s\n", MarkdownCode(report.SpecialistProfileID))
+	}
+	if target := r.wire.ReviewTarget; target != nil {
+		fmt.Fprintf(&buffer, "\nCodebase review: %d file range%s reviewed as existing code\n", len(target.Files), plural(len(target.Files)))
 	}
 	buffer.WriteString(ReviewConfigMarkdown(r.wire.ReviewConfig))
 	if report.CheckRegressions != nil {

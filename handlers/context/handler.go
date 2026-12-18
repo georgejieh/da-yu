@@ -77,6 +77,9 @@ type Handler struct {
 	pathInstructions []review.PathInstruction
 	// learnings are bound by WithLearnings.
 	learnings []learning.Learning
+	// target and note are bound by WithReviewTarget.
+	target bool
+	note   string
 }
 
 func NewHandler(store artifact.Store, clock artifact.Clock, authorizer GenerationAuthorizer, sanitizer review.GenerationRequestSanitizer) (*Handler, error) {
@@ -155,6 +158,9 @@ func (h *Handler) deriveIdentity() string {
 	}
 	if h.learnings != nil {
 		identity = bindLearnings(identity, h.learnings)
+	}
+	if h.target {
+		identity = bindReviewTarget(identity, h.note)
 	}
 	if h.focus != nil {
 		return h.focus.bindIdentity(identity)
@@ -248,14 +254,14 @@ func (h *Handler) Validate() error {
 	if h.packetOnly {
 		legacy := h.identity == packetOnlyHandlerIdentity() && nilInterface(h.preparer)
 		journaled := h.identity == journaledPacketOnlyHandlerIdentity() && !nilInterface(h.preparer)
-		if (!legacy && !journaled) || !nilInterface(h.authorizer) || !nilInterface(h.sanitizer) || h.pipeline != nil || !h.specialist.IsZero() || !nilInterface(h.intent) || !nilInterface(h.index) || !h.checkRuns.IsZero() || h.focus != nil || !nilInterface(h.policy) || h.filters != nil {
+		if (!legacy && !journaled) || !nilInterface(h.authorizer) || !nilInterface(h.sanitizer) || h.pipeline != nil || !h.specialist.IsZero() || !nilInterface(h.intent) || !nilInterface(h.index) || !h.checkRuns.IsZero() || h.focus != nil || !nilInterface(h.policy) || h.filters != nil || h.target {
 			return ErrInvalidHandler
 		}
 		return nil
 	}
 	if h.pipeline != nil {
 		identity, err := h.pipeline.HandlerIdentity(controlplane.TaskAssembleContext)
-		if h.pipeline.Validate() != nil || err != nil || !validDigest(identity) || h.identity != identity || !nilInterface(h.authorizer) || !nilInterface(h.sanitizer) || !h.specialist.IsZero() || !nilInterface(h.intent) || !nilInterface(h.index) || !h.checkRuns.IsZero() || h.focus != nil || !nilInterface(h.policy) || h.filters != nil {
+		if h.pipeline.Validate() != nil || err != nil || !validDigest(identity) || h.identity != identity || !nilInterface(h.authorizer) || !nilInterface(h.sanitizer) || !h.specialist.IsZero() || !nilInterface(h.intent) || !nilInterface(h.index) || !h.checkRuns.IsZero() || h.focus != nil || !nilInterface(h.policy) || h.filters != nil || h.target {
 			return ErrInvalidHandler
 		}
 		return nil
@@ -269,7 +275,7 @@ func (h *Handler) Validate() error {
 	if nilInterface(h.sanitizer) || !validDigest(h.sanitizer.Identity()) || h.identity != h.deriveIdentity() {
 		return ErrInvalidHandler
 	}
-	if !h.specialist.IsZero() && h.specialist.Validate() != nil {
+	if !h.specialist.IsZero() && h.specialist.Validate() != nil || !h.validTarget() {
 		return ErrInvalidHandler
 	}
 	return nil
@@ -324,7 +330,11 @@ func deriveHandlerIdentity(authorizer, sanitizer string, specialist review.Conte
 }
 
 func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutionRequest) controlplane.TaskCompletion {
-	if nilInterface(ctx) || h.Validate() != nil || request.Validate() != nil || request.Task().Kind() != controlplane.TaskAssembleContext || request.Task().HandlerIdentity() != h.identity || request.Task().MaxAttempts() != 1 || !equalStrings(request.Task().Dependencies(), []string{"analysis", "memory"}) {
+	dependencies := []string{"analysis", "memory"}
+	if h != nil && h.target {
+		dependencies = []string{"target"}
+	}
+	if nilInterface(ctx) || h.Validate() != nil || request.Validate() != nil || request.Task().Kind() != controlplane.TaskAssembleContext || request.Task().HandlerIdentity() != h.identity || request.Task().MaxAttempts() != 1 || !equalStrings(request.Task().Dependencies(), dependencies) {
 		return failure(controlplane.RunFailureInvalidInput)
 	}
 	if ctx.Err() != nil {
@@ -441,7 +451,13 @@ func (h *Handler) Execute(ctx context.Context, request controlplane.TaskExecutio
 	if err != nil {
 		return failure(controlplane.RunFailureInternal)
 	}
-	inputArtifact, err := modelhandler.NewGenerationInputArtifact(input, contextArtifact, []string{analysisArtifact.Identity(), memoryArtifact.Identity(), request.Plan().PolicyIdentity(), h.authorizer.Identity()}, at)
+	upstream := []string{analysisArtifact.Identity(), memoryArtifact.Identity()}
+	if h.target {
+		// A target packet's provenance is the target result and the head
+		// snapshot it bound.
+		upstream = contextArtifact.Provenance()
+	}
+	inputArtifact, err := modelhandler.NewGenerationInputArtifact(input, contextArtifact, append(upstream, request.Plan().PolicyIdentity(), h.authorizer.Identity()), at)
 	if err != nil {
 		return failure(controlplane.RunFailureResourceLimit)
 	}
@@ -531,11 +547,17 @@ func (h *Handler) assembleAt(ctx context.Context, request controlplane.TaskExecu
 type contextPlanCache struct {
 	planned bool
 	plan    review.ContextPlan
+	// facts are the unit facts of a codebase review's plan.
+	facts   review.ReviewTargetFacts
 	failure controlplane.RunFailure
 	expires time.Time
 }
 
 func (h *Handler) assembleWithin(ctx context.Context, request controlplane.TaskExecutionRequest, readAt, createdAt time.Time, maxSourceBytes uint32, plans *contextPlanCache) (contextAssembly, provider.Request, *artifact.Artifact, controlplane.RunFailure) {
+	if h.target {
+		assembly, providerRequest, failureCode := h.assembleTarget(ctx, request, readAt, createdAt, maxSourceBytes, plans)
+		return assembly, providerRequest, nil, failureCode
+	}
 	analysisDependency, ok := request.DependencyOutput("analysis")
 	if !ok || !analysisDependency.Available() {
 		return contextAssembly{}, provider.Request{}, nil, controlplane.RunFailureInvalidInput

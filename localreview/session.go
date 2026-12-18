@@ -19,6 +19,7 @@ import (
 	modelhandler "github.com/georgejieh/da-yu/handlers/model"
 	publicationhandler "github.com/georgejieh/da-yu/handlers/publication"
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
+	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/learning"
@@ -200,11 +201,14 @@ type Session struct {
 	// discussing marks a finding discussion session, whose runs Discuss
 	// reads, and rechecking a recheck session, whose runs Recheck reads.
 	discussing, rechecking bool
+	// codebase marks a session of one unit of a codebase review
+	// (NewTargetSession).
+	codebase bool
 }
 
 // NewSession transfers root ownership only on success and never starts work.
 func NewSession(o SessionOptions) (*Session, error) {
-	return newSession(o, nil, review.ContextSpecialist{}, nil)
+	return newSession(o, nil, review.ContextSpecialist{}, nil, false)
 }
 
 // NewSpecialistSession is NewSession with one packaged specialist profile. Its
@@ -216,7 +220,7 @@ func NewSpecialistSession(o SessionOptions, specialist review.ContextSpecialist)
 	if specialist.IsZero() {
 		return nil, ErrInvalidSession
 	}
-	return newSession(o, nil, specialist, nil)
+	return newSession(o, nil, specialist, nil, false)
 }
 
 // discussionTurn is the saved finding and the discussion of a finding
@@ -241,7 +245,7 @@ func NewDiscussionSession(o SessionOptions, finding review.RecordedFinding, find
 	if discussion.IsZero() || len(finders) == 0 || o.CheckRuns != nil {
 		return nil, ErrInvalidSession
 	}
-	return newSession(o, nil, review.ContextSpecialist{}, &discussionTurn{finding: finding, finders: finders, discussion: discussion})
+	return newSession(o, nil, review.ContextSpecialist{}, &discussionTurn{finding: finding, finders: finders, discussion: discussion}, false)
 }
 
 // NewRecheckSession is NewSession for the recheck of saved findings after a
@@ -258,10 +262,13 @@ func NewRecheckSession(o SessionOptions, findings []review.RecordedFinding, find
 	if len(findings) == 0 || len(findings) > review.MaxRecordedCandidates || len(finders) == 0 || o.CheckRuns != nil {
 		return nil, ErrInvalidSession
 	}
-	return newSession(o, nil, review.ContextSpecialist{}, &discussionTurn{finders: finders, recheck: slices.Clone(findings)})
+	return newSession(o, nil, review.ContextSpecialist{}, &discussionTurn{finders: finders, recheck: slices.Clone(findings)}, false)
 }
 
-func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolicy, specialist review.ContextSpecialist, turn *discussionTurn) (*Session, error) {
+func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolicy, specialist review.ContextSpecialist, turn *discussionTurn, codebase bool) (*Session, error) {
+	if codebase && !validTargetOptions(o, investigationPolicy, turn) {
+		return nil, ErrInvalidSession
+	}
 	if o.RetainedMemoryInput != nil && (investigationPolicy != nil || o.Egress != EgressLocalOnly) {
 		return nil, ErrInvalidSession
 	}
@@ -545,7 +552,13 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 		// The finder and the verifier see the range's commit messages as
 		// untrusted stated intent, read from the same verified objects, and
 		// the reviewer's note and the linked issues read with them.
-		assembly, err = assembly.WithChangeIntent(commitIntentSource{objects: objects, repository: o.Repository, note: o.ReviewerNote, issues: readLinkedIssues(o.LinkedIssues), uncommitted: o.UncommittedHead})
+		if codebase {
+			// A codebase review has no commit range; the finder and the
+			// verifier see the reviewer's note alone.
+			assembly, err = assembly.WithReviewTarget(o.ReviewerNote)
+		} else {
+			assembly, err = assembly.WithChangeIntent(commitIntentSource{objects: objects, repository: o.Repository, note: o.ReviewerNote, issues: readLinkedIssues(o.LinkedIssues), uncommitted: o.UncommittedHead})
+		}
 		if err != nil {
 			return nil, ErrInvalidSession
 		}
@@ -667,13 +680,23 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 					customChecks = customChecks.WithAnswerRetry(retry)
 				}
 			}
-			readiness, err := publicationhandler.NewReadinessHandler(store, diagnosticStore, o.Clock, o.Policy.ReviewPolicyIdentity(), o.Policy.Publication(), publicationScanner)
-			if err != nil {
-				return nil, ErrInvalidSession
-			}
-			catalog, err = runtimecatalog.NewPipelineCatalog(controlplane.ReviewRunLocal, []controlplane.TaskHandler{sourceHandler, change, analysis, memory, assembly, generation, verification, readiness})
-			if err != nil {
-				return nil, ErrInvalidSession
+			if codebase {
+				target, err := targethandler.NewHandler(store, o.Clock)
+				if err != nil {
+					return nil, ErrInvalidSession
+				}
+				if catalog, err = runtimecatalog.NewPipelineCatalog(controlplane.ReviewRunLocal, []controlplane.TaskHandler{sourceHandler, target, assembly, generation, verification}); err != nil {
+					return nil, ErrInvalidSession
+				}
+			} else {
+				readiness, err := publicationhandler.NewReadinessHandler(store, diagnosticStore, o.Clock, o.Policy.ReviewPolicyIdentity(), o.Policy.Publication(), publicationScanner)
+				if err != nil {
+					return nil, ErrInvalidSession
+				}
+				catalog, err = runtimecatalog.NewPipelineCatalog(controlplane.ReviewRunLocal, []controlplane.TaskHandler{sourceHandler, change, analysis, memory, assembly, generation, verification, readiness})
+				if err != nil {
+					return nil, ErrInvalidSession
+				}
 			}
 		}
 	}
@@ -692,7 +715,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	}
 	// This nonce binds a live opened root capability, not a pathname or Git origin.
 	rootID := digest("da-yu/local-root-session/v1:" + hex.EncodeToString(nonce))
-	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil}
+	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil, codebase: codebase}
 	if investigationPolicy != nil {
 		profile, err := runtimecatalog.NewInvestigationProfileFromRuntimePolicy(o.Policy, o.Inventory, *investigationPolicy, dispatchers.Identity())
 		if err != nil {
@@ -727,7 +750,7 @@ func (s *Session) RenewalInterval() time.Duration {
 	return s.options.RenewalInterval
 }
 func (s *Session) Prepare(ctx context.Context, scope audit.ReviewScope, hostID string, base, head evidence.RevisionIdentity) (runtimecatalog.PreparedReviewRun, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil {
+	if s == nil || ctx == nil || ctx.Err() != nil || s.codebase {
 		return runtimecatalog.PreparedReviewRun{}, ErrInvalidSession
 	}
 	s.mu.Lock()

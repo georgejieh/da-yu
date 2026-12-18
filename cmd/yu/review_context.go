@@ -182,6 +182,57 @@ func (c *reviewIndexContext) planWithCodebase(ctx context.Context, paths []strin
 	return plan, nil
 }
 
+// TargetContextPlan plans the context of one unit of a codebase review of
+// the prepared head, files being its ranges, and returns the unit's facts
+// from the head map; the overview is the head's. Each range is planned as a
+// change to those head lines, with no base. A head the build did not reach,
+// or a plan that ran out of time, is over budget; facts the map could not
+// give are left at the files alone.
+func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.RepositoryIdentity, head evidence.RevisionIdentity, files []review.ReviewTargetFile) (review.ContextPlan, review.ReviewTargetFacts, error) {
+	facts := review.ReviewTargetFacts{Files: slices.Clone(files)}
+	if head != c.head || c.base != c.head {
+		return review.ContextPlan{}, facts, errors.New("the review target is not the prepared one")
+	}
+	bounded, cancel := review.WithContextPlanDeadline(ctx)
+	defer cancel()
+	headGraph, err := c.session.index.Load(bounded, c.session.algorithm, head.Digest())
+	if errors.Is(err, repoindex.ErrNotIndexed) || err != nil && review.ContextPlanAbandoned(ctx, bounded) {
+		return review.UnavailableContextPlan(review.ContextIndexOverBudget), facts, nil
+	}
+	if err != nil {
+		return review.ContextPlan{}, facts, err
+	}
+	var changes []repoindex.Change
+	for _, file := range files {
+		line := repoindex.LineRange{Start: file.StartLine, End: file.EndLine}
+		if i := len(changes) - 1; i >= 0 && changes[i].Path == file.Path {
+			changes[i].HeadLines = append(changes[i].HeadLines, line)
+			continue
+		}
+		changes = append(changes, repoindex.Change{Path: file.Path, HeadLines: []repoindex.LineRange{line}})
+	}
+	plan, err := reviewcontext.Plan(bounded, headGraph, nil, changes, reviewcontext.DefaultLimits())
+	if review.ContextPlanAbandoned(ctx, bounded) {
+		return review.UnavailableContextPlan(review.ContextIndexOverBudget), facts, nil
+	}
+	if err != nil {
+		return review.ContextPlan{}, facts, err
+	}
+	plan.Complete = plan.Complete && c.state == review.ContextIndexUsed
+	bounded, cancelFacts := review.WithContextPlanDeadline(ctx)
+	defer cancelFacts()
+	headMap, err := reviewCommitMap(bounded, c.session, headGraph)
+	if err != nil || bounded.Err() != nil {
+		return plan, facts, nil
+	}
+	plan.Codebase = reviewcontext.Codebase(headMap, headMap, repoarch.GraphInput(headGraph, nil), nil)
+	if bounded.Err() != nil {
+		plan.Codebase = nil
+		return plan, facts, nil
+	}
+	return plan, reviewcontext.TargetFacts(headMap, files), nil
+}
+
 // loadedIndex is what a plan was made from.
 type loadedIndex struct {
 	base, head *repoindex.Graph
