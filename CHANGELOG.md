@@ -418,6 +418,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- A review no longer ends as `incomplete`, with one source counted as omitted, only because a
+  changed file is not Go (it has no semantic analysis), or because the change deletes lines or
+  removes a file. A file whose changed text was sent counts as covered, so such a review becomes
+  the branch's last review and `yu review --since-last` continues from it, and under
+  `--exit-code-policy strict` it exits `0` when nothing is found. Text that was not sent still
+  counts as omitted.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
