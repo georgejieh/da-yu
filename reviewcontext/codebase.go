@@ -32,27 +32,8 @@ const maxTouchedFeatures = 64
 func Codebase(base, head repoarch.Map, headInput repoarch.Input, changes []repoindex.Change) *review.CodebaseFacts {
 	facts := &review.CodebaseFacts{BaseCommit: base.Commit, Complete: base.Complete, Incomplete: slices.Clone(base.Incomplete), Rules: slices.Clone(base.Rules),
 		Change: review.CodebaseChange{Complete: head.Complete}}
-	owners := map[string]int{}
-	for _, rule := range base.Owners.Rules {
-		for _, owner := range rule.Owners {
-			owners[owner.Untrusted()] = 0
-		}
-	}
-	for name := range owners {
-		facts.Owners = append(facts.Owners, name)
-	}
-	slices.Sort(facts.Owners)
-	for i, name := range facts.Owners {
-		owners[name] = i
-	}
-	ownerIndexes := func(values []syntaxanalysis.Text) []int {
-		var out []int
-		for _, v := range values {
-			out = append(out, owners[v.Untrusted()])
-		}
-		slices.Sort(out)
-		return slices.Compact(out)
-	}
+	var ownerIndexes func([]syntaxanalysis.Text) []int
+	facts.Owners, ownerIndexes = mapOwners(base)
 	modules := map[string]int{}
 	for i, m := range base.Modules {
 		modules[m.Root] = i
@@ -113,4 +94,31 @@ func Codebase(base, head repoarch.Map, headInput repoarch.Input, changes []repoi
 	facts.Change.FeaturesIncomplete = slices.Compact(reasons)
 	facts.Change.Complete = facts.Change.Complete && len(facts.Change.FeaturesIncomplete) == 0
 	return facts
+}
+
+// mapOwners returns the CODEOWNERS owner names of m, sorted, and the owner
+// indexes of a set of owners in that list.
+func mapOwners(m repoarch.Map) ([]string, func([]syntaxanalysis.Text) []int) {
+	owners := map[string]int{}
+	for _, rule := range m.Owners.Rules {
+		for _, owner := range rule.Owners {
+			owners[owner.Untrusted()] = 0
+		}
+	}
+	var names []string
+	for name := range owners {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for i, name := range names {
+		owners[name] = i
+	}
+	return names, func(values []syntaxanalysis.Text) []int {
+		var out []int
+		for _, v := range values {
+			out = append(out, owners[v.Untrusted()])
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
 }

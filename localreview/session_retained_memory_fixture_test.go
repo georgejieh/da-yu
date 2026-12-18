@@ -146,6 +146,13 @@ type rmModelEndpoint struct {
 	customChecks func(rmModelPacket) []any
 }
 
+// rmSummaryAnswer answers a codebase_summary request: one statement citing
+// the first module and the first two lines of a.go.
+const rmSummaryAnswer = `{"contract":"da-yu/codebase-summary","schema_version":1,"sections":[` +
+	`{"id":"overview","statements":[{"text":"Package p divides by its argument.","cites":[{"fact":"m1"},{"path":"a.go","start_line":1,"end_line":2}]}]},` +
+	`{"id":"architecture","statements":[]},{"id":"data_flows","statements":[]},{"id":"domain_terms","statements":[]},` +
+	`{"id":"conventions","statements":[]},{"id":"constraints","statements":[]},{"id":"testing_and_build","statements":[]}]}`
+
 func (m *rmModelEndpoint) snapshot() (int, []rmModelCapture) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -204,7 +211,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 	request, requestErr := provider.NewRequest(provider.CapabilityReviewV1, "application/json", payload)
 	decodeErr := json.Unmarshal(payload, &packet)
 	contextVersion := 20
-	if packet.Task == "candidate_generation" {
+	if packet.Task == "candidate_generation" || packet.Task == "codebase_summary" {
 		contextVersion = 19
 	}
 	if decodeErr != nil || requestErr != nil || packet.Version != contextVersion {
@@ -212,7 +219,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
-	if packet.Task == "candidate_generation" {
+	if packet.Task == "candidate_generation" || packet.Task == "codebase_summary" {
 		err = review.ValidateCandidateModelRequest(request, packet.Scope)
 	} else if packet.Task == "candidate_verification" || packet.Task == "finding_discussion" || packet.Task == "check_authoring" || packet.Task == "custom_checks" {
 		err = review.ValidateVerificationModelRequest(request, packet.Scope)
@@ -234,6 +241,13 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 			m.cancelOnce.Do(func() { close(m.canceled) })
 		case <-m.stop:
 		}
+		return
+	}
+	if packet.Task == "codebase_summary" {
+		if m.model != "model-a" {
+			t.Error("the codebase summary did not use the finder's route")
+		}
+		m.respond(t, w, json.RawMessage(rmSummaryAnswer))
 		return
 	}
 	// A check authoring request is answered with a test file; check_invalid

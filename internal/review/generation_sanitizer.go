@@ -123,7 +123,7 @@ func (value *FixedGenerationRequestSanitizer) SanitizeGeneration(ctx context.Con
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailurePolicy)
 	}
 	document, err := parseSanitizableRequest(raw, reviewScopeIdentity)
-	if err != nil || document.generation == nil || document.set() != 1 {
+	if err != nil || document.generation == nil && document.summary == nil || document.set() != 1 {
 		return SanitizedModelRequest{}, SanitizedEgressReceipt{}, sanitizationError(secretscan.FailurePolicy)
 	}
 	if !sanitizableFieldBounds(document) {

@@ -28,12 +28,24 @@ func (value CleanVerificationSanitizer) SanitizeVerification(_ context.Context, 
 func (CleanGenerationSanitizer) PublicationContentScanner() review.PublicationContentScanner {
 	return NewCleanPublicationScanner()
 }
+
+// AnswerSecretScanner returns the answer scanner that finds no secret.
+func (CleanGenerationSanitizer) AnswerSecretScanner() review.AnswerSecretScanner {
+	return CleanAnswerScanner{}
+}
 func (CleanGenerationSanitizer) Identity() string { return strings.Repeat("8", 64) }
 func (CleanGenerationSanitizer) ExpectedBinaryDigests() review.ScannerBinaryDigests {
 	return review.ScannerBinaryDigests{HelperSHA256: strings.Repeat("b", 64)}
 }
 func (value CleanGenerationSanitizer) SanitizeGeneration(_ context.Context, raw provider.Request, scopeIdentity string, _ review.SanitizationFiles) (review.SanitizedModelRequest, review.SanitizedEgressReceipt, error) {
 	return cleanSanitizedRequest(raw, scopeIdentity, value.ExpectedBinaryDigests())
+}
+
+// CleanAnswerScanner is the answer scanner that finds no secret.
+type CleanAnswerScanner struct{}
+
+func (CleanAnswerScanner) FindSecrets(_ context.Context, texts []string) ([]bool, error) {
+	return make([]bool, len(texts)), nil
 }
 
 // FileCheckingGenerationSanitizer and FileCheckingVerificationSanitizer are
@@ -100,6 +112,10 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 	}
 	type memoryWire struct {
 		Items []item `json:"items"`
+	}
+	type pathText struct {
+		Path string `json:"path"`
+		Text string `json:"text"`
 	}
 	var wire struct {
 		Sources []struct {
@@ -209,6 +225,57 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 			Name string `json:"name"`
 			Text string `json:"text"`
 		} `json:"checks"`
+		Facts *struct {
+			Modules []struct {
+				Root string `json:"root"`
+			} `json:"modules"`
+			Owners []struct {
+				Name string `json:"name"`
+			} `json:"owners"`
+			Boundaries []struct {
+				Path   string `json:"path"`
+				Import string `json:"import"`
+			} `json:"boundaries"`
+			Areas []struct {
+				Path string `json:"path"`
+			} `json:"areas"`
+			Features []struct {
+				Path string `json:"path"`
+				Name string `json:"name"`
+			} `json:"features"`
+			PublicAPI []struct {
+				Name string `json:"name"`
+				Path string `json:"path"`
+			} `json:"public_api"`
+			Conventions []struct {
+				Value string `json:"value"`
+				Path  string `json:"path"`
+			} `json:"conventions"`
+		} `json:"facts"`
+		Signatures []pathText `json:"signatures"`
+		Documents  struct {
+			Headings []pathText `json:"headings"`
+			Excerpts []pathText `json:"excerpts"`
+		} `json:"documents"`
+		EntryPoints []pathText `json:"entry_points"`
+		Summaries   []struct {
+			Sections []struct {
+				Statements []struct {
+					Text  string `json:"text"`
+					Cites []struct {
+						Path string `json:"path"`
+					} `json:"cites"`
+				} `json:"statements"`
+			} `json:"sections"`
+		} `json:"summaries"`
+		Steering *struct {
+			File *struct {
+				Text string `json:"text"`
+			} `json:"file"`
+			Note *struct {
+				Text string `json:"text"`
+			} `json:"note"`
+		} `json:"steering"`
 	}
 	if err := json.Unmarshal(raw.Payload(), &wire); err != nil {
 		return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, err
@@ -348,6 +415,63 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 	for _, check := range wire.Checks {
 		appendField(review.FieldRoleCustomCheckText, check.Name)
 		appendField(review.FieldRoleCustomCheckText, check.Text)
+	}
+	if facts := wire.Facts; facts != nil {
+		for _, module := range facts.Modules {
+			appendField(review.FieldRoleCodebaseText, module.Root)
+		}
+		for _, owner := range facts.Owners {
+			appendField(review.FieldRoleCodebaseText, owner.Name)
+		}
+		for _, boundary := range facts.Boundaries {
+			if boundary.Path != "" {
+				appendField(review.FieldRoleCodebaseText, boundary.Path)
+				appendField(review.FieldRoleCodebaseText, boundary.Import)
+			}
+		}
+		for _, area := range facts.Areas {
+			appendField(review.FieldRoleCodebaseText, area.Path)
+		}
+		for _, feature := range facts.Features {
+			appendField(review.FieldRoleCodebaseText, feature.Path)
+			if feature.Name != "" {
+				appendField(review.FieldRoleCodebaseText, feature.Name)
+			}
+		}
+		for _, symbol := range facts.PublicAPI {
+			appendField(review.FieldRoleCodebaseText, symbol.Name)
+			appendField(review.FieldRoleCodebaseText, symbol.Path)
+		}
+		for _, convention := range facts.Conventions {
+			appendField(review.FieldRoleCodebaseText, convention.Value)
+			if convention.Path != "" {
+				appendField(review.FieldRoleCodebaseText, convention.Path)
+			}
+		}
+	}
+	for _, line := range slices.Concat(wire.Signatures, wire.Documents.Headings, wire.Documents.Excerpts, wire.EntryPoints) {
+		appendField(review.FieldRoleSourcePath, line.Path)
+		appendField(review.FieldRoleSourceContent, line.Text)
+	}
+	for _, summary := range wire.Summaries {
+		for _, section := range summary.Sections {
+			for _, statement := range section.Statements {
+				appendField(review.FieldRoleCodebaseSummaryText, statement.Text)
+				for _, cite := range statement.Cites {
+					if cite.Path != "" {
+						appendField(review.FieldRoleSourcePath, cite.Path)
+					}
+				}
+			}
+		}
+	}
+	if steering := wire.Steering; steering != nil {
+		if steering.File != nil {
+			appendField(review.FieldRoleSourceContent, steering.File.Text)
+		}
+		if steering.Note != nil {
+			appendField(review.FieldRoleStatedIntentText, steering.Note.Text)
+		}
 	}
 	inner, err := provider.NewRequest(raw.Capability(), raw.MediaType(), raw.Payload())
 	if err != nil {

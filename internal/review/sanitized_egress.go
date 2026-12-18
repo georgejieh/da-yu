@@ -65,6 +65,9 @@ const (
 	// FieldRoleCustomCheckText is the name or the text of one check of a
 	// custom checks request (verification version 19).
 	FieldRoleCustomCheckText FieldRole = "custom_check_text"
+	// FieldRoleCodebaseSummaryText is the text of one statement of a module
+	// summary that a codebase summary merge request carries.
+	FieldRoleCodebaseSummaryText FieldRole = "codebase_summary_text"
 )
 
 func (role FieldRole) valid() bool {
@@ -73,7 +76,7 @@ func (role FieldRole) valid() bool {
 		FieldRoleMemoryPath, FieldRoleMemorySymbol, FieldRoleMemoryText,
 		FieldRoleCandidateTitle, FieldRoleCandidateClaim, FieldRoleCandidatePath,
 		FieldRoleStatedIntentText, FieldRoleCheckRunText, FieldRoleDiscussionText, FieldRoleCodebaseText, FieldRolePathInstructionText, FieldRoleLearningText,
-		FieldRoleCustomCheckText:
+		FieldRoleCustomCheckText, FieldRoleCodebaseSummaryText:
 		return true
 	default:
 		return false
