@@ -83,20 +83,28 @@ const (
 	MaxSummarySteeringBytes   = 8 << 10
 	maxSummaryPayloadBytes    = 2 << 20
 
-	// The bounds of an answer, which keep it within a 4096-token output
-	// allowance.
+	// The bounds of an answer.
 	MaxSummaryStatements        = 24
 	MaxSummarySectionStatements = 6
 	MaxSummaryStatementRunes    = 240
 	MaxSummaryCitations         = 4
-	maxSummaryAnswerBytes       = 12 << 10
 	maxSummaryFactIDBytes       = 16
+	// maxSummaryAnswerBytes holds an answer at every other bound with each
+	// rune of a statement written as an escaped surrogate pair, each path
+	// byte as at most three escaped bytes, and room for indentation.
+	maxSummaryCiteBytes      = 3*maxCodebasePathBytes + 128
+	maxSummaryStatementBytes = 12*MaxSummaryStatementRunes + MaxSummaryCitations*maxSummaryCiteBytes + 256
+	maxSummaryAnswerBytes    = MaxSummaryStatements*maxSummaryStatementBytes + 4<<10
 
 	// maxSummaryFields and maxSummaryMergeFields are the most fields the
 	// secret scan reads in a whole or module request and in a merge request.
 	maxSummaryFields      = MaxSummaryModules + MaxSummaryOwners + 2*MaxSummaryBoundaries + MaxSummaryAreas + 2*MaxSummaryFeatures + 2*MaxSummaryPublicAPI + 2*MaxSummaryConventions + 2*(MaxSummarySignatures+MaxSummaryHeadings+MaxSummaryExcerpts+MaxSummaryEntryPoints) + 2
 	maxSummaryMergeFields = MaxSummaryModules + MaxSummaryMergeStatements + MaxSummaryMergePaths + 2
 )
+
+// SummarySteeringPath is the steering file of a codebase summary, which the
+// secret scan reads around the text a request sends of it.
+const SummarySteeringPath = ".da-yu/codebase.md"
 
 // The kinds of input a secret can be found in, as SecretFieldKinds names
 // them.

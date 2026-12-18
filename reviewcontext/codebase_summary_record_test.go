@@ -26,9 +26,11 @@ func TestSummaryRecordDigests(t *testing.T) {
 	if first != second || len(first) != 64 || factsDigest == swappedDigest {
 		t.Fatalf("modules %s %s, facts %s %s", first, second, factsDigest, swappedDigest)
 	}
+	const emptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 	absent := SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md"}, {Path: ".da-yu/ignore"}})
-	empty := SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md", Found: true}, {Path: ".da-yu/ignore"}})
-	if absent == empty || absent != SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md"}, {Path: ".da-yu/ignore"}}) {
+	empty := SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md", Blob: emptyBlob}, {Path: ".da-yu/ignore"}})
+	ignore := SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md"}, {Path: ".da-yu/ignore", Blob: emptyBlob}})
+	if absent == empty || absent == ignore || empty == ignore || absent != SteeringDigest([]SteeringFile{{Path: ".da-yu/codebase.md"}, {Path: ".da-yu/ignore"}}) {
 		t.Fatal("an empty steering file has the digest of none")
 	}
 }

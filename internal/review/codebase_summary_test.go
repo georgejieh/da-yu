@@ -277,7 +277,9 @@ func TestCodebaseSummaryTextIsSecretScannedBeforeEgress(t *testing.T) {
 		"convention path":  {SummaryInputFacts, func(in *CodebaseSummaryInput) { in.Facts.Conventions[0].Path = "lib/" + secret + ".go" }},
 		"signature path":   {SummaryInputSignatures, func(in *CodebaseSummaryInput) { in.Signatures[0].Path = "lib/" + secret + ".go" }},
 		"signature text":   {SummaryInputSignatures, func(in *CodebaseSummaryInput) { in.Signatures[0].Text = "const key = \"" + secret + "\"" }},
-		"heading":          {SummaryInputDocuments, func(in *CodebaseSummaryInput) { in.Headings[0].Text = "# " + secret }},
+		"heading": {SummaryInputDocuments, func(in *CodebaseSummaryInput) {
+			in.Headings[0] = CodebaseSummaryLine{Path: "docs/guide.md", Line: 1, Text: "# " + secret}
+		}},
 		"intent excerpt":   {SummaryInputDocuments, func(in *CodebaseSummaryInput) { in.Excerpts[0].Text = "# Calc\n\nkey " + secret + "\n" }},
 		"entry point":      {SummaryInputEntryPoints, func(in *CodebaseSummaryInput) { in.EntryPoints[0].Text = "package main\n\n// " + secret + "\n" }},
 		"steering file":    {SummaryInputSteering, func(in *CodebaseSummaryInput) { in.SteeringFile = "Use " + secret + ".\n" }},
@@ -298,7 +300,7 @@ func TestCodebaseSummaryTextIsSecretScannedBeforeEgress(t *testing.T) {
 			if len(found) != 1 {
 				t.Fatalf("the secret was found in %v", found)
 			}
-			sanitized, receipt, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, summaryScope, nil)
+			sanitized, receipt, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, summaryScope, summaryTestFiles(t, input))
 			if err != nil {
 				t.Fatalf("sanitize: %v", err)
 			}
@@ -312,6 +314,91 @@ func TestCodebaseSummaryTextIsSecretScannedBeforeEgress(t *testing.T) {
 			refusal := NewCodebaseSummarySecretError(request.SecretFieldKinds(receipt))
 			if !errors.Is(refusal, ErrCodebaseSummarySecret) || !strings.Contains(refusal.Error(), c.kind) || !strings.Contains(refusal.Error(), "nothing was sent") || !slices.Equal(CodebaseSummarySecretKinds(refusal), []string{c.kind}) {
 				t.Fatalf("refusal=%v", refusal)
+			}
+		})
+	}
+}
+
+// summaryTestFiles holds the head files a summary request of input sends
+// text from: each text at its lines, blank lines elsewhere, and the steering
+// file as it is sent.
+func summaryTestFiles(t *testing.T, input CodebaseSummaryInput) testFiles {
+	t.Helper()
+	lines := map[string][]string{}
+	place := func(path string, start int, text string) {
+		file := lines[path]
+		for index, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			at := start - 1 + index
+			for len(file) <= at {
+				file = append(file, "")
+			}
+			switch {
+			case line == "":
+			case file[at] == "":
+				file[at] = line
+			case file[at] != line:
+				t.Fatalf("two texts at %s:%d", path, at+1)
+			}
+		}
+		lines[path] = file
+	}
+	for _, line := range slices.Concat(input.Signatures, input.Headings) {
+		place(line.Path, line.Line, line.Text)
+	}
+	for _, excerpt := range slices.Concat(input.Excerpts, input.EntryPoints) {
+		place(excerpt.Path, excerpt.StartLine, excerpt.Text)
+	}
+	files := testFiles{LineSideHead: {}}
+	for path, file := range lines {
+		files[LineSideHead][path] = strings.Join(file, "\n") + "\n"
+	}
+	if input.SteeringFile != "" {
+		files[LineSideHead][SummarySteeringPath] = input.SteeringFile
+	}
+	return files
+}
+
+// A key that an excerpt, an entry point or the steering file shows only the
+// start of is found in the file the text comes from, and the request is
+// refused; without its files a request that sends file text is refused.
+func TestCodebaseSummaryTextIsScannedWithItsFile(t *testing.T) {
+	bodyLine := strings.SplitAfter(removedKeyBody, "\n")[0]
+	cut := removedKeyHeader + bodyLine
+	key := removedKeyHeader + removedKeyBody + removedKeyFooter
+	for name, c := range map[string]struct {
+		kind, path, file string
+		mutate           func(*CodebaseSummaryInput)
+	}{
+		"entry point": {SummaryInputEntryPoints, "app/main.go", "package main\n\n// key\n" + key, func(in *CodebaseSummaryInput) {
+			in.EntryPoints[0].Text = "package main\n\n// key\n" + cut
+			in.EntryPoints[0].EndLine = 5
+		}},
+		"document excerpt": {SummaryInputDocuments, "README.md", "# Calc\n\n" + key, func(in *CodebaseSummaryInput) {
+			in.Excerpts[0].Text = "# Calc\n\n" + cut
+			in.Excerpts[0].EndLine = 4
+		}},
+		"steering file": {SummaryInputSteering, SummarySteeringPath, "  Notes.\n" + key, func(in *CodebaseSummaryInput) { in.SteeringFile = "Notes.\n" + cut }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := summaryFixture()
+			c.mutate(&input)
+			request := mustSummaryRequest(t, input)
+			raw := mustProviderRequest(t, request)
+			if removedKeyPattern.Match(raw.Payload()) {
+				t.Fatal("the request shows the whole key")
+			}
+			files := summaryTestFiles(t, input)
+			files[LineSideHead][c.path] = c.file
+			client := scanningClientFixture{pattern: removedKeyPattern}
+			_, receipt, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, summaryScope, files)
+			if err != nil {
+				t.Fatalf("sanitize: %v", err)
+			}
+			if kinds := request.SecretFieldKinds(receipt); !slices.Equal(kinds, []string{c.kind}) {
+				t.Fatalf("secret kinds=%q", kinds)
+			}
+			if _, _, err := newFixedGenerationRequestSanitizer(client).SanitizeGeneration(context.Background(), raw, summaryScope, nil); err == nil {
+				t.Fatal("a request was sanitized without its files")
 			}
 		})
 	}
@@ -374,6 +461,62 @@ func TestCodebaseSummaryCitationsAreChecked(t *testing.T) {
 	}
 	if _, err := ParseCodebaseSummaryAnswer(stoppedResponse(t, provider.ResponsePartStructuredData, answer), request, nil); !errors.Is(err, ErrInvalidCodebaseSummary) {
 		t.Fatalf("no line counts: %v", err)
+	}
+}
+
+// An answer at every bound of the contract, in three-byte characters with
+// paths of the most bytes, is read; its citations of files the request does
+// not name are dropped.
+func TestCodebaseSummaryAnswerAtItsBoundsIsRead(t *testing.T) {
+	request := mustSummaryRequest(t, summaryFixture())
+	path := strings.Repeat("語", maxCodebasePathBytes/3) + strings.Repeat("a", maxCodebasePathBytes%3)
+	cite := `{"path":"` + path + `","start_line":1,"end_line":1}`
+	statement := `{"text":"` + strings.Repeat("語", MaxSummaryStatementRunes) + `","cites":[` + strings.TrimSuffix(strings.Repeat(cite+",", MaxSummaryCitations), ",") + `]}`
+	sections := map[string]string{}
+	for _, id := range codebaseSummarySections[:MaxSummaryStatements/MaxSummarySectionStatements] {
+		sections[id] = strings.TrimSuffix(strings.Repeat(statement+",", MaxSummarySectionStatements), ",")
+	}
+	answer := summaryDocument(sections)
+	summary, err := ParseCodebaseSummaryAnswer(stoppedResponse(t, provider.ResponsePartStructuredData, answer), request, fixtureLineCounts)
+	if err != nil || summary.DroppedStatements != MaxSummaryStatements || len(answer) > maxSummaryAnswerBytes {
+		t.Fatalf("%d bytes: dropped %d: %v", len(answer), summary.DroppedStatements, err)
+	}
+}
+
+// A module summary in a merge request keeps its module and its citations
+// when an earlier module is not listed and another earlier one has no part:
+// the part and its module citation name the module's ID in the merge
+// request, and an answer citing that ID and the part's file resolves to the
+// module and the file.
+func TestCodebaseSummaryMergeMapsModulesPastSkippedOnes(t *testing.T) {
+	statement := CodebaseSummaryStatement{Text: "Lib parses text.", Cites: []CodebaseSummaryCitation{{Kind: SummaryCiteFile, Path: "lib/parse.go", StartLine: 1, EndLine: 2}, {Kind: SummaryCiteModule, Label: "lib"}}}
+	request := mustSummaryRequest(t, CodebaseSummaryInput{
+		Scope: CodebaseSummaryMerge,
+		Facts: CodebaseSummaryFacts{Commit: strings.Repeat("c", 40), Complete: true, Modules: []CodebaseModule{
+			{Root: "old", Languages: []string{"klingon"}, Files: 1}, {Root: "app", Languages: []string{"go"}, Files: 4}, {Root: "lib", Languages: []string{"go"}, Files: 2},
+		}},
+		Parts: []CodebaseSummaryPart{{Module: 2, Summary: CodebaseSummary{Sections: []CodebaseSummarySection{{ID: "architecture", Statements: []CodebaseSummaryStatement{statement}}}}}},
+	})
+	wire, err := request.wire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Facts.Modules) != 2 || wire.Facts.Modules[1].Root != "lib" || len(wire.Summaries) != 1 || wire.Summaries[0].Module != wire.Facts.Modules[1].ID {
+		t.Fatalf("modules %+v, parts %+v", wire.Facts.Modules, wire.Summaries)
+	}
+	lib := wire.Facts.Modules[1].ID
+	want := []summaryCitationWire{{Path: "lib/parse.go", StartLine: 1, EndLine: 2}, {Fact: lib}}
+	if cites := wire.Summaries[0].Sections[1].Statements[0].Cites; !reflect.DeepEqual(cites, want) {
+		t.Fatalf("part cites %+v, want %+v", cites, want)
+	}
+	answer := summaryDocument(map[string]string{"architecture": `{"text":"Lib parses the text app reads.","cites":[{"fact":"` + lib + `"},{"path":"lib/parse.go","start_line":1,"end_line":2}]}`})
+	summary, err := ParseCodebaseSummaryAnswer(stoppedResponse(t, provider.ResponsePartStructuredData, answer), request, fixtureLineCounts)
+	if err != nil || summary.DroppedCitations != 0 || len(summary.Sections[1].Statements) != 1 {
+		t.Fatalf("summary %+v: %v", summary, err)
+	}
+	cites := summary.Sections[1].Statements[0].Cites
+	if len(cites) != 2 || cites[0].Kind != SummaryCiteModule || cites[0].Label != "lib" || cites[1].Kind != SummaryCiteFile || cites[1].Path != "lib/parse.go" || cites[1].EndLine != 2 {
+		t.Fatalf("merged cites %+v", cites)
 	}
 }
 

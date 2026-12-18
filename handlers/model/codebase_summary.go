@@ -22,6 +22,9 @@ var (
 	ErrCodebaseSummaryRefused = errors.New("codebase summary request was refused")
 	// ErrCodebaseSummaryNotAnswered is a request sent whose route failed.
 	ErrCodebaseSummaryNotAnswered = errors.New("codebase summary request was not answered")
+	// ErrCodebaseSummaryAnswerUnchecked is an answer that came back but whose
+	// statements the answer scan could not check.
+	ErrCodebaseSummaryAnswerUnchecked = errors.New("codebase summary answer could not be checked")
 )
 
 // CodebaseSummaryAuthorizer selects the finder route of a codebase summary
@@ -76,12 +79,13 @@ func (w *CodebaseSummaryWriter) WithAnswerRetry(gate AnswerRetryGate) *CodebaseS
 // Write sends request in scope and returns its checked summary, with the
 // statements the answer scan finds a secret in dropped, and the route that
 // answered. retryDelayMilliseconds is the rate-limit retry delay; lines
-// gives the line counts the citations are checked against. A request the
+// gives the line counts the citations are checked against, and files the
+// files the secret scan reads around the file text it sends. A request the
 // secret scan finds a secret in is neither stored nor sent, and its error
 // names the kinds of input that held one (see review.CodebaseSummarySecretKinds).
 // An answer that is not a valid summary is sent once more with an answer
 // retry gate, and its error is returned when the last answer is not valid.
-func (w *CodebaseSummaryWriter) Write(ctx context.Context, scope audit.ReviewScope, retryDelayMilliseconds uint32, request review.CodebaseSummaryRequest, lines review.CodebaseSummaryLines) (review.CodebaseSummary, gateway.RecordedRoute, error) {
+func (w *CodebaseSummaryWriter) Write(ctx context.Context, scope audit.ReviewScope, retryDelayMilliseconds uint32, request review.CodebaseSummaryRequest, lines review.CodebaseSummaryLines, files review.SanitizationFiles) (review.CodebaseSummary, gateway.RecordedRoute, error) {
 	if w == nil || nilInterface(ctx) || scope.Validate() != nil || request.Validate() != nil || request.ReviewScopeIdentity() != scope.Identity() || lines == nil {
 		return review.CodebaseSummary{}, gateway.RecordedRoute{}, ErrInvalidCodebaseSummaryWriter
 	}
@@ -97,7 +101,7 @@ func (w *CodebaseSummaryWriter) Write(ctx context.Context, scope audit.ReviewSco
 	if err != nil {
 		return review.CodebaseSummary{}, gateway.RecordedRoute{}, ErrInvalidCodebaseSummaryWriter
 	}
-	sanitized, receipt, err := w.sanitizer.SanitizeGeneration(ctx, raw, scope.Identity(), nil)
+	sanitized, receipt, err := w.sanitizer.SanitizeGeneration(ctx, raw, scope.Identity(), files)
 	if err != nil {
 		return review.CodebaseSummary{}, gateway.RecordedRoute{}, fmt.Errorf("%w: %w", ErrCodebaseSummaryRefused, err)
 	}
@@ -149,7 +153,7 @@ func (w *CodebaseSummaryWriter) Write(ctx context.Context, scope audit.ReviewSco
 				route := gateway.RecordedRoute{RecordIdentity: attempt.authorization.RouteRecordIdentity(), Route: attempt.authorization.RouteReference()}
 				checked, err := review.DropSecretStatements(ctx, w.answers, summary)
 				if err != nil {
-					return review.CodebaseSummary{}, route, err
+					return review.CodebaseSummary{}, route, fmt.Errorf("%w: %w", ErrCodebaseSummaryAnswerUnchecked, err)
 				}
 				return checked, route, nil
 			}

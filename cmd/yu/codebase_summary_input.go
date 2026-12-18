@@ -44,20 +44,50 @@ var errSummaryDoesNotFit = errors.New("the facts alone do not fit the smallest f
 
 // summaryFiles reads the files of a commit a summary sends or cites, once
 // each: a regular file of at most maxSummaryFileBytes with no NUL byte.
+// excluded holds the files the map leaves out as ignored, generated or
+// vendored, and steering is the steering file as read from the commit.
 type summaryFiles struct {
 	ctx      context.Context
 	session  *indexSession
 	graph    *repoindex.Graph
 	entries  map[string]repoindex.FileEntry
 	contents map[string][]byte
+	excluded map[string]bool
+	steering []byte
 }
 
-func newSummaryFiles(ctx context.Context, session *indexSession, graph *repoindex.Graph) *summaryFiles {
+// newSummaryFiles reads the files of graph; kinds are the map's area kinds
+// of graph.Files(), in that order.
+func newSummaryFiles(ctx context.Context, session *indexSession, graph *repoindex.Graph, kinds []string, steering []byte) *summaryFiles {
 	entries := map[string]repoindex.FileEntry{}
-	for _, entry := range graph.Files() {
+	excluded := map[string]bool{}
+	for i, entry := range graph.Files() {
 		entries[entry.Path] = entry
+		if i < len(kinds) && kinds[i] != "" {
+			excluded[entry.Path] = true
+		}
 	}
-	return &summaryFiles{ctx: ctx, session: session, graph: graph, entries: entries, contents: map[string][]byte{}}
+	return &summaryFiles{ctx: ctx, session: session, graph: graph, entries: entries, contents: map[string][]byte{}, excluded: excluded, steering: steering}
+}
+
+// sendable reports a file whose text a summary may send: one the map
+// keeps, outside the .da-yu folder.
+func (f *summaryFiles) sendable(p string) bool {
+	return !f.excluded[p] && !strings.HasPrefix(p, ".da-yu/")
+}
+
+// File gives the secret scan the head file at p with its line breaks as
+// LF, as the request's texts were read from it, or the steering file at
+// review.SummarySteeringPath.
+func (f *summaryFiles) File(_ context.Context, side review.LineSide, p string) ([]byte, error) {
+	content, ok := f.steering, p == review.SummarySteeringPath
+	if !ok {
+		content, ok = f.text(p)
+	}
+	if side != review.LineSideHead || !ok {
+		return nil, errors.New("the summary did not read " + p)
+	}
+	return bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")), nil
 }
 
 // read reads the files of paths not read yet. A file that is not text or
@@ -166,7 +196,7 @@ func readSummaryLists(f *summaryFiles, m repoarch.Map) summaryLists {
 func summarySignatures(f *summaryFiles) []review.CodebaseSummaryLine {
 	var seeds []string
 	for _, entry := range f.graph.Files() {
-		if entry.Role == repoindex.RoleSource && entry.Status == repoindex.StatusIndexed {
+		if entry.Role == repoindex.RoleSource && entry.Status == repoindex.StatusIndexed && f.sendable(entry.Path) {
 			seeds = append(seeds, entry.Path)
 		}
 	}
@@ -184,7 +214,7 @@ func summarySignatures(f *summaryFiles) []review.CodebaseSummaryLine {
 		if len(places) == summarySignatureCandidates {
 			break
 		}
-		if s.Score <= 0 || s.Role != repoindex.RoleSource || !reviewcontext.MapKind(s.Kind) {
+		if s.Score <= 0 || s.Role != repoindex.RoleSource || !reviewcontext.MapKind(s.Kind) || !f.sendable(s.Path) {
 			continue
 		}
 		start := s.Range.Start.Line
@@ -211,7 +241,7 @@ func summaryDocuments(f *summaryFiles) ([]review.CodebaseSummaryLine, []review.C
 	var docs []string
 	for _, entry := range f.graph.Files() {
 		extension := strings.ToLower(path.Ext(entry.Path))
-		if entry.Role == repoindex.RoleDocs && (extension == ".md" || extension == ".markdown") {
+		if entry.Role == repoindex.RoleDocs && (extension == ".md" || extension == ".markdown") && f.sendable(entry.Path) {
 			docs = append(docs, entry.Path)
 		}
 	}
@@ -234,7 +264,7 @@ func summaryDocuments(f *summaryFiles) ([]review.CodebaseSummaryLine, []review.C
 			headings = append(headings, review.CodebaseSummaryLine{Path: p, Line: h.line, Text: h.text})
 		}
 	}
-	intent := review.DeclaredIntentPaths()
+	intent := slices.DeleteFunc(review.DeclaredIntentPaths(), func(p string) bool { return !f.sendable(p) })
 	f.read(intent)
 	var excerpts []review.CodebaseSummaryExcerpt
 	for _, p := range intent {
@@ -253,7 +283,7 @@ func summaryEntryPoints(f *summaryFiles, m repoarch.Map) []review.CodebaseSummar
 	var paths []string
 	for _, kind := range []syntaxanalysis.EntryKind{syntaxanalysis.EntryProgramMain, syntaxanalysis.EntryCLICommand, syntaxanalysis.EntryHTTPRoute} {
 		for _, feature := range m.Features {
-			if feature.Kind == kind && len(paths) < maxSummaryEntryFiles && !slices.Contains(paths, feature.At.Path) {
+			if feature.Kind == kind && len(paths) < maxSummaryEntryFiles && f.sendable(feature.At.Path) && !slices.Contains(paths, feature.At.Path) {
 				paths = append(paths, feature.At.Path)
 			}
 		}
@@ -275,15 +305,21 @@ type markdownHeading struct {
 	text string
 }
 
-// markdownHeadings are the ATX headings of a Markdown file outside fenced
-// code blocks, each as written without its indentation.
+// markdownHeadings are the ATX and setext headings of a Markdown file
+// outside fenced code blocks, each as written without its indentation, a
+// setext heading at the line of its text. A setext heading is read when its
+// text is one line that does not open a list, quote, table or HTML block.
 func markdownHeadings(content []byte) []markdownHeading {
 	var out []markdownHeading
 	fence := ""
+	var paragraph []markdownHeading
 	for i, line := range strings.Split(string(content), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		text := strings.TrimLeft(line, " ")
 		if len(line)-len(text) > 3 {
+			if len(paragraph) > 0 {
+				paragraph = append(paragraph, markdownHeading{line: i + 1, text: strings.TrimSpace(text)})
+			}
 			continue
 		}
 		if fence != "" {
@@ -294,13 +330,30 @@ func markdownHeadings(content []byte) []markdownHeading {
 		}
 		if strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~") {
 			fence = text[:len(text)-len(strings.TrimLeft(text, text[:1]))]
+			paragraph = nil
+			continue
+		}
+		underline := strings.TrimRight(text, " \t")
+		if len(paragraph) > 0 && underline != "" && (strings.Trim(underline, "=") == "" || strings.Trim(underline, "-") == "") {
+			if len(paragraph) == 1 {
+				out = append(out, paragraph[0])
+			}
+			paragraph = nil
 			continue
 		}
 		level := len(text) - len(strings.TrimLeft(text, "#"))
-		if level < 1 || level > 6 || len(text) > level && text[level] != ' ' && text[level] != '\t' || strings.Trim(text, "# \t") == "" {
+		if level >= 1 && level <= 6 && (len(text) == level || text[level] == ' ' || text[level] == '\t') {
+			if strings.Trim(text, "# \t") != "" {
+				out = append(out, markdownHeading{line: i + 1, text: strings.TrimSpace(text)})
+			}
+			paragraph = nil
 			continue
 		}
-		out = append(out, markdownHeading{line: i + 1, text: strings.TrimSpace(text)})
+		if strings.TrimSpace(text) == "" || strings.ContainsAny(text[:1], "-*+>|<") {
+			paragraph = nil
+			continue
+		}
+		paragraph = append(paragraph, markdownHeading{line: i + 1, text: strings.TrimSpace(text)})
 	}
 	return out
 }
@@ -391,13 +444,26 @@ func summaryListedModules(f review.CodebaseSummaryFacts) []int {
 	return listed
 }
 
-// summaryRequestBytes is the input count the gateway measures for request.
-func summaryRequestBytes(request review.CodebaseSummaryRequest) (uint64, error) {
+// summaryBudget is the input bytes a summary request may take, measured on
+// the wire of transport.
+type summaryBudget struct {
+	bytes     uint64
+	transport review.ModelRequestTransport
+}
+
+// summaryRequestBytes is the input count the authorizer measures for
+// request on the wire of transport, as review.ModelRequestBudgetForTransport
+// does.
+func summaryRequestBytes(request review.CodebaseSummaryRequest, transport review.ModelRequestTransport) (uint64, error) {
 	sent, err := request.ProviderRequest()
 	if err != nil {
 		return 0, err
 	}
-	return review.ModelRequestInputBytes(sent), nil
+	size := review.ModelRequestInputBytes(sent)
+	if transport == review.ModelRequestTransportLocalStructuredOutput {
+		size += uint64(review.ModelRequestResponseFormatBytes(sent))
+	}
+	return size, nil
 }
 
 // summaryTextBytes is the bytes of text as a JSON string.
@@ -414,23 +480,23 @@ func summaryTextBytes(text string) uint64 {
 // the request still passes budget, entries are dropped from the last list
 // first. It returns the request, what it left out of each list, and whether
 // it left nothing out for want of bytes.
-func composeSummary(scope string, input review.CodebaseSummaryInput, lists summaryLists, budget uint64) (review.CodebaseSummaryRequest, review.CodebaseSummaryCounts, bool, error) {
+func composeSummary(scope string, input review.CodebaseSummaryInput, lists summaryLists, budget summaryBudget) (review.CodebaseSummaryRequest, review.CodebaseSummaryCounts, bool, error) {
 	var cut review.CodebaseSummaryCounts
 	request, err := review.NewCodebaseSummaryRequest(scope, input)
 	if err != nil {
 		return review.CodebaseSummaryRequest{}, cut, false, err
 	}
-	size, err := summaryRequestBytes(request)
+	size, err := summaryRequestBytes(request, budget.transport)
 	if err != nil {
 		return review.CodebaseSummaryRequest{}, cut, false, err
 	}
-	if size > budget {
+	if size > budget.bytes {
 		return review.CodebaseSummaryRequest{}, cut, false, errSummaryDoesNotFit
 	}
-	room := budget - size
+	room := budget.bytes - size
 	var used uint64
 	var short [4]bool
-	input.Signatures, used, short[0] = takeSummaryLines(lists.signatures[:min(len(lists.signatures), review.MaxSummarySignatures)], room/3, review.MaxSummarySignatures, &cut.Signatures)
+	input.Signatures, used, short[0] = takeSummaryLines(lists.signatures, room/3, review.MaxSummarySignatures, &cut.Signatures)
 	room -= used
 	documents := room / 2
 	input.Headings, used, short[1] = takeSummaryLines(lists.headings, documents, review.MaxSummaryHeadings, &cut.Headings)
@@ -444,7 +510,7 @@ func composeSummary(scope string, input review.CodebaseSummaryInput, lists summa
 		if request, err = review.NewCodebaseSummaryRequest(scope, input); err != nil {
 			return review.CodebaseSummaryRequest{}, cut, false, err
 		}
-		if size, err = summaryRequestBytes(request); err != nil || size <= budget {
+		if size, err = summaryRequestBytes(request, budget.transport); err != nil || size <= budget.bytes {
 			return request, cut, full, err
 		}
 		full = false
@@ -510,9 +576,9 @@ func takeSummaryExcerpts(values []review.CodebaseSummaryExcerpt, share uint64, m
 }
 
 // composeMerge builds the merge request of input bound to scope within
-// budget input bytes, dropping the last statements of the last module
-// summaries first and counting them as left out.
-func composeMerge(scope string, input review.CodebaseSummaryInput, budget uint64) (review.CodebaseSummaryRequest, error) {
+// budget, dropping the last statements of the last module summaries first
+// and counting them as left out, and a module summary left with none.
+func composeMerge(scope string, input review.CodebaseSummaryInput, budget summaryBudget) (review.CodebaseSummaryRequest, error) {
 	parts := make([]review.CodebaseSummaryPart, len(input.Parts))
 	for i, part := range input.Parts {
 		parts[i] = review.CodebaseSummaryPart{Module: part.Module, Summary: review.CodebaseSummary{Sections: slices.Clone(part.Summary.Sections)}}
@@ -523,14 +589,18 @@ func composeMerge(scope string, input review.CodebaseSummaryInput, budget uint64
 		if err != nil {
 			return review.CodebaseSummaryRequest{}, err
 		}
-		size, err := summaryRequestBytes(request)
-		if err != nil || size <= budget {
+		size, err := summaryRequestBytes(request, budget.transport)
+		if err != nil || size <= budget.bytes {
 			return request, err
 		}
 		if !dropLastStatement(input.Parts) {
 			return review.CodebaseSummaryRequest{}, errSummaryDoesNotFit
 		}
 		input.Omitted.Statements++
+		input.Parts = slices.DeleteFunc(input.Parts, func(part review.CodebaseSummaryPart) bool { return summaryStatementCount(part.Summary) == 0 })
+		if len(input.Parts) == 0 {
+			return review.CodebaseSummaryRequest{}, errSummaryDoesNotFit
+		}
 	}
 }
 
@@ -547,4 +617,13 @@ func dropLastStatement(parts []review.CodebaseSummaryPart) bool {
 		}
 	}
 	return false
+}
+
+// summaryStatementCount is the statements of a summary.
+func summaryStatementCount(summary review.CodebaseSummary) int {
+	n := 0
+	for _, section := range summary.Sections {
+		n += len(section.Statements)
+	}
+	return n
 }

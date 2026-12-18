@@ -107,15 +107,14 @@ func readCommitConfig(ctx context.Context, checkout, commit string) (data []byte
 // file of at most repoconfig.MaxBytes. found is false when the commit has
 // none.
 func readCommitBlob(ctx context.Context, checkout, commit, path string) (data []byte, found bool, err error) {
-	entry, _, err := initGit(ctx, checkout, "ls-tree", "-z", commit, "--", path)
+	entry, err := commitTreeEntry(ctx, checkout, commit, path)
 	if err != nil {
-		return nil, false, fmt.Errorf("Git could not read commit %s", initShort(commit))
+		return nil, false, err
 	}
 	if entry == "" {
 		return nil, false, nil
 	}
-	// An entry is "MODE TYPE OBJECT\tPATH".
-	fields := strings.Fields(strings.SplitN(entry, "\t", 2)[0])
+	fields := strings.Fields(entry)
 	if len(fields) != 3 || fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
 		return nil, true, &repoconfig.Error{Reason: "it is not a regular file"}
 	}
@@ -127,6 +126,17 @@ func readCommitBlob(ctx context.Context, checkout, commit, path string) (data []
 		return nil, true, configOverBound()
 	}
 	return []byte(content), true, nil
+}
+
+// commitTreeEntry is the tree entry of path in a commit, "MODE TYPE
+// OBJECT", or "" when the commit has none.
+func commitTreeEntry(ctx context.Context, checkout, commit, path string) (string, error) {
+	entry, _, err := initGit(ctx, checkout, "ls-tree", "-z", commit, "--", path)
+	if err != nil {
+		return "", fmt.Errorf("Git could not read commit %s", initShort(commit))
+	}
+	// An entry is "MODE TYPE OBJECT\tPATH".
+	return strings.SplitN(entry, "\t", 2)[0], nil
 }
 
 // readConfigFile reads a config file from disk, at most repoconfig.MaxBytes.

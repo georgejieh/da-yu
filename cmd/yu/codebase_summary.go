@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/audit"
+	"github.com/georgejieh/da-yu/codebaseplan"
 	modelhandler "github.com/georgejieh/da-yu/handlers/model"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
@@ -42,16 +43,17 @@ import (
 // prints it.
 
 const (
-	summarySteeringPath = ".da-yu/codebase.md"
-	summaryIgnorePath   = ".da-yu/ignore"
+	summarySteeringPath = review.SummarySteeringPath
+	summaryIgnorePath   = repoarch.IgnorePath
 	summaryFolder       = "codebase"
 	summaryLockName     = "summary.lock"
 	// maxSummaryRecords is how many summaries the setup folder keeps.
 	maxSummaryRecords = 4
 	// maxSummaryRecordSectionsBytes bounds the sections of a record: an
-	// answer has at most 24 statements of 240 characters with 4 citations
-	// of a path of at most 512 bytes each, under 200 KiB as JSON.
-	maxSummaryRecordSectionsBytes = 256 << 10
+	// answer has at most 24 statements of 240 characters with 4 citations,
+	// each a label and a path of the facts, under 1 MiB as indented JSON
+	// with every character escaped.
+	maxSummaryRecordSectionsBytes = 1 << 20
 	// summaryExpectedStatementBytes is the length an estimate expects of
 	// each statement of a module summary, one per section.
 	summaryExpectedStatementBytes = 160
@@ -169,9 +171,15 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	if err != nil {
 		return codebaseFail(stderr, 1, "%v", err)
 	}
-	m, err := commitMap(ctx, s, graph)
+	limits := repoarch.DefaultLimits()
+	in, err := commitMapInput(ctx, s, graph, limits)
 	if err != nil {
 		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
+	}
+	m := repoarch.Build(in, limits)
+	kinds, notApplied := repoarch.AreaKinds(in, limits)
+	if len(notApplied) > 0 {
+		return refuse(2, (&codebaseplan.IgnoreNotAppliedError{Reasons: notApplied}).Error()+" Nothing was sent.")
 	}
 	conventions, err := commitConventions(ctx, s, graph)
 	if err != nil {
@@ -180,25 +188,34 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	commit := revision.Digest()
 	var steeringFiles []reviewcontext.SteeringFile
 	for _, path := range []string{summarySteeringPath, summaryIgnorePath} {
-		content, found, err := readCommitBlob(ctx, checkout, commit, path)
+		entry, err := commitTreeEntry(ctx, checkout, commit, path)
 		if err != nil {
 			return refuse(2, fmt.Sprintf("%s cannot be read at %s: %v. Nothing was sent.", path, initShort(commit), err))
 		}
-		steeringFiles = append(steeringFiles, reviewcontext.SteeringFile{Path: path, Found: found, Content: content})
+		file := reviewcontext.SteeringFile{Path: path}
+		if fields := strings.Fields(entry); len(fields) == 3 {
+			file.Blob = fields[2]
+		}
+		steeringFiles = append(steeringFiles, file)
 	}
-	steering, steeringCut, ok := summarySteeringText(steeringFiles[0].Content)
+	steeringContent, _, err := readCommitBlob(ctx, checkout, commit, summarySteeringPath)
+	if err != nil {
+		return refuse(2, fmt.Sprintf("%s cannot be read at %s: %v. Nothing was sent.", summarySteeringPath, initShort(commit), err))
+	}
+	steering, steeringCut, ok := summarySteeringText(steeringContent)
 	if !ok {
 		return refuse(2, summarySteeringPath+" is not plain text: it holds a control character or is not UTF-8. Nothing was sent.")
 	}
-	facts := reviewcontext.SummaryFacts(m, conventions)
-	factsDigest, err := reviewcontext.FactsDigest(facts)
+	mapFacts := reviewcontext.SummaryFacts(m, conventions)
+	factsDigest, err := reviewcontext.FactsDigest(mapFacts)
 	if err != nil {
 		return codebaseFail(stderr, 1, "the facts of the commit could not be encoded: %v", err)
 	}
-	modulesDigest, err := reviewcontext.ModulesDigest(facts)
+	modulesDigest, err := reviewcontext.ModulesDigest(mapFacts)
 	if err != nil {
 		return codebaseFail(stderr, 1, "the modules of the commit could not be encoded: %v", err)
 	}
+	facts := rankedSummaryFacts(mapFacts, repoarch.RankModules(m))
 
 	command := latestReviewCommand(repo.template, "HEAD", "HEAD", latestReviewOptions{})
 	parsed, repository, _, _, err := parseLocalModelReview(command[3:])
@@ -220,16 +237,16 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		return refuse(summaryUnstartedCode(status), "The summary could not be prepared. Nothing was sent.")
 	}
 	routes := localreview.EstimateFinderRoutes(inputs.inventory, inputs.policy, inputs.budgetTokens)
-	budget := summaryCeiling(routes)
-	if len(routes.Routes) == 0 || budget == 0 {
+	budget := summaryBudget{bytes: summaryCeiling(routes), transport: inputs.policy.ModelRequestTransport(inputs.inventory.Candidates())}
+	if len(routes.Routes) == 0 || budget.bytes == 0 {
 		return refuse(1, "This setup has no finder route to send the summary to. Nothing was sent.")
 	}
 
-	files := newSummaryFiles(ctx, s, graph)
+	files := newSummaryFiles(ctx, s, graph, kinds, steeringContent)
 	lists := readSummaryLists(files, m)
 	moduleOf := summaryModuleOf(facts.Modules)
 	newScope := func() (audit.ReviewScope, error) { return newSummaryScope(parsed) }
-	requests, scope, err := planSummary(facts, lists, moduleOf, repoarch.RankModules(m), summaryCodebaseInput{steering: steering, note: o.note}, budget, newScope)
+	requests, scope, err := planSummary(facts, lists, moduleOf, summaryCodebaseInput{steering: steering, note: o.note}, budget, newScope)
 	switch {
 	case errors.Is(err, errSummaryDoesNotFit):
 		return refuse(1, "The facts of the codebase alone do not fit the context of the smallest finder route, so no summary can be asked for. Nothing was sent.")
@@ -286,7 +303,13 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	inputs.chatGPT = newPlanReview(inputs, stderr)
 	var retried atomic.Uint64
-	inputs.answerRetry = codebaseAnswerRetry(costCap, inputs.spending, &retried)
+	var retryRefused atomic.Bool
+	retry := codebaseAnswerRetry(costCap, inputs.spending, &retried)
+	inputs.answerRetry = func(reserved uint64) bool {
+		allowed := retry(reserved)
+		retryRefused.Store(!allowed)
+		return allowed
+	}
 	sessionOptions, closeScan, status := memberSessionOptions(ctx, parsed, inputs)
 	if status != "" {
 		return refuse(summaryUnstartedCode(status), "The summary could not be prepared. Nothing was sent.")
@@ -317,6 +340,9 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	for i, r := range requests {
 		if r.kind == review.CodebaseSummaryMerge {
+			if len(parts) == 0 {
+				return stopped(1, i, fmt.Sprintf("No module summary kept a statement (%s), so the merge was not sent.", summaryDropReasons(record.DroppedStatements, record.SecretStatements)))
+			}
 			input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryMerge, Facts: summaryMergeFacts(facts), Parts: parts, SteeringFile: steering, Note: o.note}
 			if r.request, err = composeMerge(r.scope.Identity(), input, budget); err != nil {
 				return stopped(1, i, "The merge request could not be built.")
@@ -340,7 +366,8 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 			return stopped(3, i, "The ChatGPT plan is paused.")
 		}
 		before := retried.Load()
-		result, sendErr := session.SummarizeCodebase(ctx, r.scope, r.request, files.lines)
+		retryRefused.Store(false)
+		result, sendErr := session.SummarizeCodebase(ctx, r.scope, r.request, files.lines, files)
 		held := spending.Sum(reservation, retried.Load()-before)
 		spent, spentKnown := result.Spend.UpperBoundMicroUSD, result.Spend.AllKnown
 		if result.Spend.RequestsSent == 0 {
@@ -355,18 +382,31 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		known = known && spentKnown
 		if sendErr != nil {
 			code, why := summaryFailure(ctx, sendErr)
+			if retryRefused.Load() && errors.Is(sendErr, review.ErrInvalidCodebaseSummaryAnswer) {
+				code, why = 3, "The model's answer was not a usable summary, and asking again could pass the cost cap or a key's spending limit."
+			}
 			if i == 0 && record.RequestsSent == 0 {
 				return refuse(code, why+" Nothing was sent.")
 			}
 			return stopped(code, i, why)
 		}
+		if unrecorded, notRecorded := inputs.spending.unrecordedSpend(); notRecorded {
+			return stopped(3, i+1, fmt.Sprintf("Spend of up to %s could not be recorded in the usage ledger.", spending.FormatUSD(unrecorded)))
+		}
 		record.DroppedStatements += result.Summary.DroppedStatements
 		record.DroppedCitations += result.Summary.DroppedCitations
 		record.SecretStatements += result.Summary.SecretStatements
 		if r.kind == review.CodebaseSummaryModule {
-			parts = append(parts, review.CodebaseSummaryPart{Module: r.module, Summary: result.Summary})
+			if summaryStatementCount(result.Summary) == 0 {
+				record.Scope.Empty = append(record.Scope.Empty, facts.Modules[r.module].Root)
+			} else {
+				parts = append(parts, review.CodebaseSummaryPart{Module: r.module, Summary: result.Summary})
+			}
 		}
 		final = result
+	}
+	if summaryStatementCount(final.Summary) == 0 {
+		return stopped(1, len(requests), fmt.Sprintf("The model's answer kept no statement (%s).", summaryDropReasons(final.Summary.DroppedStatements, final.Summary.SecretStatements)))
 	}
 	inputs.spending.finish()
 	route := final.Route.Route
@@ -406,13 +446,13 @@ type summaryCodebaseInput struct {
 	steering, note string
 }
 
-// planSummary composes the requests of a summary within budget input bytes:
-// one of the whole codebase when it leaves no listed fact and nothing for
-// want of bytes out, or when there is at most one module; otherwise one per
-// module for the review.MaxSummaryParts listed modules that rank highest,
-// then one merge, priced at its expected and most bytes. It returns the
-// requests in order and the scope of the summary.
-func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf func(string) int, ranks []float64, shared summaryCodebaseInput, budget uint64, newScope func() (audit.ReviewScope, error)) ([]summaryRequest, reviewcontext.SummaryRecordScope, error) {
+// planSummary composes the requests of a summary within budget: one of the
+// whole codebase when it leaves no listed fact and nothing for want of bytes
+// out, or when there is at most one module; otherwise one per module for
+// the first review.MaxSummaryParts listed modules of facts, whose modules
+// are in order of rank, then one merge, priced at its expected and most
+// bytes. It returns the requests in order and the scope of the summary.
+func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf func(string) int, shared summaryCodebaseInput, budget summaryBudget, newScope func() (audit.ReviewScope, error)) ([]summaryRequest, reviewcontext.SummaryRecordScope, error) {
 	scope, err := newScope()
 	if err != nil {
 		return nil, reviewcontext.SummaryRecordScope{}, err
@@ -427,16 +467,14 @@ func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf
 		if err != nil {
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
-		size, err := summaryRequestBytes(whole)
+		size, err := summaryRequestBytes(whole, budget.transport)
 		if err != nil {
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
 		request := summaryRequest{scope: scope, kind: review.CodebaseSummaryWhole, module: -1, request: whole, cut: whole.NotListed(), size: spending.RequestSize{Expected: size, Most: size}}
 		return []summaryRequest{request}, reviewcontext.SummaryRecordScope{Kind: reviewcontext.SummaryScopeWhole}, nil
 	}
-	slices.SortStableFunc(listed, func(a, b int) int { return cmp.Compare(rankOf(ranks, b), rankOf(ranks, a)) })
 	chosen := listed[:min(len(listed), review.MaxSummaryParts)]
-	slices.Sort(chosen)
 	summaryScope := reviewcontext.SummaryRecordScope{Kind: reviewcontext.SummaryScopeModules}
 	for i, module := range facts.Modules {
 		if slices.Contains(chosen, i) {
@@ -456,7 +494,7 @@ func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf
 		if err != nil {
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
-		size, err := summaryRequestBytes(request)
+		size, err := summaryRequestBytes(request, budget.transport)
 		if err != nil {
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
@@ -471,11 +509,11 @@ func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf
 	if err != nil {
 		return nil, reviewcontext.SummaryRecordScope{}, err
 	}
-	size, err := summaryRequestBytes(expected)
+	size, err := summaryRequestBytes(expected, budget.transport)
 	if err != nil {
 		return nil, reviewcontext.SummaryRecordScope{}, err
 	}
-	requests = append(requests, summaryRequest{scope: scope, kind: review.CodebaseSummaryMerge, module: -1, size: spending.RequestSize{Expected: size, Most: budget}})
+	requests = append(requests, summaryRequest{scope: scope, kind: review.CodebaseSummaryMerge, module: -1, size: spending.RequestSize{Expected: size, Most: budget.bytes}})
 	return requests, summaryScope, nil
 }
 
@@ -484,6 +522,47 @@ func rankOf(ranks []float64, module int) float64 {
 		return ranks[module]
 	}
 	return 0
+}
+
+// rankedSummaryFacts are facts with their modules in descending order of
+// ranks, ties in map order, and every module index moved with them, so that
+// a request that cannot list every module lists the highest ranked.
+func rankedSummaryFacts(f review.CodebaseSummaryFacts, ranks []float64) review.CodebaseSummaryFacts {
+	order := make([]int, len(f.Modules))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rankOf(ranks, b), rankOf(ranks, a)) })
+	moved := make([]int, len(order))
+	out := f
+	out.Modules = make([]review.CodebaseModule, len(order))
+	for to, from := range order {
+		moved[from] = to
+		out.Modules[to] = f.Modules[from]
+	}
+	at := func(module int) int {
+		if module >= 0 && module < len(moved) {
+			return moved[module]
+		}
+		return module
+	}
+	out.Edges = slices.Clone(f.Edges)
+	for i := range out.Edges {
+		out.Edges[i].From, out.Edges[i].To = at(out.Edges[i].From), at(out.Edges[i].To)
+	}
+	out.Breaches = slices.Clone(f.Breaches)
+	for i := range out.Breaches {
+		out.Breaches[i].From, out.Breaches[i].To = at(out.Breaches[i].From), at(out.Breaches[i].To)
+	}
+	out.Features = slices.Clone(f.Features)
+	for i := range out.Features {
+		out.Features[i].Module = at(out.Features[i].Module)
+	}
+	out.PublicAPI = slices.Clone(f.PublicAPI)
+	for i := range out.PublicAPI {
+		out.PublicAPI[i].Module = at(out.PublicAPI[i].Module)
+	}
+	return out
 }
 
 // summaryFactsListed reports a request that lists every module, feature and
@@ -569,8 +648,15 @@ func summaryFailure(ctx context.Context, err error) (int, string) {
 		return 3, "The provider did not answer the request."
 	case errors.Is(err, review.ErrInvalidCodebaseSummaryAnswer):
 		return 1, "The model's answer was not a usable summary, also when asked again."
+	case errors.Is(err, modelhandler.ErrCodebaseSummaryAnswerUnchecked):
+		return 1, "The model's answer came back, but the answer scan could not check its statements for secrets."
 	}
 	return 1, "The request could not be sent."
+}
+
+// summaryDropReasons words the statements dropped from an answer.
+func summaryDropReasons(dropped, secret int) string {
+	return fmt.Sprintf("%d statement%s dropped for citations that do not check, %d for a secret", dropped, initPlural(dropped), secret)
 }
 
 // summarySubject words what a summary sends: one request, or the module
@@ -627,16 +713,19 @@ func keepCodebaseSummary(ctx context.Context, dir, commit string, encoded []byte
 		return err
 	}
 	defer lock.Close()
-	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, "summary-"+shortCommit(commit)+".json"), encoded, fileauthority.MaxProtectedWriteBytes, nil); err != nil {
+	name := "summary-" + shortCommit(commit) + ".json"
+	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, name), encoded, fileauthority.MaxProtectedWriteBytes, nil); err != nil {
 		return err
 	}
-	pruneCodebaseSummaries(folder)
+	pruneCodebaseSummaries(folder, name)
 	return nil
 }
 
-// pruneCodebaseSummaries removes the summaries of folder past the newest
-// maxSummaryRecords by write time. The caller holds the summary lock.
-func pruneCodebaseSummaries(folder string) {
+// pruneCodebaseSummaries keeps the summary written, named written, and the
+// newest of the others by write time, maxSummaryRecords in all, and
+// removes the rest of folder's summaries. The caller holds the summary
+// lock.
+func pruneCodebaseSummaries(folder, written string) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return
@@ -647,7 +736,7 @@ func pruneCodebaseSummaries(folder string) {
 	}
 	var records []kept
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !summaryRecordName.MatchString(entry.Name()) {
+		if !entry.Type().IsRegular() || !summaryRecordName.MatchString(entry.Name()) || entry.Name() == written {
 			continue
 		}
 		if info, err := entry.Info(); err == nil {
@@ -655,7 +744,7 @@ func pruneCodebaseSummaries(folder string) {
 		}
 	}
 	slices.SortFunc(records, func(a, b kept) int { return cmp.Or(b.at.Compare(a.at), strings.Compare(b.name, a.name)) })
-	for _, record := range records[min(len(records), maxSummaryRecords):] {
+	for _, record := range records[min(len(records), maxSummaryRecords-1):] {
 		_ = os.Remove(filepath.Join(folder, record.name))
 	}
 }

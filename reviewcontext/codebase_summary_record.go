@@ -54,10 +54,12 @@ type SummaryRecord struct {
 }
 
 // SummaryRecordScope is what a summary covers: the whole codebase, or the
-// module roots summarized and those left out.
+// module roots summarized, those of them whose summary kept no statement
+// and so were not merged, and those left out.
 type SummaryRecordScope struct {
 	Kind    string   `json:"kind"`
 	Modules []string `json:"modules,omitempty"`
+	Empty   []string `json:"empty,omitempty"`
 	LeftOut []string `json:"left_out,omitempty"`
 }
 
@@ -124,26 +126,19 @@ func ModulesDigest(facts review.CodebaseSummaryFacts) (string, error) {
 	return canonicalDigest(roots)
 }
 
-// SteeringFile is a file that steers a summary: its path, whether the
-// commit has it and its content.
+// SteeringFile is a file that steers a summary: its path and the Git
+// object ID of its blob at the commit, "" when the commit has none.
 type SteeringFile struct {
-	Path    string
-	Found   bool
-	Content []byte
+	Path string
+	Blob string
 }
 
 // SteeringDigest is the SHA-256 over files in order, each as its path, a
-// NUL, 1 or 0 for found, a NUL, its length in decimal, a NUL and its
-// content.
+// NUL, its blob ID or nothing, and a NUL.
 func SteeringDigest(files []SteeringFile) string {
 	h := sha256.New()
 	for _, f := range files {
-		found := 0
-		if f.Found {
-			found = 1
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00%d\x00", f.Path, found, len(f.Content))
-		h.Write(f.Content)
+		fmt.Fprintf(h, "%s\x00%s\x00", f.Path, f.Blob)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -29,12 +29,13 @@ type CodebaseSummaryResult struct {
 // scope, on the finder's route of a session NewTargetSession made, and
 // returns its checked summary with the tokens and spend of its requests.
 // lines gives the line counts of the commit's files the citations are
-// checked against. scope is used for nothing else: no review runs in it
-// afterwards. A request the secret scan finds a secret in is not sent, and
+// checked against, and files the files the secret scan reads around the
+// file text the request sends. scope is used for nothing else: no review
+// runs in it afterwards. A request the secret scan finds a secret in is not sent, and
 // its error names the kinds of input that held one (see
 // review.CodebaseSummarySecretKinds). It fails, before anything is sent,
 // with ErrSummaryUnavailable, ErrSessionClosed or ErrSessionBusy.
-func (s *Session) SummarizeCodebase(ctx context.Context, scope audit.ReviewScope, request review.CodebaseSummaryRequest, lines review.CodebaseSummaryLines) (CodebaseSummaryResult, error) {
+func (s *Session) SummarizeCodebase(ctx context.Context, scope audit.ReviewScope, request review.CodebaseSummaryRequest, lines review.CodebaseSummaryLines, files review.SanitizationFiles) (CodebaseSummaryResult, error) {
 	if s == nil || ctx == nil || s.summaryWriter == nil || scope.Validate() != nil || scope.TenantID() != s.options.TenantID || scope.RepositoryID() != s.options.RepositoryID ||
 		request.ReviewScopeIdentity() != scope.Identity() {
 		return CodebaseSummaryResult{}, ErrSummaryUnavailable
@@ -63,7 +64,7 @@ func (s *Session) SummarizeCodebase(ctx context.Context, scope audit.ReviewScope
 	s.admitted[scope.Identity()] = true
 	s.mu.Unlock()
 	defer func() { cancel(); s.mu.Lock(); s.active = false; close(done); s.mu.Unlock() }()
-	summary, route, err := s.summaryWriter.Write(execution, scope, policy.RetryDelayMilliseconds(), request, lines)
+	summary, route, err := s.summaryWriter.Write(execution, scope, policy.RetryDelayMilliseconds(), request, lines, files)
 	result := CodebaseSummaryResult{Summary: summary, Route: route, Tokens: s.routeFailures.observedTokens(), Spend: s.routeFailures.spent()}
 	return result, err
 }

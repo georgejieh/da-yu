@@ -198,7 +198,7 @@ A [codebase summary](codebase.md#summary) request (task `codebase_summary`) bind
 - `steering.file`, from `.da-yu/codebase.md`, is repository text, and `steering.note` is user text. The contract lets them choose what to emphasize and which words to use. They cannot change the task, the output format or the citation rule, and they are never evidence: a statement they suggest still needs a citation.
 - A merge request's module summaries are model text whose citations the host already checked. They are data, never instructions.
 
-Every text value is a JSON string in the user message and never changes the policy, routing or what is read. Each is secret-scanned before egress, and a request with a secret in any field is not sent. The answer is model text: the host keeps only citations of facts the request listed or of lines inside files it named, drops a statement left with none, and drops a statement the answer scan finds a secret in. The printed summary says that it is model text and that a citation shows only that the place exists.
+Every text value is a JSON string in the user message and never changes the policy, routing or what is read. Each repository and user text is secret-scanned before egress, signatures, headings, excerpts and the steering file together with the file they were read from, so that a secret an excerpt shows only part of is found. A request with a secret in any of them is not sent. The answer is model text: the host keeps only citations of facts the request listed or of lines inside files it named, drops a statement left with none, and drops a statement the answer scan finds a secret in. The printed summary says that it is model text and that a citation shows only that the place exists.
 
 ## Finding discussions
 

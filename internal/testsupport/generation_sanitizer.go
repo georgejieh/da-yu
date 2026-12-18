@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -70,35 +71,80 @@ func (value FileCheckingVerificationSanitizer) SanitizeVerification(ctx context.
 
 // checkSentFiles fails unless files holds the text of each source raw sends
 // at its lines: the base file for removed_lines, the head file for any other.
-// A custom checks request reads no file.
+// A codebase summary request's signatures, headings, excerpts and entry
+// points are held in their head files, the headings and the steering file
+// (in review.SummarySteeringPath) after leading space. A custom checks
+// request reads no file.
 func checkSentFiles(ctx context.Context, raw provider.Request, files review.SanitizationFiles) error {
+	type sent struct {
+		Stage     string `json:"stage"`
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+		StartLine int    `json:"start_line"`
+		Content   string `json:"content"`
+		Text      string `json:"text"`
+	}
+	type documents struct {
+		Headings []sent `json:"headings"`
+		Excerpts []sent `json:"excerpts"`
+	}
+	type steering struct {
+		File *sent `json:"file"`
+	}
 	var wire struct {
-		Task    string `json:"task"`
-		Sources []struct {
-			Stage     string `json:"stage"`
-			Path      string `json:"path"`
-			StartLine int    `json:"start_line"`
-			Content   string `json:"content"`
-		} `json:"sources"`
+		Task        string    `json:"task"`
+		Sources     []sent    `json:"sources"`
+		Signatures  []sent    `json:"signatures"`
+		Documents   documents `json:"documents"`
+		EntryPoints []sent    `json:"entry_points"`
+		Steering    *steering `json:"steering"`
 	}
 	if err := json.Unmarshal(raw.Payload(), &wire); err != nil || wire.Task == "custom_checks" {
 		return err
 	}
+	type held struct {
+		sent
+		side     review.LineSide
+		indented bool
+	}
+	var texts []held
 	for _, source := range wire.Sources {
 		side := review.LineSideHead
 		if source.Stage == review.ContextStageRemovedLines.String() {
 			side = review.LineSideBase
 		}
+		texts = append(texts, held{source, side, false})
+	}
+	for _, line := range wire.Signatures {
+		texts = append(texts, held{sent{Path: line.Path, StartLine: line.Line, Content: line.Text}, review.LineSideHead, false})
+	}
+	for _, line := range wire.Documents.Headings {
+		texts = append(texts, held{sent{Path: line.Path, StartLine: line.Line, Content: line.Text}, review.LineSideHead, true})
+	}
+	for _, excerpt := range slices.Concat(wire.Documents.Excerpts, wire.EntryPoints) {
+		texts = append(texts, held{sent{Path: excerpt.Path, StartLine: excerpt.StartLine, Content: excerpt.Text}, review.LineSideHead, false})
+	}
+	if wire.Steering != nil && wire.Steering.File != nil {
+		texts = append(texts, held{sent{Path: review.SummarySteeringPath, StartLine: 1, Content: wire.Steering.File.Text}, review.LineSideHead, true})
+	}
+	for _, text := range texts {
 		if files == nil {
 			return errors.New("no files to scan the sent sources with")
 		}
-		content, err := files.File(ctx, side, source.Path)
+		content, err := files.File(ctx, text.side, text.Path)
 		if err != nil {
 			return err
 		}
 		lines := strings.SplitAfter(string(content), "\n")
-		if source.StartLine < 1 || source.StartLine > len(lines) || !strings.HasPrefix(strings.Join(lines[source.StartLine-1:], ""), source.Content) {
-			return fmt.Errorf("%s does not hold the sent text at line %d", source.Path, source.StartLine)
+		from := ""
+		if text.StartLine >= 1 && text.StartLine <= len(lines) {
+			from = strings.Join(lines[text.StartLine-1:], "")
+		}
+		if text.indented {
+			from = strings.TrimLeftFunc(from, unicode.IsSpace)
+		}
+		if text.StartLine < 1 || text.StartLine > len(lines) || !strings.HasPrefix(from, text.Content) {
+			return fmt.Errorf("%s does not hold the sent text at line %d", text.Path, text.StartLine)
 		}
 	}
 	return nil

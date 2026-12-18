@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,17 +16,27 @@ import (
 	"testing"
 	"time"
 
+	modelhandler "github.com/georgejieh/da-yu/handlers/model"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/secretscan"
+	"github.com/georgejieh/da-yu/internal/testsupport"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/reviewcontext"
+	"github.com/georgejieh/da-yu/spending"
 )
 
+// runSummaryCommand runs yu codebase summary in checkout. With the clean
+// sanitizer, its requests are refused unless the files the command gives
+// the secret scan hold each text they send.
 func runSummaryCommand(t *testing.T, checkout string, args ...string) (int, string, string) {
 	t.Helper()
 	t.Chdir(checkout)
+	if clean, ok := localReviewGenerationSanitizer.(testsupport.CleanGenerationSanitizer); ok {
+		localReviewGenerationSanitizer = testsupport.FileCheckingGenerationSanitizer{}
+		defer func() { localReviewGenerationSanitizer = clean }()
+	}
 	var stdout, stderr bytes.Buffer
 	code := run(append([]string{"codebase", "summary"}, args...), &stdout, &stderr)
 	if strings.Contains(stdout.String()+stderr.String(), remoteTestKey) {
@@ -359,5 +371,403 @@ func TestSummarySteeringText(t *testing.T) {
 	}
 	if _, _, ok := summarySteeringText([]byte("bell\a")); ok {
 		t.Fatal("a control character was accepted")
+	}
+}
+
+// summaryUncitedAnswer answers with one statement in each section citing
+// only a fact no request lists, so every statement is dropped.
+func summaryUncitedAnswer([]byte) map[string]any {
+	sections := []any{}
+	for _, id := range review.CodebaseSummarySections() {
+		statement := map[string]any{"text": "Nothing here checks.", "cites": []any{map[string]any{"fact": "m99"}}}
+		sections = append(sections, map[string]any{"id": id, "statements": []any{statement}})
+	}
+	return map[string]any{"contract": review.CodebaseSummaryContract, "schema_version": 1, "sections": sections}
+}
+
+// summaryTestKind is the scope kind of a summary request payload.
+func summaryTestKind(t *testing.T, payload []byte) string {
+	t.Helper()
+	var asked struct {
+		Scope struct {
+			Kind string `json:"kind"`
+		} `json:"scope"`
+	}
+	if err := json.Unmarshal(payload, &asked); err != nil {
+		t.Error(err)
+	}
+	return asked.Scope.Kind
+}
+
+// summaryTestInput is a whole-codebase input with one module.
+func summaryTestInput() review.CodebaseSummaryInput {
+	return review.CodebaseSummaryInput{Scope: review.CodebaseSummaryWhole, Facts: review.CodebaseSummaryFacts{Commit: strings.Repeat("c", 40), Complete: true,
+		Modules: []review.CodebaseModule{{Root: ".", Languages: []string{"go"}, Files: 1}}}}
+}
+
+// Files the ignore file removes give a request no signature, heading or
+// excerpt, though the same files are sent without it, and nothing under
+// .da-yu is sent as a document.
+func TestCodebaseSummarySendsNothingFromIgnoredFiles(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	commitFiles(t, checkout, map[string]string{
+		summarySteeringPath: "# Steering heading\nStress the division.\n",
+		"skipped/README.md": "# Skipped heading\n",
+		"skipped/core.go":   "package skipped\n\nfunc Core(x int) int { return x }\n\nfunc Use() int { return Core(1) + Core(2) }\n",
+	})
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	if code, _, stderr := runSummaryCommand(t, checkout, "--max-cost", "1"); code != 0 || !strings.Contains(transport.payloads[0], "Skipped heading") || !strings.Contains(transport.payloads[0], `"path":"skipped/core.go"`) {
+		t.Fatalf("without the ignore file: exit=%d\n%s\n%s", code, stderr, transport.payloads[0])
+	}
+	commitFiles(t, checkout, map[string]string{summaryIgnorePath: "skipped/\n"})
+	transport = latestFixtureTransport(t)
+	code, _, stderr := runSummaryCommand(t, checkout, "--max-cost", "1")
+	// The facts still name the ignored area by its folder.
+	payload := transport.payloads[0]
+	if code != 0 || strings.Contains(payload, "Skipped heading") || strings.Contains(payload, "skipped/core.go") || strings.Contains(payload, "skipped/README.md") || strings.Contains(payload, `"path":".da-yu/`) || !strings.Contains(payload, "Stress the division.") {
+		t.Fatalf("with the ignore file: exit=%d\n%s\n%s", code, stderr, payload)
+	}
+}
+
+// The bytes a request is sized at are the input the authorizer counts on
+// each transport, the response format included on the local structured
+// output one.
+func TestSummaryRequestBytesAreWhatTheAuthorizerCounts(t *testing.T) {
+	request, _, _, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{}, summaryBudget{bytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := request.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared, err := provider.NewModelCostBudget(1, 8192, 1_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sizes []uint64
+	for _, transport := range []review.ModelRequestTransport{review.ModelRequestTransportStandard, review.ModelRequestTransportLocalStructuredOutput} {
+		size, err := summaryRequestBytes(request, transport)
+		budget, budgetErr := review.ModelRequestBudgetForTransport(sent, declared, transport)
+		if err != nil || budgetErr != nil || size != uint64(budget.EstimatedInputTokens()) {
+			t.Fatalf("%s: %d bytes, the authorizer counts %d: %v %v", transport, size, budget.EstimatedInputTokens(), err, budgetErr)
+		}
+		sizes = append(sizes, size)
+	}
+	if sizes[1] <= sizes[0] {
+		t.Fatalf("the response format is not counted: %v", sizes)
+	}
+}
+
+// Signatures past the most a request carries are counted as left out.
+func TestComposeSummaryCountsSignaturesPastTheBound(t *testing.T) {
+	var signatures []review.CodebaseSummaryLine
+	for i := range review.MaxSummarySignatures + 6 {
+		signatures = append(signatures, review.CodebaseSummaryLine{Path: "a.go", Line: i + 1, Text: "func F" + strconv.Itoa(i) + "() {}"})
+	}
+	request, cut, full, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{signatures: signatures}, summaryBudget{bytes: 1 << 20})
+	if err != nil || cut.Signatures != 6 || request.NotListed().Signatures != 6 || !full {
+		t.Fatalf("cut %d, not listed %d, full %v: %v", cut.Signatures, request.NotListed().Signatures, full, err)
+	}
+}
+
+// Of 33 modules, the one ranked highest is listed first and the one ranked
+// lowest is not listed; module indexes move with their modules.
+func TestRankedSummaryFactsListTheHighestRanked(t *testing.T) {
+	var facts review.CodebaseSummaryFacts
+	var ranks []float64
+	for i := range review.MaxSummaryModules + 1 {
+		facts.Modules = append(facts.Modules, review.CodebaseModule{Root: "m" + strconv.Itoa(i), Languages: []string{"go"}, Files: 1})
+		ranks = append(ranks, float64(i))
+	}
+	facts.Edges = []review.CodebaseEdge{{From: 0, To: review.MaxSummaryModules, Imports: 5}}
+	facts.PublicAPI = []review.CodebaseSummarySymbol{{Name: "Run", Kind: "function", Path: "m32/run.go", Line: 1, Module: review.MaxSummaryModules}}
+	ranked := rankedSummaryFacts(facts, ranks)
+	listed := summaryListedModules(ranked)
+	if ranked.Modules[0].Root != "m32" || len(listed) != review.MaxSummaryModules || ranked.Modules[listed[len(listed)-1]].Root != "m1" ||
+		ranked.Edges[0] != (review.CodebaseEdge{From: review.MaxSummaryModules, To: 0, Imports: 5}) || ranked.PublicAPI[0].Module != 0 || facts.Modules[0].Root != "m0" {
+		t.Fatalf("ranked %+v, listed %v", ranked.Modules[:2], listed)
+	}
+}
+
+// Setext headings are read at the line of their text when the text is one
+// line, outside code fences.
+func TestMarkdownHeadingsReadSetextHeadings(t *testing.T) {
+	content := "Title\n=====\n\nSub title\r\n---\n\n- item\n---\n```\nCode\n===\n```\nTwo\nlines\n---\n"
+	var got []string
+	for _, h := range markdownHeadings([]byte(content)) {
+		got = append(got, strconv.Itoa(h.line)+":"+h.text)
+	}
+	if want := []string{"1:Title", "4:Sub title"}; !slices.Equal(got, want) {
+		t.Fatalf("headings %q, want %q", got, want)
+	}
+}
+
+// The line count of a file is its lines with or without a final line
+// break, with CRLF breaks; an empty file or one that is not text has none.
+func TestSummaryFilesCountLines(t *testing.T) {
+	files := &summaryFiles{contents: map[string][]byte{"final.go": []byte("a\nb\n"), "open.go": []byte("a\nb"), "crlf.go": []byte("a\r\nb\r\n"), "empty.go": {}, "image.png": nil}}
+	for p, want := range map[string]int{"final.go": 2, "open.go": 2, "crlf.go": 2, "empty.go": 0, "image.png": 0, "missing.go": 0} {
+		if n, ok := files.lines(p); n != want || ok != (want > 0) {
+			t.Fatalf("%s: %d lines, %v", p, n, ok)
+		}
+	}
+}
+
+// A summary of an earlier commit takes its facts, steering file and files
+// from that commit.
+func TestCodebaseSummaryOfAnEarlierCommit(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	commitFiles(t, checkout, map[string]string{summarySteeringPath: "Alpha notes.\n"})
+	earlier := checkoutGit(t, checkout, "rev-parse", "HEAD")
+	commitFiles(t, checkout, map[string]string{summarySteeringPath: "Beta notes.\n", "later.go": "package p\n\nfunc Later() {}\n"})
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	code, stdout, stderr := runSummaryCommand(t, checkout, "--commit", "HEAD~1", "--format", "json", "--max-cost", "1")
+	if code != 0 || summaryTestRecord(t, stdout).Commit != earlier || !strings.Contains(transport.payloads[0], "Alpha notes.") || strings.Contains(transport.payloads[0], "Beta notes.") ||
+		strings.Contains(transport.payloads[0], "later.go") || !strings.Contains(transport.payloads[0], earlier) {
+		t.Fatalf("exit=%d\n%s\n%s", code, stderr, transport.payloads[0])
+	}
+}
+
+// The steering digest changes when the steering file or the ignore file
+// changes, and an ignore file past 64 KiB is read.
+func TestCodebaseSummarySteeringDigest(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetup(t, checkout)
+	var digests []string
+	for _, files := range []map[string]string{
+		{summarySteeringPath: "Notes.\n"},
+		{summaryIgnorePath: strings.Repeat("# "+strings.Repeat("padding ", 12)+"\n", 800) + "skipped/\n"},
+		{summarySteeringPath: "Other notes.\n"},
+	} {
+		commitFiles(t, checkout, files)
+		latestFixtureTransport(t)
+		code, stdout, stderr := runSummaryCommand(t, checkout, "--format", "json", "--max-cost", "1")
+		if code != 0 {
+			t.Fatalf("exit=%d\n%s", code, stderr)
+		}
+		digests = append(digests, summaryTestRecord(t, stdout).SteeringDigest)
+	}
+	if digests[0] == digests[1] || digests[1] == digests[2] || digests[0] == digests[2] {
+		t.Fatalf("digests %q", digests)
+	}
+}
+
+// A spend entry that cannot reach the usage ledger stops the summary: no
+// summary is kept, and it says what was spent.
+func TestCodebaseSummaryStopsWhenSpendIsNotRecorded(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir, store := codebasePricedSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.summaryHook = func(string) {
+		usage := store.Directory()
+		if err := errors.Join(os.RemoveAll(usage), os.MkdirAll(filepath.Dir(usage), 0o700), os.WriteFile(usage, nil, 0o600)); err != nil {
+			t.Error(err)
+		}
+	}
+	code, stdout, stderr := runSummaryCommand(t, checkout, "--max-cost", "1")
+	if code != 3 || stdout != "" || len(transport.requests) != 1 || !initHas(stderr, "could not be recorded in the usage ledger. Stopped after 1 of 1 requests") || !initHas(stderr, "no summary was kept.") {
+		t.Fatalf("exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, summaryFolder)); !os.IsNotExist(err) {
+		t.Fatalf("a summary whose spend was not recorded was kept: %v", err)
+	}
+}
+
+// An answer that is not usable is asked again under a reservation of its
+// own, settled with the request's; a cap that fits the request but not its
+// retry stops the summary as a cap stop, keeping nothing; and a key's
+// strict limit below the first request sends nothing.
+func TestCodebaseSummaryRetriesWithinTheCapAndLimits(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir, store := codebasePricedSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.summaryInvalid = 1
+	code, stdout, stderr := runSummaryCommand(t, checkout, "--max-cost", "1", "--format", "json")
+	entries := spendingMonthEntries(t, store)
+	if code != 0 || len(transport.requests) != 2 || summaryTestRecord(t, stdout).RequestsSent != 2 || len(entries) != 1 || entries[0].RequestsSent != 2 {
+		t.Fatalf("retried: exit=%d requests=%v entries=%+v\n%s", code, transport.requests, entries, stderr)
+	}
+
+	code, _, stderr = runSummaryCommand(t, checkout, "--max-cost", "0.01")
+	first := regexp.MustCompile(`give --max-cost (\d+)\.(\d\d) or more`).FindStringSubmatch(strings.Join(strings.Fields(stderr), " "))
+	if code != 2 || first == nil {
+		t.Fatalf("first reservation: exit=%d\n%s", code, stderr)
+	}
+	dollars, _ := strconv.Atoi(first[1])
+	cents, _ := strconv.Atoi(first[2])
+	if cents += 100*dollars + 1; cents < 3 {
+		t.Fatalf("the first request reserves too little to tell it from its retry: %s", first[0])
+	}
+	capped := strconv.Itoa(cents/100) + "." + strconv.Itoa(cents%100/10) + strconv.Itoa(cents%10)
+	if err := os.RemoveAll(filepath.Join(dir, summaryFolder)); err != nil {
+		t.Fatal(err)
+	}
+	transport = latestFixtureTransport(t)
+	transport.summaryInvalid = 1
+	code, stdout, stderr = runSummaryCommand(t, checkout, "--max-cost", capped)
+	if code != 3 || stdout != "" || len(transport.requests) != 1 || !initHas(stderr, "asking again could pass the cost cap or a key's spending limit") || !initHas(stderr, "no summary was kept.") {
+		t.Fatalf("retry over the cap %s: exit=%d requests=%v\n%s", capped, code, transport.requests, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, summaryFolder)); !os.IsNotExist(err) {
+		t.Fatalf("a summary stopped at the cap was kept: %v", err)
+	}
+
+	var spent uint64
+	recorded := spendingMonthEntries(t, store)
+	for _, entry := range recorded {
+		spent += entry.CostMicroUSD
+	}
+	spendingTestLimit(t, store, (spent/10_000+1)*10_000, spending.DefaultAlertPercents)
+	transport = latestFixtureTransport(t)
+	code, _, stderr = runSummaryCommand(t, checkout, "--max-cost", "1")
+	if code != 3 || len(transport.requests) != 0 || !initHas(stderr, "The next request could reach a key's spending limit.") || len(spendingMonthEntries(t, store)) != len(recorded) {
+		t.Fatalf("limit: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+}
+
+// Pruning keeps the summary just written though the four others are
+// dated later, and removes the earliest of them.
+func TestCodebaseSummaryKeepsTheOneJustWritten(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir := latestChangeSetup(t, checkout)
+	folder := filepath.Join(dir, summaryFolder)
+	if err := fileauthority.MkdirPrivate(folder); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(24 * time.Hour)
+	var names []string
+	for i := range maxSummaryRecords {
+		name := "summary-" + strings.Repeat(strconv.Itoa(i), 12) + ".json"
+		path := filepath.Join(folder, name)
+		at := future.Add(time.Duration(i) * time.Hour)
+		if err := errors.Join(os.WriteFile(path, []byte("{}\n"), 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	latestFixtureTransport(t)
+	if code, _, stderr := runSummaryCommand(t, checkout, "--max-cost", "1"); code != 0 {
+		t.Fatalf("exit=%d\n%s", code, stderr)
+	}
+	head := checkoutGit(t, checkout, "rev-parse", "HEAD")
+	for i, name := range append(names, "summary-"+head[:12]+".json") {
+		if _, err := os.Lstat(filepath.Join(folder, name)); (i == 0) != os.IsNotExist(err) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// Commands that find the summary folder absent at once all go on to keep
+// their summary in it.
+func TestEnsurePrivateFolderAcceptsAFolderMadeMeanwhile(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), summaryFolder)
+	errs := make(chan error, 16)
+	for range cap(errs) {
+		go func() { errs <- ensurePrivateFolder(folder) }()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A summary whose answer keeps no statement is not kept and says why; a
+// module summary that keeps none is left out of the merge and named in the
+// record; when none keeps one the merge is not sent.
+func TestCodebaseSummaryKeepsNoEmptySummary(t *testing.T) {
+	checkout := summarySplitCheckout(t)
+	dir := latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.summaryAnswer = summaryUncitedAnswer
+	code, stdout, stderr := runSummaryCommand(t, checkout, "--max-cost", "1")
+	if code != 1 || stdout != "" || len(transport.requests) != 1 || !initHas(stderr, "The model's answer kept no statement (7 statements dropped for citations that do not check, 0 for a secret). Stopped after 1 of 1 requests") {
+		t.Fatalf("whole: exit=%d\n%s", code, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, summaryFolder)); !os.IsNotExist(err) {
+		t.Fatalf("an empty summary was kept: %v", err)
+	}
+	whole := summaryTestNumber(t, stderr, `One request of (\d+) bytes for the whole codebase\.`)
+	previous := summaryCeiling
+	summaryCeiling = func(localreview.EstimatedRoutes) uint64 { return whole - 1 }
+	t.Cleanup(func() { summaryCeiling = previous })
+
+	transport = latestFixtureTransport(t)
+	modules := 0
+	transport.summaryAnswer = func(payload []byte) map[string]any {
+		if summaryTestKind(t, payload) == "module" {
+			if modules++; modules == 1 {
+				return summaryUncitedAnswer(payload)
+			}
+		}
+		return remoteSummaryAnswer(payload)
+	}
+	code, stdout, stderr = runSummaryCommand(t, checkout, "--max-cost", "1", "--format", "json")
+	record := summaryTestRecord(t, stdout)
+	var merge struct {
+		Summaries []json.RawMessage `json:"summaries"`
+	}
+	last := transport.payloads[len(transport.payloads)-1]
+	if err := json.Unmarshal([]byte(last), &merge); err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || len(record.Scope.Modules) != modules || !slices.Equal(record.Scope.Empty, record.Scope.Modules[:1]) || summaryTestKind(t, []byte(last)) != "merge" || len(merge.Summaries) != modules-1 {
+		t.Fatalf("one empty: exit=%d scope=%+v parts=%d\n%s", code, record.Scope, len(merge.Summaries), stderr)
+	}
+
+	transport = latestFixtureTransport(t)
+	transport.summaryAnswer = summaryUncitedAnswer
+	code, stdout, stderr = runSummaryCommand(t, checkout, "--max-cost", "1")
+	if code != 1 || stdout != "" || len(transport.requests) != modules || !initHas(stderr, "No module summary kept a statement") || !initHas(stderr, "so the merge was not sent.") {
+		t.Fatalf("all empty: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+}
+
+// An answer the answer scan could not check is reported as such.
+func TestSummaryFailureOfAnUncheckedAnswer(t *testing.T) {
+	err := fmt.Errorf("%w: %w", modelhandler.ErrCodebaseSummaryAnswerUnchecked, errors.New("scan failed"))
+	if code, why := summaryFailure(context.Background(), err); code != 1 || why != "The model's answer came back, but the answer scan could not check its statements for secrets." {
+		t.Fatalf("%d %q", code, why)
+	}
+}
+
+// With more modules than a summary sends requests for, it sends one for
+// each of the review.MaxSummaryParts ranked highest and the merge, and the
+// record names the others as left out, in rank order: with no imports
+// between them the modules tie, so in map order.
+func TestCodebaseSummaryNamesTheModulesLeftOut(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	files := map[string]string{}
+	for i := range review.MaxSummaryParts + 1 {
+		name := "mod" + strconv.Itoa(10+i)
+		files[name+"/go.mod"] = "module example.com/" + name + "\n\ngo 1.22\n"
+		files[name+"/main.go"] = "package main\n\nfunc main() {}\n"
+	}
+	commitFiles(t, checkout, files)
+	latestChangeSetup(t, checkout)
+	latestFixtureTransport(t)
+	code, _, stderr := runSummaryCommand(t, checkout, "--max-cost", "1")
+	whole := summaryTestNumber(t, stderr, `One request of (\d+) bytes for the whole codebase\.`)
+	if code != 0 {
+		t.Fatalf("whole: exit=%d\n%s", code, stderr)
+	}
+	previous := summaryCeiling
+	summaryCeiling = func(localreview.EstimatedRoutes) uint64 { return whole - 1 }
+	t.Cleanup(func() { summaryCeiling = previous })
+
+	transport := latestFixtureTransport(t)
+	code, stdout, stderr := runSummaryCommand(t, checkout, "--max-cost", "1", "--format", "json")
+	record := summaryTestRecord(t, stdout)
+	var kinds []string
+	for _, payload := range transport.payloads {
+		kinds = append(kinds, summaryTestKind(t, []byte(payload)))
+	}
+	all := slices.Sorted(slices.Values(slices.Concat(record.Scope.Modules, record.Scope.LeftOut)))
+	if code != 0 || !slices.Equal(kinds, append(slices.Repeat([]string{"module"}, review.MaxSummaryParts), "merge")) || len(record.Scope.Modules) != review.MaxSummaryParts ||
+		len(record.Scope.LeftOut) == 0 || !slices.Equal(record.Scope.LeftOut, all[review.MaxSummaryParts:]) || !slices.Contains(record.Scope.LeftOut, "mod22") {
+		t.Fatalf("exit=%d kinds=%v scope=%+v\n%s", code, kinds, record.Scope, stderr)
 	}
 }

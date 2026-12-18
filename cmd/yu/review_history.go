@@ -135,11 +135,14 @@ func orphanDiscussions(folder string) []string {
 }
 
 // ensurePrivateFolder creates folder, or checks that it is a private folder
-// of this account.
+// of this account, also when another command creates it first.
 func ensurePrivateFolder(folder string) error {
 	info, err := os.Lstat(folder)
 	if errors.Is(err, os.ErrNotExist) {
-		return fileauthority.MkdirPrivate(folder)
+		if err = fileauthority.MkdirPrivate(folder); !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err = os.Lstat(folder)
 	}
 	if err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return errors.New("the " + filepath.Base(folder) + " folder is not a private folder")

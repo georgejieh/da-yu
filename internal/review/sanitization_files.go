@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"slices"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/secretscan"
@@ -19,8 +20,11 @@ const fileContextReachBytes = 64 << 10
 // sanitizer scans each removed_lines source with its base file and every
 // other source with its head file, and masks in the source each secret found
 // there that overlaps it, so that a secret the source shows only part of is
-// masked. File returns a copy of the whole file, which the sanitizer clears
-// once it is done; the file itself is never sent.
+// masked. A codebase summary request's signatures, headings, excerpts and
+// entry points are scanned with the head file of their path, and its
+// steering file with SummarySteeringPath, each file with line breaks as LF.
+// File returns a copy of the whole file, which the sanitizer clears once it
+// is done; the file itself is never sent.
 type SanitizationFiles interface {
 	File(ctx context.Context, side LineSide, path string) ([]byte, error)
 }
@@ -33,6 +37,7 @@ type SanitizationFiles interface {
 // A custom checks request rebuilds its own contexts and reads no file.
 func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, files SanitizationFiles) ([][]byte, secretscan.FailureClass) {
 	var sources []contextSourceWire
+	var texts []sentText
 	switch {
 	case document.generation != nil:
 		sources = document.generation.Sources
@@ -40,6 +45,16 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 		sources = document.verification.Sources
 	case document.checkAuthoring != nil:
 		sources = document.checkAuthoring.Sources
+	case document.summary != nil:
+		texts = summarySentTexts(document.summary)
+	}
+	for index := range sources {
+		source := &sources[index]
+		side := LineSideHead
+		if source.Stage == ContextStageRemovedLines.String() {
+			side = LineSideBase
+		}
+		texts = append(texts, sentText{side: side, path: source.Path, line: source.StartLine, value: &source.Content})
 	}
 	type fileKey struct {
 		side LineSide
@@ -49,12 +64,8 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 	var read [][]byte
 	contents := map[fileKey][]byte{}
 	parts := map[fileKey][]sanitizedContextPart{}
-	for index := range sources {
-		source := &sources[index]
-		key := fileKey{LineSideHead, source.Path}
-		if source.Stage == ContextStageRemovedLines.String() {
-			key.side = LineSideBase
-		}
+	for _, text := range texts {
+		key := fileKey{text.side, text.path}
 		content, found := contents[key]
 		if !found {
 			if files == nil {
@@ -71,9 +82,12 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 			contents[key] = content
 			keys = append(keys, key)
 		}
-		start := lineStart(content, source.StartLine)
-		field := slices.IndexFunc(document.fields, func(reference sanitizedFieldReference) bool { return reference.value == &source.Content })
-		if start < 0 || field < 0 || !bytes.HasPrefix(content[start:], []byte(source.Content)) {
+		start := lineStart(content, text.line)
+		if start >= 0 && text.indented {
+			start += len(content[start:]) - len(bytes.TrimLeftFunc(content[start:], unicode.IsSpace))
+		}
+		field := slices.IndexFunc(document.fields, func(reference sanitizedFieldReference) bool { return reference.value == text.value })
+		if start < 0 || field < 0 || !bytes.HasPrefix(content[start:], []byte(*text.value)) {
 			return read, secretscan.FailurePolicy
 		}
 		parts[key] = append(parts[key], sanitizedContextPart{field, start})
@@ -92,6 +106,39 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 		}
 	}
 	return read, secretscan.FailureNone
+}
+
+// sentText is a field sent from the file at path on side, from line. An
+// indented text may follow space on its line and blank lines, as
+// strings.TrimSpace removes them.
+type sentText struct {
+	side     LineSide
+	path     string
+	line     int
+	value    *string
+	indented bool
+}
+
+// summarySentTexts are the file texts of a codebase summary request: its
+// signatures, headings, excerpts and entry points at their lines, and its
+// steering file, trimmed, in SummarySteeringPath.
+func summarySentTexts(w *codebaseSummaryWire) []sentText {
+	var texts []sentText
+	for i := range w.Signatures {
+		texts = append(texts, sentText{side: LineSideHead, path: w.Signatures[i].Path, line: w.Signatures[i].Line, value: &w.Signatures[i].Text})
+	}
+	for i := range w.Documents.Headings {
+		texts = append(texts, sentText{side: LineSideHead, path: w.Documents.Headings[i].Path, line: w.Documents.Headings[i].Line, value: &w.Documents.Headings[i].Text, indented: true})
+	}
+	for _, excerpts := range [][]summaryExcerptWire{w.Documents.Excerpts, w.EntryPoints} {
+		for i := range excerpts {
+			texts = append(texts, sentText{side: LineSideHead, path: excerpts[i].Path, line: excerpts[i].StartLine, value: &excerpts[i].Text})
+		}
+	}
+	if w.Steering != nil && w.Steering.File != nil {
+		texts = append(texts, sentText{side: LineSideHead, path: SummarySteeringPath, line: 1, value: &w.Steering.File.Text, indented: true})
+	}
+	return texts
 }
 
 // fileWindows returns where a file of size bytes is scanned around a source

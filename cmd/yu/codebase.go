@@ -93,11 +93,21 @@ func runCodebase(ctx context.Context, args []string, stdout, stderr io.Writer) i
 // needs from the commit.
 func commitMap(ctx context.Context, s *indexSession, graph *repoindex.Graph) (repoarch.Map, error) {
 	limits := repoarch.DefaultLimits()
-	contents, err := readCommitFiles(ctx, s, graph, repoarch.ContentPaths(graph.Files()), limits.MaxFileBytes)
+	in, err := commitMapInput(ctx, s, graph, limits)
 	if err != nil {
 		return repoarch.Map{}, err
 	}
-	return repoarch.Build(repoarch.GraphInput(graph, contents), limits), nil
+	return repoarch.Build(in, limits), nil
+}
+
+// commitMapInput is the input of the map of an indexed commit, with the
+// files it needs read from the commit.
+func commitMapInput(ctx context.Context, s *indexSession, graph *repoindex.Graph, limits repoarch.Limits) (repoarch.Input, error) {
+	contents, err := readCommitFiles(ctx, s, graph, repoarch.ContentPaths(graph.Files()), limits.MaxFileBytes)
+	if err != nil {
+		return repoarch.Input{}, err
+	}
+	return repoarch.GraphInput(graph, contents), nil
 }
 
 // commitConventions measures the conventions of an indexed commit,

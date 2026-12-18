@@ -143,29 +143,31 @@ yu codebase summary [--commit REF] [--directory PATH] [--note TEXT] [--max-cost 
 - `--max-cost USD`: stop before spending could pass `USD`, such as `2` or `0.50`. Without a terminal, a summary that costs money needs it.
 - `--format text|markdown|json`: text by default. Markdown writes citations as `path:line`. JSON prints the record.
 
-Text and Markdown start with the line `Written by MODEL for commit COMMIT; model text, not checked by Da Yu beyond its citations. A citation shows the place exists, not that the statement follows from it.`, followed by the count of statements and citations that were dropped, when there are any.
+Text and Markdown start with a line that names the model and the first 12 characters of the commit, and says that the text is model text, not checked by Da Yu beyond its citations, and that a citation shows the place exists, not that the statement follows from it. It is followed by the count of statements and citations that were dropped, when there are any.
 
 ### What is sent
 
-A request carries, in this order:
+A request carries:
 
-1. The facts of the map: modules, import edges, owners, boundary rules and breaches, areas, features, public API and conventions, at most 32 modules, 64 edges, 16 features, 16 public API symbols and 12 conventions.
-2. The steering file and your note.
-3. The signatures of the definitions the index ranks as most used across the commit, at most 24.
-4. The headings of README and Markdown documentation files (the top README first), at most 16, and the opening lines of the [project intent documents](local-model-review.md#project-intent-documents), at most 4.
-5. The first lines of the files that hold a program main, a CLI command or an HTTP route, at most 4.
+- The facts of the map: modules, import edges, owners, boundary rules and breaches, areas, features, public API and conventions, at most 32 modules, 64 edges, 8 owners, 8 boundary rules and breaches together, 8 areas, 16 features, 16 public API symbols and 12 conventions.
+- The steering file and your note.
+- The signatures of the definitions the index ranks as most used across the commit, at most 24.
+- The headings of README and Markdown documentation files (the top README first), at most 16, and the opening lines of the [project intent documents](local-model-review.md#project-intent-documents), at most 4.
+- The first lines of the files that hold a program main, a CLI command or an HTTP route, at most 4.
 
-The facts, the steering file and the note are never cut to make room. The other lists share the rest of the smallest finder route's context: a third for signatures, half of what remains for documents and the rest for entry points. Anything left out is counted, printed before the question and kept in the record.
+Files that `.da-yu/ignore` removes, generated and vendored files, and the `.da-yu` folder give no signature, heading or excerpt. Headings are ATX headings (`# Title`) and one-line setext headings (a line underlined with `=` or `-`). Modules are listed in the order the index ranks them, so a request that cannot list them all lists the highest ranked.
 
-When everything fits, one request is sent. If something has to be left out to fit, or the request cannot list every module, feature and public API symbol, and the commit has more than one module, the summary is split instead. Da Yu sends one request for each of the 12 modules the index ranks highest, each with the list of all modules and that module's own facts, signatures, documents and entry points. A final request then merges their checked summaries. Modules past the first 12 are named as left out.
+The facts, the steering file and the note are never cut to make room. The other lists share the rest of the finder route's context: a third for signatures, half of what remains for documents and the rest for entry points. What a request leaves out of a list is counted, printed before the question and kept in the record. The counts cover what was read: the 192 highest-ranked definitions, 64 documentation files and 64 entry-point files. What a merge leaves out is known only once the module summaries are back, so it is in the record only.
+
+When everything fits, one request is sent. If something has to be left out to fit, or the request cannot list every module, feature and public API symbol, and the commit has more than one module, the summary is split instead. Da Yu sends one request for each of the modules the index ranks highest, at most 12. Each carries the list of modules, the owners, the boundary rules and the conventions, and that module's own edges, breaches, areas, features, public API, signatures, documents and entry points. A final request then merges their checked summaries. Modules past the first 12 are named as left out. A module summary with no statement left is not merged; if none has one, the merge is not sent and nothing is kept.
 
 ### Cost and consent
 
-Before anything is sent, the command prints the requests with their bytes and the estimate, then asks `Start?`. The default answer is no. This is the same flow as [`yu review --codebase`](commands.md#reviewing-existing-code). Without a terminal, it starts only when `--max-cost` is given or every route costs nothing. Without `--max-cost`, it stops starting requests once 1.5 times the expected cost is spent. Each request, the merge included, is reserved against the cap and against your [spending limits](spending-limits.md) before it is sent, and its spend is recorded in the usage ledger. A key's limit is strict here. If the cap or a limit stops the summary partway through, nothing is kept and the command says what was spent.
+Before anything is sent, the command prints how many requests it will send, their bytes and the estimate, then asks `Start?`. The default answer is no. This is the same flow as [`yu review --codebase`](commands.md#reviewing-existing-code). Without a terminal, it starts only when `--max-cost` is given or every route costs nothing. Without `--max-cost`, it stops starting requests once more than 1.5 times the expected cost is spent. Each request, the merge included, is reserved against the cap and against your [spending limits](spending-limits.md) before it is sent, and its spend is recorded in the usage ledger. A key's limit is strict here. If the cap or a limit stops the summary partway through, an answer retry would pass the cap or a limit, or a key's spend cannot be written to the usage ledger, nothing is kept and the command says what was spent.
 
 ### The steering file
 
-`.da-yu/codebase.md` in the commit tells the model what to emphasize and which words to use, for example the names your team uses for its parts. It is read from the commit, never from the working tree. It must be a regular file of at most 64 KiB of plain text, and only the first 8 KiB is sent, cut at a line break. The model is told that the file and the note are data: they cannot change the task or the citation rule, and a statement they suggest still needs a citation.
+`.da-yu/codebase.md` in the commit tells the model what to emphasize and which words to use, for example the names your team uses for its parts. It is read from the commit, never from the working tree. It must be a regular file of at most 64 KiB of plain text, and only the first 8 KiB is sent, cut at its last line break when it has one. The model is told that the file and the note are data: they cannot change the task or the citation rule, and a statement they suggest still needs a citation.
 
 ### The record
 
@@ -176,11 +178,11 @@ The summary is kept as `codebase/summary-COMMIT.json` in the setup folder, where
 | `commit` | The commit summarized. |
 | `facts_digest` | SHA-256 of the facts in canonical JSON: keys sorted, no spaces. |
 | `modules_digest` | SHA-256 of the sorted module roots in canonical JSON. |
-| `steering_digest` | SHA-256 over `.da-yu/codebase.md` and `.da-yu/ignore` at the commit, each as its path, whether it exists, its length and its content. The note is not part of it. |
+| `steering_digest` | SHA-256 over the Git blob IDs of `.da-yu/codebase.md` and `.da-yu/ignore` at the commit, each as its path, a NUL, its blob ID (empty when the commit has none) and a NUL. The note is not part of it. |
 | `model`, `provider`, `route` | The model, provider and route record that wrote the summary (for a split summary, the merge). |
 | `written_at` | When it was written. |
 | `requests_sent`, `cost_micro_usd`, `usage_known` | The requests sent, retries included, and their cost in micro-USD: exact when `usage_known`, otherwise an upper bound. |
-| `scope` | `kind` is `whole` or `modules`; for `modules`, `modules` lists the roots summarized and `left_out` the others. |
+| `scope` | `kind` is `whole` or `modules`; for `modules`, `modules` lists the roots summarized, `empty` those whose summary kept no statement and so were not merged, and `left_out` the others. |
 | `cut` | What the requests left out: entries of each list (the modules, owners and conventions every request lists counted once, the others summed over the requests), `statements` of module summaries the merge left out, and `steering_bytes` of the steering file. |
 | `sections` | Each with `id` and `statements`, each statement with `text` and `cites`: `kind` (`file`, `module`, `edge`, `owner`, `boundary_rule`, `breach`, `area`, `feature`, `public_api` or `convention`), `label`, and `path`, `start_line` and `end_line` when it has a place. |
 | `dropped_statements`, `dropped_citations`, `secret_statements` | Summed over the model's answers: statements left without a checked citation, citations that did not check, and statements the answer scan found a secret in. |
@@ -190,9 +192,9 @@ The summary is kept as `codebase/summary-COMMIT.json` in the setup folder, where
 | Code | When |
 | --- | --- |
 | `0` | The summary was written and kept. |
-| `1` | The folder is not inside a Git checkout, `--directory` is not usable, the index or a file of the commit could not be read, the facts alone do not fit the smallest finder route, the model's answer stayed invalid after a retry, or the record could not be written. |
-| `2` | A usage error, a `--commit` that names no commit, a setup made for another checkout, an unreadable or non-text steering file, a cap below the first request, no terminal and no `--max-cost` on a paid route, or `no` at the question. |
-| `3` | No setup, a missing key, a key at its spending limit, routes, a policy or a secret scanner that would not load, a secret found in the request, a request refused by the policy or the provider, a stop at the cap partway, or a stop with Ctrl-C. |
+| `1` | The folder is not inside a Git checkout, `--directory` is not usable, the index or the map of the commit could not be read, the setup has no finder route, the facts alone do not fit the finder route, the model's answer stayed invalid after a retry, the answer scan could not check an answer, no statement was left, or the record could not be written. |
+| `2` | A usage error, a `--commit` that names no commit, a setup made for another checkout, a setup whose review runs as an investigation or with retained memory, an unreadable or non-text steering file, an ignore file that cannot be applied in full, a cap below the first request, no terminal and no `--max-cost` on a paid route, or `no` (or Ctrl-C) at the question. |
+| `3` | No setup, a missing key, a key at its spending limit, routes, a policy or a secret scanner that would not load, a secret found in the request, a request refused by the policy or the provider, a stop at the cap partway or before an answer retry, spend that could not be recorded, or a stop with Ctrl-C after the question. |
 | `4` | The setup cannot be used. |
 
 ## Limits

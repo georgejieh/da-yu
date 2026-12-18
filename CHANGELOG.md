@@ -9,12 +9,14 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - `yu codebase summary` asks the setup's finder model to summarize a commit for someone new to the
   codebase, in seven sections, with a citation for every statement. It sends the codebase facts,
   the steering file `.da-yu/codebase.md`, an optional `--note`, the most used signatures, the
-  README and docs headings and the first lines of entry points. When they do not fit one request,
-  it sends one request for each of the 12 highest-ranked modules and then merges their summaries.
-  Da Yu keeps only the citations it can check and drops a statement left with none. Like
-  `yu review --codebase`, it prints the estimate and asks before it sends anything, honors
-  `--max-cost` and the spending limits, and records the spend. The 4 newest summaries are kept in
-  the setup folder. It prints text, Markdown or JSON. See
+  README and docs headings and the first lines of entry points, leaving out files `.da-yu/ignore`
+  removes and generated or vendored files. When they do not fit one request, or one request would
+  leave modules, features or public API unlisted, it sends one request for each of the
+  highest-ranked modules, at most 12, and then merges their summaries. Da Yu keeps only the
+  citations it can check and drops a statement left with none; a summary with no statement left is
+  not kept. Like `yu review --codebase`, it prints the estimate and asks before it sends anything,
+  honors `--max-cost` and the spending limits, and records the spend. The 4 newest summaries are
+  kept in the setup folder. It prints text, Markdown or JSON. See
   [codebase](docs/codebase.md#summary).
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds

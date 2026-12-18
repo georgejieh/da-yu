@@ -99,11 +99,18 @@ type remoteModelTransport struct {
 	// customCheckStatus is the status every custom check is answered with,
 	// "pass" when empty; a fail cites line 1 of the check's first source.
 	customCheckStatus string
-	mu                sync.Mutex
-	requests          []string                     // "task:model"
-	providers         []map[string]json.RawMessage // each request's provider object, nil when absent
-	payloads          []string                     // each request's user message, as sent
-	reasoning         []string                     // each request as "model REASONING", REASONING empty when absent
+	// summaryAnswer, when set, answers each codebase summary request in
+	// place of remoteSummaryAnswer; summaryInvalid answers that many first
+	// ones with text that is not JSON; summaryHook runs while one is in
+	// flight, with its scope kind.
+	summaryAnswer  func(payload []byte) map[string]any
+	summaryInvalid int
+	summaryHook    func(kind string)
+	mu             sync.Mutex
+	requests       []string                     // "task:model"
+	providers      []map[string]json.RawMessage // each request's provider object, nil when absent
+	payloads       []string                     // each request's user message, as sent
+	reasoning      []string                     // each request as "model REASONING", REASONING empty when absent
 }
 
 // remoteSummaryAnswer answers a codebase summary request: an overview
@@ -301,6 +308,18 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			return nil, errors.New("invalid codebase summary request")
 		}
 		output = remoteSummaryAnswer(payload)
+		if r.summaryAnswer != nil {
+			output = r.summaryAnswer(payload)
+		}
+		if r.summaryHook != nil {
+			var asked struct {
+				Scope struct {
+					Kind string `json:"kind"`
+				} `json:"scope"`
+			}
+			_ = json.Unmarshal(payload, &asked)
+			r.summaryHook(asked.Scope.Kind)
+		}
 	default:
 		return nil, errors.New("unexpected task")
 	}
@@ -373,6 +392,10 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		text = append([]byte("<|message|>"), text...)
 	}
 	if packet.Task == "candidate_verification" && (verifications <= r.invalidVerifications || r.invalidVerificationsFrom > 0 && verifications >= r.invalidVerificationsFrom) {
+		text = append([]byte("<|message|>"), text...)
+	}
+	if packet.Task == "codebase_summary" && r.summaryInvalid > 0 {
+		r.summaryInvalid--
 		text = append([]byte("<|message|>"), text...)
 	}
 	if packet.Task == "finding_discussion" && r.invalidDiscussions > 0 {
