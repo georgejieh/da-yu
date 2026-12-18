@@ -732,7 +732,13 @@ function KeyField({
   const id = useId();
   const [again, setAgain] = useState(false);
   const entered = setupKey.entered ?? 0;
-  useEffect(() => setAgain(false), [entered]);
+  // A newly entered key closes the field again. This is done while rendering,
+  // not in an effect, so a click made before the effect ran is not undone.
+  const [shownEntered, setShownEntered] = useState(entered);
+  if (shownEntered !== entered) {
+    setShownEntered(entered);
+    setAgain(false);
+  }
   useEffect(() => {
     if (again) {
       input.current?.focus();
