@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,26 +116,15 @@ func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 			t.Fatalf("the generation request's target sources %v, want %v", targets, want)
 		}
 	}
-	var result struct {
-		Status       string `json:"status"`
-		Head         string `json:"head_revision_identity"`
-		Base         string `json:"base_revision_identity"`
-		ReviewTarget struct {
-			UnitID string `json:"unit_id"`
-			Origin string `json:"finding_origin"`
-			Files  []struct {
-				Path string `json:"path"`
-			} `json:"files"`
-		} `json:"review_target"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil || result.Status != "findings" || result.Base != "" || result.ReviewTarget.Origin != "existing" || result.ReviewTarget.UnitID != "u1" || len(result.ReviewTarget.Files) != 2 {
-		t.Fatalf("result %+v err=%v\n%s", result, err, stdout)
+	result := codebaseTestResult(t, stdout)
+	if result.Status != "findings" || !result.Complete || result.HeadDigest != head || len(result.Units) != 1 || result.Units[0].ID != "u1" || result.Units[0].State != codebaseUnitReviewed || len(result.Units[0].Ranges) != 2 || len(result.Findings) != 1 || result.Findings[0].Origin != "existing" || result.Findings[0].Unit != "u1" {
+		t.Fatalf("result %+v\n%s", result, stdout)
 	}
 	// The text result names where the finding was found, and the review is
 	// not kept as the last review of the branch.
 	latestFixtureTransport(t)
 	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--max-cost", "1")
-	if code != 4 || !strings.Contains(stdout, "origin: found in existing code") || !strings.Contains(stdout, "codebase review: 2 file ranges reviewed as existing code") {
+	if code != 4 || !strings.Contains(stdout, "origin: found in existing code") || !strings.Contains(stdout, "reviewed: the whole codebase at "+initShort(head)+": 1 of 1 units; 2 of 2 files") {
 		t.Fatalf("text: exit=%d\n%s\n%s", code, stdout, stderr)
 	}
 	if _, ok := readLastReview(dir); ok {
@@ -142,31 +132,14 @@ func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 	}
 }
 
-// A folder that does not fit one unit is refused with the limit it passes,
-// before anything is sent.
-func TestCodebaseReviewRefusesAFolderOverOneUnit(t *testing.T) {
+// A folder with no source file to review, and one outside the repository,
+// are refused before anything is sent.
+func TestCodebaseReviewRefusesAFolderWithNothingToReview(t *testing.T) {
 	checkout := latestChangeCheckout(t)
-	many := map[string]string{}
-	for i := range 17 {
-		many[fmt.Sprintf("many/f%02d.go", i)] = fmt.Sprintf("package many\nconst F%02d = %d\n", i, i)
-	}
-	line := "// " + strings.Repeat("x", 60) + "\n"
-	many["big/big.go"] = "package big\n" + strings.Repeat(line, (80<<10)/len(line))
-	for i := range 10 {
-		many[fmt.Sprintf("wide/w%d.go", i)] = "package wide\n" + strings.Repeat(line, (8<<10)/len(line))
-	}
-	long := "long/" + strings.Repeat("d", 200) + "/" + strings.Repeat("e", 200) + "/" + strings.Repeat("f", 120) + ".go"
-	many[long] = "package f\n"
-	commitFiles(t, checkout, many)
 	latestChangeSetup(t, checkout)
 	for _, test := range []struct {
 		path, want string
 	}{
-		{"many", "many holds more than 16 source files, the most one unit of a codebase review holds for now; give a smaller folder with --path. Nothing was sent."},
-		{"big", "big/big.go is"},
-		{"big", "a codebase review cannot review a file that large yet. Nothing was sent."},
-		{"wide", "bytes, the most one unit of a codebase review holds with this setup's models; give a smaller folder with --path. Nothing was sent."},
-		{"long", "cannot be named in a review, so a codebase review cannot review it yet; leave it out with paths.exclude in .da-yu/config.yaml. Nothing was sent."},
 		{"empty", "empty holds no source file to review at HEAD; tests and generated, vendored and excluded files are left out. Nothing was sent."},
 		{"..", "--path .. is not inside this repository. Nothing was sent."},
 	} {
@@ -185,7 +158,6 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		want string
 	}{
 		{[]string{"--path", "src"}, "yu review: --path names the folder of a codebase review; give it with --codebase."},
-		{[]string{"--codebase"}, "yu review: --codebase needs --path DIR: for now it reviews one folder that fits one unit."},
 		{[]string{"--codebase", "--path", "src", "--since-last"}, fmt.Sprintf(change, "since-last")},
 		{[]string{"--codebase", "--path", "src", "--branch"}, fmt.Sprintf(change, "branch")},
 		{[]string{"--codebase", "--path", "src", "--last-commit"}, fmt.Sprintf(change, "last-commit")},
@@ -196,7 +168,6 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--model-checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --model-checks."},
 		{[]string{"--codebase", "--path", "src", "--checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
 		{[]string{"--codebase", "--path", "src", "--issue", "7"}, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue."},
-		{[]string{"--codebase", "--path", "src", "--specialists", "security"}, "yu review: --codebase runs one reviewer, so it cannot be combined with --specialists; --profile picks a specialist."},
 		{[]string{"--codebase", "--path", "src", "--format", "sarif"}, "yu review: --codebase writes text, json or markdown; --format sarif cannot show its findings yet."},
 		{[]string{"--codebase", "--path", "src", "--checks", "--note-file", filepath.Join(t.TempDir(), "missing.txt")}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
 		{[]string{"--max-cost", "1"}, "yu review: --max-cost limits a codebase review; give it with --codebase."},
@@ -207,7 +178,10 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--max-units", "0"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
 		{[]string{"--codebase", "--path", "src", "--max-units", "1000001"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
 		{[]string{"--codebase", "--path", "src", "--max-units", "two"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
+		{[]string{"--codebase"}, ""},
 		{[]string{"--codebase", "--path", "src"}, ""},
+		{[]string{"--codebase", "--specialists", "auto", "--max-specialists", "2"}, ""},
+		{[]string{"--codebase", "--specialists", "security_probe"}, ""},
 		{[]string{"--codebase", "--path", "--checks"}, ""},
 		{[]string{"--codebase", "--path", "src", "--max-cost", "$2.50", "--max-units", "1000000"}, ""},
 		{[]string{"--codebase", "--path", "src", "--max-cost", "0"}, ""},
@@ -294,8 +268,7 @@ func TestCodebaseReviewSendsTheFolderOfHEADNotALinkedOne(t *testing.T) {
 
 // A codebase review reads the review config of HEAD: a file paths.exclude
 // matches is not reviewed, and custom checks refuse the review. The review
-// config is repository configuration, which forms a unit of its own, so
-// the review names the source folder.
+// config is repository configuration, which forms a unit of its own.
 func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 	checkout := latestChangeCheckout(t)
 	checkoutGit(t, checkout, "checkout", "-q", "main")
@@ -317,11 +290,25 @@ func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 		t.Fatalf("reviewed %v", paths)
 	}
 	// The whole checkout holds the review config and the source files of
-	// two modules, the top folder and src, which form three units.
+	// two modules, the top folder and src, which form three units, each
+	// reviewed once.
 	transport = latestFixtureTransport(t)
-	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".")
-	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "The files under . form 3 units: a codebase review reviews repository configuration, such as CI workflows, Dockerfiles and dependency manifests, apart from source files; give a smaller folder with --path. Nothing was sent.") {
-		t.Fatalf("three units: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	transport.generation, transport.otherFiles = "empty", true
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1")
+	result := codebaseTestResult(t, stdout)
+	if code != 3 || len(result.Findings) != 0 || !result.Complete || len(result.Units) != 3 || codebaseTestRequests(transport, "target_candidate_generation") != 3 {
+		t.Fatalf("three units: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	var config []string
+	for _, unit := range result.Units {
+		if unit.Config {
+			for _, value := range unit.Ranges {
+				config = append(config, value.Path)
+			}
+		}
+	}
+	if !slices.Equal(config, []string{".da-yu/config.yaml"}) {
+		t.Fatalf("configuration unit %v", config)
 	}
 	// --max-units 1 plans the first unit alone and says what it leaves out;
 	// without a terminal or --max-cost nothing is sent.
@@ -552,8 +539,8 @@ func TestCodebaseReviewKeepsKeyLimitsStrict(t *testing.T) {
 	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
 	estimate, _ := codebaseTestEstimate(t, dir, stderr)
 	reach := "Spending limit: this review may cost up to " + spending.FormatUSD(estimate.Runs[0].Reservation()) + ", which could take the $0.00 recorded this month to your $0.10 monthly limit for DA_YU_PROVIDER_REMOTE_TEST, so it was not started and nothing was sent."
-	var result map[string]any
-	if json.Unmarshal([]byte(stdout), &result) != nil || result["status"] != "refused" || len(transport.requests) != 0 || estimate.Runs[0].Reservation() <= 100_000 || !initHas(stderr, reach) {
+	result := codebaseTestResult(t, stdout)
+	if code != 4 || result.Status != "refused" || result.Stop == nil || result.Stop.Reason != codebaseStopLimit || result.Units[0].State != codebaseUnitLeftOut || len(transport.requests) != 0 || estimate.Runs[0].Reservation() <= 100_000 || !initHas(stderr, reach) {
 		t.Fatalf("would reach: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
 	}
 	spendingTestLimit(t, store, 10_000_000, spending.DefaultAlertPercents)
@@ -563,8 +550,8 @@ func TestCodebaseReviewKeepsKeyLimitsStrict(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(store.Directory(), 0o700) })
 	transport = latestFixtureTransport(t)
 	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
-	result = nil
-	if json.Unmarshal([]byte(stdout), &result) != nil || result["status"] != "refused" || len(transport.requests) != 0 || !initHas(stderr, "Spending limit not read for DA_YU_PROVIDER_REMOTE_TEST: ") || !initHas(stderr, "This review was not started and nothing was sent") {
+	result = codebaseTestResult(t, stdout)
+	if result.Status != "refused" || len(transport.requests) != 0 || !initHas(stderr, "Spending limit not read for DA_YU_PROVIDER_REMOTE_TEST: ") || !initHas(stderr, "This review was not started and nothing was sent") {
 		t.Fatalf("unreadable: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
 	}
 	if err := os.Chmod(store.Directory(), 0o700); err != nil {
@@ -603,5 +590,346 @@ func TestCodebaseAnswerRetryPassesTheCostCap(t *testing.T) {
 	}
 	if !retry(20) || costCap.Held() != 100 || retried.Load() != 20 || retry(1) {
 		t.Fatalf("held %d, retried %d", costCap.Held(), retried.Load())
+	}
+}
+
+// updateGolden rewrites the golden files of the codebase review reports.
+var updateGolden = flag.Bool("update", false, "rewrite the golden files")
+
+// codebaseGoldenHex matches the commits, run IDs and identities that differ
+// from run to run.
+var codebaseGoldenHex = regexp.MustCompile(`[0-9a-f]{12,}`)
+
+// codebaseCheckGolden compares a report, JSON indented and every run of hex
+// replaced, with the golden file at path. Run with -update to write it.
+func codebaseCheckGolden(t *testing.T, path, report string) {
+	t.Helper()
+	if strings.HasPrefix(report, "{") {
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, []byte(report), "", "  "); err != nil {
+			t.Fatal(err)
+		}
+		report = indented.String()
+	}
+	got := codebaseGoldenHex.ReplaceAllString(report, "<hex>")
+	if *updateGolden {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v: run the test with -update to write it", err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s differs from the golden file:\n%s", filepath.Base(path), got)
+	}
+}
+
+// codebaseTestResult decodes a codebase review's JSON report.
+func codebaseTestResult(t *testing.T, stdout string) codebaseReview {
+	t.Helper()
+	var result codebaseReview
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || result.Contract != codebaseReviewContract || result.Version != codebaseReviewVersion {
+		t.Fatalf("not a codebase review report (%v):\n%s", err, stdout)
+	}
+	return result
+}
+
+// codebaseTestRequests counts the requests of task the fixture answered.
+func codebaseTestRequests(transport *remoteModelTransport, task string) int {
+	count := 0
+	for _, request := range transport.requests {
+		if strings.HasPrefix(request, task+":") {
+			count++
+		}
+	}
+	return count
+}
+
+// codebaseTestUnitsSent lists the unit of each target generation request,
+// in the order sent.
+func codebaseTestUnitsSent(t *testing.T, transport *remoteModelTransport) []string {
+	t.Helper()
+	units := []string{}
+	for i, raw := range transport.payloads {
+		var payload codebasePayload
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.ReviewTarget == nil {
+			t.Fatalf("request %d has no review target: %v", i, err)
+		}
+		if payload.Task == "target_candidate_generation" {
+			units = append(units, payload.ReviewTarget.UnitID)
+		}
+	}
+	return units
+}
+
+// codebaseUnitsCheckout is latestChangeCheckout with src/keep.go and a
+// review config at HEAD: three units, the top folder's a.go and caller.go,
+// src's keep.go, and the review config, which is repository configuration.
+func codebaseUnitsCheckout(t *testing.T) string {
+	t.Helper()
+	checkout := latestChangeCheckout(t)
+	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": "version: 1\n", "src/keep.go": "package src\nconst Keep = 1\n"})
+	return checkout
+}
+
+// A codebase review of the whole checkout reviews every unit of the plan in
+// plan order, one run each, and writes one report: every finding is found
+// in existing code, the findings of the units are ranked together, and
+// near-identical findings at several places are shown once in text and
+// Markdown and kept apart in JSON. Off a terminal it prints no progress.
+func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := codebaseUnitsCheckout(t)
+	latestChangeSetup(t, checkout)
+	for _, format := range []string{"json", "text", "markdown"} {
+		transport := latestFixtureTransport(t)
+		transport.otherFiles = true
+		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", format, "--max-cost", "1")
+		if code != 4 || !slices.Equal(codebaseTestUnitsSent(t, transport), []string{"u1", "u2", "u3"}) || codebaseTestRequests(transport, "target_candidate_verification") != 3 || initHas(stderr, "Unit 1 of 3") {
+			t.Fatalf("%s: exit=%d requests=%v\nstdout:\n%s\nstderr:\n%s", format, code, transport.requests, stdout, stderr)
+		}
+		codebaseCheckGolden(t, filepath.Join(wd, "testdata", "codebase-review", "every-unit."+format), stdout)
+		switch format {
+		case "json":
+			result := codebaseTestResult(t, stdout)
+			if result.Status != "findings" || result.CI != "blocked" || !result.Complete || result.Stop != nil || len(result.Units) != 3 || len(result.Findings) != 3 {
+				t.Fatalf("result %+v", result)
+			}
+			units := map[string]bool{}
+			for i, finding := range result.Findings {
+				if finding.Rank != i+1 || finding.Origin != localreview.FindingOriginExisting || units[finding.Unit] {
+					t.Fatalf("finding %d: %+v", i, finding)
+				}
+				units[finding.Unit] = true
+			}
+			for _, unit := range result.Units {
+				if unit.State != codebaseUnitReviewed || len(unit.Members) != 1 || unit.Members[0].RunStatus != "succeeded" || !units[unit.ID] {
+					t.Fatalf("unit %+v", unit)
+				}
+			}
+		case "text":
+			also := regexp.MustCompile(`(?m)^also at: (.+)$`).FindAllStringSubmatch(stdout, -1)
+			if strings.Count(stdout, "\nfinding: ") != 1 || len(also) != 1 || len(strings.Split(also[0][1], ", ")) != 2 {
+				t.Fatalf("near-identical findings not shown once:\n%s", stdout)
+			}
+		}
+	}
+}
+
+// A review with specialists runs the general review and then each
+// specialist by profile ID on every unit; each specialist's finder request
+// carries the note that applies its guidance to existing code, and the
+// general review's does not. Without --specialists the setup's choice applies; auto
+// takes the specialists of the highest priority.
+func TestCodebaseReviewRunsEachSpecialistWithTheTargetNote(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetup(t, checkout)
+	note := "In this codebase review, where the guidance above speaks of the change"
+	for _, test := range []struct {
+		args    []string
+		members []string
+	}{
+		{[]string{"--specialists", "security_probe"}, []string{"general", "security_probe"}},
+		{[]string{"--specialists", "auto", "--max-specialists", "2"}, []string{"general", "bug_hunter", "security_probe"}},
+		{nil, []string{"general"}},
+	} {
+		transport := latestFixtureTransport(t)
+		code, stdout, stderr := runReviewCommand(t, checkout, append([]string{"--codebase", "--format", "json", "--max-cost", "1"}, test.args...)...)
+		result := codebaseTestResult(t, stdout)
+		if code != 4 || !slices.Equal(result.Members, test.members) || len(result.Units[0].Members) != len(test.members) || codebaseTestRequests(transport, "target_candidate_generation") != len(test.members) || len(result.Findings) != 1 || len(result.Findings[0].Contributors) != len(test.members) {
+			t.Fatalf("%v: exit=%d requests=%v\n%s\n%s", test.args, code, transport.requests, stdout, stderr)
+		}
+		for i, raw := range transport.payloads {
+			var packet localModelPacket
+			if err := json.Unmarshal([]byte(raw), &packet); err != nil {
+				t.Fatal(err)
+			}
+			if packet.Task != "target_candidate_generation" {
+				continue
+			}
+			system, err := review.TrustedModelRequestInstructions([]byte(raw))
+			specialist := len(packet.Specialist) > 0 && string(packet.Specialist) != "null"
+			if err != nil || strings.Contains(system, note) != specialist {
+				t.Fatalf("%v: request %d (specialist %v) has the note %v: %v", test.args, i, specialist, strings.Contains(system, note), err)
+			}
+		}
+	}
+}
+
+// A run that could pass the cost cap is not started: the review stops,
+// sends nothing more, leaves the later units out and says after how many
+// units it stopped and how to go on. Only the run that started is recorded.
+func TestCodebaseReviewStopsAtTheCostCapBetweenUnits(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	_, store := codebasePricedSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	_, _, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "0.01")
+	match := regexp.MustCompile(`give --max-cost (\d+\.\d\d) or more`).FindStringSubmatch(strings.Join(strings.Fields(stderr), " "))
+	if match == nil || len(transport.requests) != 0 {
+		t.Fatalf("no refusal before the first run:\n%s", stderr)
+	}
+	// The cap fits the first run; what it spends leaves too little for the
+	// next, which reserves as much.
+	transport = latestFixtureTransport(t)
+	transport.otherFiles, transport.promptTokens = true, 30_000
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", match[1])
+	result := codebaseTestResult(t, stdout)
+	if code != 4 || result.Status != "refused" || result.Stop == nil || result.Stop.Reason != codebaseStopCap || result.Stop.UnitsDone != 1 || !slices.Equal(transport.requests, []string{"target_candidate_generation:gemma4:31b", "target_candidate_verification:qwen3.5:397b"}) {
+		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	for _, text := range []string{stderr, result.Stop.Message} {
+		if !initHas(text, "Stopped at the cost cap after 1 of 3 units") || !initHas(text, "Continue with yu review --codebase --max-cost") {
+			t.Fatalf("the stop does not say where it stopped:\n%s", text)
+		}
+	}
+	if result.Units[0].State != codebaseUnitReviewed || result.Units[1].State != codebaseUnitLeftOut || result.Units[1].Reason != codebaseStopCap || result.Units[2].Reason != codebaseStopCap || len(result.Findings) != 1 {
+		t.Fatalf("units %+v", result.Units)
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 1 || entries[0].RequestsSent != 2 {
+		t.Fatalf("ledger %+v", entries)
+	}
+}
+
+// A unit whose run fails is recorded and the next unit is reviewed; the
+// review is incomplete and does not exit 0, even under --exit-code-policy
+// findings.
+func TestCodebaseReviewGoesOnAfterAFailedUnit(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	latestChangeSetup(t, checkout)
+	for _, policy := range []string{"default", "findings"} {
+		transport := latestFixtureTransport(t)
+		transport.otherFiles, transport.generation, transport.targetInvalid = true, "empty", map[string]bool{"u2": true}
+		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--exit-code-policy", policy)
+		result := codebaseTestResult(t, stdout)
+		sent := codebaseTestUnitsSent(t, transport)
+		if code != 3 || result.Status != "incomplete" || result.Complete || result.Stop != nil || !slices.Contains(sent, "u3") {
+			t.Fatalf("%s: exit=%d units sent %v\n%s\n%s", policy, code, sent, stdout, stderr)
+		}
+		failed := result.Units[1].Members[0]
+		if result.Units[1].State != codebaseUnitReviewed || failed.RunStatus == "succeeded" || failed.FailureDetail != "model_output_invalid" || result.Units[2].Members[0].RunStatus != "succeeded" {
+			t.Fatalf("%s: units %+v", policy, result.Units)
+		}
+	}
+	transport := latestFixtureTransport(t)
+	transport.otherFiles, transport.generation, transport.targetInvalid = true, "empty", map[string]bool{"u2": true}
+	code, stdout, _ := runReviewCommand(t, checkout, "--codebase", "--max-cost", "1")
+	if code != 3 || !strings.Contains(stdout, "not finished: u2 general (failed: ") || !strings.Contains(stdout, "incomplete: not every unit was reviewed to the end") {
+		t.Fatalf("text: exit=%d\n%s", code, stdout)
+	}
+}
+
+// A run that fails for a reason every later run would meet, such as a key
+// the provider does not accept, stops the review after it: nothing more is
+// sent and the report names the reason.
+func TestCodebaseReviewStopsAfterAFailureEveryRunWouldMeet(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.otherFiles, transport.targetStatus = true, http.StatusUnauthorized
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1")
+	result := codebaseTestResult(t, stdout)
+	if code != 4 || len(transport.requests) != 1 || result.Status != "refused" || result.Stop == nil || result.Stop.Reason != codebaseStopFailure || result.Stop.UnitsDone != 0 {
+		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	if !initHas(stderr, "the general review of u1 did not finish") || !initHas(stderr, "provider_authentication_failed") || !initHas(stderr, "every later run would end the same way") {
+		t.Fatalf("stderr does not name the reason:\n%s", stderr)
+	}
+	if result.Units[0].Members[0].FailureDetail != "provider_authentication_failed" || result.Units[1].State != codebaseUnitLeftOut || result.Units[1].Reason != codebaseStopFailure {
+		t.Fatalf("units %+v", result.Units)
+	}
+}
+
+// Ctrl-C, here the end of standard input under --stop-on-stdin-close,
+// stops the review in its run: the report says it was canceled, the later
+// units are left out and nothing more is sent; the run that was sent is
+// recorded.
+func TestCodebaseReviewStopsWhenCanceled(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	latestChangeSetup(t, checkout)
+	store := codebaseTestStore(t)
+	input, closer := io.Pipe()
+	previous := reviewChecksInput
+	reviewChecksInput = input
+	t.Cleanup(func() { reviewChecksInput = previous })
+	transport := latestFixtureTransport(t)
+	transport.otherFiles = true
+	transport.targetHook = func(ctx context.Context, unit string) {
+		_ = closer.Close()
+		<-ctx.Done()
+	}
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--stop-on-stdin-close")
+	result := codebaseTestResult(t, stdout)
+	if code != 3 || len(transport.requests) != 1 || result.Status != "canceled" || result.Stop == nil || result.Stop.Reason != codebaseStopCanceled || !initHas(stderr, "Stopped after 0 of 3 units: the review was canceled.") {
+		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	if result.Units[0].Members[0].Status != "canceled" || result.Units[1].State != codebaseUnitLeftOut || result.Units[2].Reason != codebaseStopCanceled {
+		t.Fatalf("units %+v", result.Units)
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 1 || entries[0].RequestsSent == 0 {
+		t.Fatalf("ledger %+v", entries)
+	}
+}
+
+// --max-units plans that many units, in rank order, and the report counts
+// the files it left out.
+func TestCodebaseReviewKeepsToMaxUnits(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.otherFiles = true
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--max-units", "1")
+	result := codebaseTestResult(t, stdout)
+	capped := slices.IndexFunc(result.LeftOut, func(left codebaseLeftOutWire) bool { return left.Reason == codebaseplan.ReasonUnitCap })
+	if code != 4 || !result.Complete || len(result.Units) != 1 || capped < 0 || result.LeftOut[capped].Files == 0 || !slices.Equal(codebaseTestUnitsSent(t, transport), []string{"u1"}) {
+		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+}
+
+// The index of HEAD reaches the planner: the plan is not incomplete for
+// want of it, and a file over the unit splits at the end of a top-level
+// definition.
+func TestCodebaseReviewPlansWithTheIndex(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	var big strings.Builder
+	big.WriteString("package big\n")
+	for i := 0; big.Len() < 80<<10; i++ {
+		fmt.Fprintf(&big, "func F%03d(x int) int {\n", i)
+		for j := range 12 {
+			fmt.Fprintf(&big, "\tx = x*%d + %d // %s\n", j+2, i, strings.Repeat("y", 40))
+		}
+		big.WriteString("\treturn x\n}\n")
+	}
+	commitFiles(t, checkout, map[string]string{"big/big.go": big.String()})
+	latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	transport.otherFiles, transport.generation = true, "empty"
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "big", "--format", "json", "--max-cost", "1")
+	result := codebaseTestResult(t, stdout)
+	if code != 3 || slices.Contains(result.Incomplete, codebaseplan.IncompleteNoIndex) || !result.Complete {
+		t.Fatalf("exit=%d incomplete=%v\n%s\n%s", code, result.Incomplete, stdout, stderr)
+	}
+	lines := strings.Split(big.String(), "\n")
+	parts := 0
+	for _, unit := range result.Units {
+		for _, value := range unit.Ranges {
+			if value.Path != "big/big.go" {
+				continue
+			}
+			parts++
+			if value.Part < value.Parts && lines[value.EndLine-1] != "}" {
+				t.Fatalf("part %+v does not end at a definition", value)
+			}
+		}
+	}
+	if parts < 2 {
+		t.Fatalf("big/big.go was not split: %+v", result.Units)
 	}
 }

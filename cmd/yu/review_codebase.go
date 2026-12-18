@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/georgejieh/da-yu/agentprofile"
 	"github.com/georgejieh/da-yu/codebaseplan"
 	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
@@ -19,13 +21,12 @@ import (
 	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoindex"
-	"github.com/georgejieh/da-yu/runtimeconfig"
 	"github.com/georgejieh/da-yu/spending"
 )
 
 // checkCodebaseReviewFlags refuses --path, --max-cost and --max-units
-// without --codebase, --codebase without --path, and --codebase with a flag
-// a codebase review cannot honor. It reads --max-cost and --max-units.
+// without --codebase, and --codebase with a flag a codebase review cannot
+// honor. It reads --max-cost and --max-units.
 func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool, stderr io.Writer) (int, bool) {
 	if !options.codebase {
 		if seen["path"] {
@@ -56,10 +57,6 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 		}
 		options.units = units
 	}
-	if options.path == "" {
-		fmt.Fprintln(stderr, "yu review: --codebase needs --path DIR: for now it reviews one folder that fits one unit.")
-		return 2, true
-	}
 	for _, name := range []string{"branch", "since-last", "last-commit", "base", "head", "uncommitted", "staged"} {
 		if seen[name] {
 			fmt.Fprintf(stderr, "yu review: --codebase reviews the code at HEAD, not a change, so it cannot be combined with --%s.\n", name)
@@ -76,12 +73,6 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 		fmt.Fprintln(stderr, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue.")
 		return 2, true
 	}
-	for _, name := range []string{"specialists", "max-specialists"} {
-		if seen[name] {
-			fmt.Fprintf(stderr, "yu review: --codebase runs one reviewer, so it cannot be combined with --%s; --profile picks a specialist.\n", name)
-			return 2, true
-		}
-	}
 	if options.format == "sarif" || options.format == "brief" {
 		fmt.Fprintf(stderr, "yu review: --codebase writes text, json or markdown; --format %s cannot show its findings yet.\n", options.format)
 		return 2, true
@@ -89,20 +80,24 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 	return 0, false
 }
 
-// runCodebaseReview is `yu review --codebase --path DIR`: the code at HEAD
-// under DIR, reviewed as existing code in one unit. A folder whose files do
-// not fit one unit is refused before anything is sent. It prints the
-// estimate and starts only with consent (startConsent) and when the run fits
-// the cost cap. The review is not kept in the review history.
+// runCodebaseReview is `yu review --codebase [--path DIR]`: the code at
+// HEAD, under DIR when given, reviewed as existing code unit by unit. It
+// builds the index of HEAD, plans the units with it, prints the estimate and
+// starts only with consent (startConsent) and when the first run fits the
+// cost cap. It writes one report of every unit. The review is not kept in
+// the review history.
 func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup, options latestReviewOptions, stdout, stderr io.Writer) int {
 	w.say("%s", w.style.paint(initToneHeading, "Da Yu · review the codebase"))
 	refuse := func(code int, text string) int {
 		w.say("  %s %s", w.bad, text)
 		return code
 	}
-	dir, ok := codebaseReviewDirectory(w.checkout, options.path)
-	if !ok {
-		return refuse(2, fmt.Sprintf("--path %s is not inside this repository. Nothing was sent.", terminalText(options.path, 200)))
+	dir := "."
+	if options.path != "" {
+		var ok bool
+		if dir, ok = codebaseReviewDirectory(w.checkout, options.path); !ok {
+			return refuse(2, fmt.Sprintf("--path %s is not inside this repository. Nothing was sent.", terminalText(options.path, 200)))
+		}
 	}
 	source, err := resolveLocalCheckoutHead(ctx, w.checkout)
 	if err != nil {
@@ -141,38 +136,10 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if parsed.format == "sarif" {
 		return refuse(2, "This setup's review writes SARIF, which cannot show a codebase review's findings yet. Nothing was sent. Pass --format text, json or markdown.")
 	}
-	if parsed.specialists.active() {
-		w.say("  %s A codebase review runs the general review; this setup's specialists are not run.", w.wait)
-		parsed.specialists = specialistRequest{}
-	}
 	parsed.codebase = true
-	inventory, policy, err := runtimeconfig.LoadProtectedConfiguration(ctx, parsed.inventory, parsed.policy)
+	members, err := codebaseMembers(parsed)
 	if err != nil {
-		return refuse(4, "The setup's routes or policy cannot be read. Nothing was sent. Run yu doctor.")
-	}
-	tokens := loadTokenRatios(tokenRatiosPath(parsed.inventory))
-	limits := codebaseplan.DefaultLimits(localreview.TargetUnitBytes(inventory, policy, tokens))
-	if options.units > 0 {
-		limits.MaxUnits = options.units
-	}
-	index := openReviewIndexSession(ctx, parsed, head)
-	if index == nil {
-		return refuse(1, "The repository's Git objects cannot be read. Nothing was sent.")
-	}
-	plan, err := codebasePlan(ctx, index, head, dir, config.exclude, limits)
-	index.close()
-	if err != nil {
-		return refuse(2, "The files of HEAD could not be read. Nothing was sent.")
-	}
-	unit, total, problem := codebaseUnit(plan, dir)
-	if problem != "" {
-		return refuse(2, problem+" Nothing was sent.")
-	}
-	files := len(unit.Ranges())
-	w.say("  Reviewing %s at %s as existing code: %d file%s, %d bytes.", terminalText(dir, 200), initShort(source.head), files, initPlural(files), total)
-	w.say("  A review sends the selected source to %s.", repo.setup.destination())
-	if allowed, _ := readChecksConsent(repo.directory, checksRepository(ctx, w.checkout)); allowed {
-		w.say("  %s Repository checks are on, but a codebase review runs no checks.", w.wait)
+		return refuse(1, "The specialists of this review could not be read. Nothing was sent.")
 	}
 	learnings, unreadable := enabledLearnings(repository, w.checkout)
 	if unreadable != "" {
@@ -180,18 +147,56 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	} else {
 		ctx = withReviewLearnings(ctx, learnings)
 	}
-	members := []review.ContextSpecialist{parsed.specialist}
-	estimate, err := localreview.EstimateCodebase(plan, members, inventory, policy, tokens)
+	if progress := startReviewProgress(stderr); progress != nil {
+		defer progress.stop()
+		ctx = withReviewProgress(ctx, progress)
+		stdout, stderr = stopWriter{progress, stdout}, progressWriter{progress, stderr}
+	}
+	prepare, cancel := wallclock.WithTimeout(ctx, parsed.timeout)
+	defer cancel()
+	inputs, status := prepareLocalModelReview(prepare, &parsed, repository, evidence.RevisionIdentity{}, evidence.RevisionIdentity{}, stderr)
+	defer inputs.index.close()
+	defer saveTokenRatios(ctx, inputs.tokensPath, inputs.tokens)
+	switch {
+	case ctx.Err() != nil:
+		return refuse(3, "The review was stopped before anything was sent.")
+	case status != "":
+		return refuse(codebaseUnstartedCode(status), "The review could not be prepared. Nothing was sent.")
+	case inputs.head != head:
+		return refuse(2, "HEAD moved while the review was prepared. Nothing was sent; run the review again.")
+	case inputs.index == nil:
+		return refuse(1, "The repository's Git objects cannot be read. Nothing was sent.")
+	}
+	limits := codebaseplan.DefaultLimits(localreview.TargetUnitBytes(inputs.inventory, inputs.policy, inputs.budgetTokens))
+	if options.units > 0 {
+		limits.MaxUnits = options.units
+	}
+	plan, err := codebasePlan(ctx, inputs.index, head, dir, config.exclude, limits)
 	if err != nil {
+		if ctx.Err() != nil {
+			return refuse(3, "The review was stopped before anything was sent.")
+		}
+		return refuse(2, "The files of HEAD could not be read. Nothing was sent.")
+	}
+	if len(plan.Units) == 0 {
+		return refuse(2, fmt.Sprintf("%s holds no source file to review at HEAD; tests and generated, vendored and excluded files are left out. Nothing was sent.", terminalText(dir, 200)))
+	}
+	files, size := codebasePlanSize(plan.Units)
+	w.say("  Reviewing %s at %s as existing code: %d file%s, %d bytes.", terminalText(dir, 200), initShort(source.head), files, initPlural(files), size)
+	w.say("  A review sends the selected source to %s.", repo.setup.destination())
+	if allowed, _ := readChecksConsent(repo.directory, checksRepository(ctx, w.checkout)); allowed {
+		w.say("  %s Repository checks are on, but a codebase review runs no checks.", w.wait)
+	}
+	estimate, err := localreview.EstimateCodebase(plan, members, inputs.inventory, inputs.policy, inputs.budgetTokens)
+	if err != nil || len(estimate.Runs) != len(plan.Units)*len(members) {
 		return refuse(1, "The cost of the review could not be estimated. Nothing was sent.")
 	}
 	costCap := spending.CapFor(estimate.Total, options.maxCostMicroUSD, options.maxCostSet)
 	for _, line := range codebaseplan.EstimateLines(plan, spending.EstimateView{Members: localreview.CodebaseMembers(members), Estimate: estimate.Total, Cap: costCap, Given: options.maxCostSet, CapFlag: "--max-cost"}) {
 		w.say("  %s", line)
 	}
-	first := estimate.Runs[0]
-	if !costCap.Allows(first.Reservation()) {
-		return refuse(2, capRefusal(costCap, first.Reservation()))
+	if first := estimate.Runs[0].Reservation(); !costCap.Allows(first) {
+		return refuse(2, capRefusal(costCap, first, 0, 0))
 	}
 	input := reviewChecksInput
 	if options.stopOnStdinClose {
@@ -201,25 +206,104 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 		return 2
 	}
 	w.say("  Running the review. This can take several minutes; press Ctrl-C to stop.")
-	return runCodebaseUnit(ctx, w.bad, parsed, repository, unit, codebaseRunCost{first.Reservation(), costCap}, stdout, stderr)
+	inputs.spending = newReviewSpending(inputs, parsed, stderr)
+	if inputs.spending != nil {
+		inputs.spending.strict = true
+	}
+	inputs.chatGPT = newPlanReview(inputs, stderr)
+	result := runCodebaseUnits(ctx, parsed, inputs, plan, members, estimate.Runs, costCap, w.bad, stderr)
+	result.finish(estimate.Total, costCap, options.maxCostSet)
+	reviewProgressOf(ctx).finish()
+	if result.partialCheckout {
+		fmt.Fprintln(stderr, partialCheckoutHint)
+	}
+	inputs.spending.finish()
+	return writeCodebaseReview(parsed.format, parsed.exitPolicy, parsed.renderOptions(), result, stdout, stderr)
 }
 
-// capRefusal says a run that reserves reservation was not started because
-// it could pass the cost cap, what the review spent, and the smallest cap
-// that lets the run start.
-func capRefusal(costCap *spending.Cap, reservation uint64) string {
+// codebaseUnstartedCode is the exit code of a review that could not start
+// with status, as a change review's unstarted result has it.
+func codebaseUnstartedCode(status string) int {
+	switch status {
+	case "refused":
+		return 4
+	case "failed":
+		return 1
+	}
+	return 3
+}
+
+// codebaseMembers are the members that review each unit of a codebase
+// review, in order: the specialist --profile names alone, or the general
+// review and then the specialists of --specialists by profile ID. With auto
+// they are the direct-review specialists of the highest catalog priority
+// (ties by profile ID), as many as --max-specialists allows: a codebase
+// review has no change to select them by.
+func codebaseMembers(options localModelReviewOptions) ([]review.ContextSpecialist, error) {
+	if !options.specialist.IsZero() {
+		return []review.ContextSpecialist{options.specialist}, nil
+	}
+	var chosen []review.ContextSpecialist
+	switch request := options.specialists; request.mode {
+	case specialistModeExplicit:
+		chosen = slices.Clone(request.explicit)
+	case specialistModeAuto:
+		catalog, err := agentprofile.DefaultCatalog()
+		if err != nil {
+			return nil, err
+		}
+		type ranked struct {
+			specialist review.ContextSpecialist
+			priority   uint8
+		}
+		var all []ranked
+		for _, id := range review.ContextSpecialistProfileIDs() {
+			specialist, err := review.NewContextSpecialist(id)
+			if err != nil {
+				return nil, err
+			}
+			profile, _ := catalog.Profile(agentprofile.ProfileID(id))
+			all = append(all, ranked{specialist, profile.Priority()})
+		}
+		// The IDs are sorted, so a stable sort keeps ties in ID order.
+		slices.SortStableFunc(all, func(a, b ranked) int { return cmp.Compare(b.priority, a.priority) })
+		for _, value := range all[:min(len(all), request.max)] {
+			chosen = append(chosen, value.specialist)
+		}
+	}
+	slices.SortFunc(chosen, func(a, b review.ContextSpecialist) int { return strings.Compare(a.ProfileID(), b.ProfileID()) })
+	return append([]review.ContextSpecialist{{}}, chosen...), nil
+}
+
+// codebasePlanSize counts the files and bytes of units: each path once,
+// its ranges' bytes together.
+func codebasePlanSize(units []codebaseplan.Unit) (files, size int) {
+	paths := map[string]bool{}
+	for _, unit := range units {
+		size += unit.Bytes
+		for _, r := range unit.Ranges {
+			paths[r.Path] = true
+		}
+	}
+	return len(paths), size
+}
+
+// capRefusal words a stop at the cost cap before a run that reserves
+// reservation, naming the smallest cap that lets the run start. Before the
+// review starts, units is zero and nothing was sent; later it says after
+// how many of units the review stopped and what it spent.
+func capRefusal(costCap *spending.Cap, reservation uint64, done, units int) string {
 	limit, _ := costCap.Limit()
 	spent, exact := costCap.Spent()
-	sent := "Nothing was sent"
-	if spent > 0 {
-		upTo := ""
-		if !exact {
-			upTo = "up to "
-		}
-		sent = fmt.Sprintf("The review spent %s%s and sent nothing more", upTo, spending.FormatUSD(spent))
+	need := strings.TrimPrefix(spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation)), "$")
+	if units == 0 {
+		return fmt.Sprintf("The next run of this review may cost up to %s, which could pass the cost cap of %s. Nothing was sent. To continue, give --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
 	}
-	need := spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation))
-	return fmt.Sprintf("The next run of this review may cost up to %s, which could pass the cost cap of %s. %s. To continue, give --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), sent, strings.TrimPrefix(need, "$"))
+	upTo := ""
+	if !exact {
+		upTo = "up to "
+	}
+	return fmt.Sprintf("Stopped at the cost cap after %d of %d units (%s%s spent). The next run may cost up to %s, which could pass the cap of %s. Continue with yu review --codebase --max-cost %s or more.", done, units, upTo, spending.FormatUSD(spent), spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
 }
 
 // codebaseAnswerRetry allows an answer retry of a run only when its
@@ -280,129 +364,58 @@ func codebaseReviewDirectory(checkout, value string) (string, bool) {
 }
 
 // codebasePlan plans the units of a codebase review of dir at head from
-// the tree of head alone, without the index.
-func codebasePlan(ctx context.Context, session *indexSession, head evidence.RevisionIdentity, dir string, exclude []string, limits codebaseplan.Limits) (codebaseplan.Plan, error) {
-	tree, err := repoindex.NewGitTree(session.store, head)
+// the tree of head and the review's index of head. An index whose build was
+// cut by its time bound, or that cannot be loaded, is left out, and the plan
+// says its ranking and facts are incomplete.
+func codebasePlan(ctx context.Context, index *reviewIndexContext, head evidence.RevisionIdentity, dir string, exclude []string, limits codebaseplan.Limits) (codebaseplan.Plan, error) {
+	tree, err := repoindex.NewGitTree(index.session.store, head)
 	if err != nil {
 		return codebaseplan.Plan{}, err
 	}
-	return codebaseplan.Build(ctx, codebaseplan.Input{Head: head, Tree: tree, Exclude: exclude, Path: dir, Limits: limits})
+	var graph *repoindex.Graph
+	if index.state == review.ContextIndexUsed {
+		if loaded, err := index.session.index.Load(ctx, index.session.algorithm, head.Digest()); err == nil && loaded.Coverage().Commit == head.Digest() {
+			graph = loaded
+		}
+	}
+	return codebaseplan.Build(ctx, codebaseplan.Input{Head: head, Tree: tree, Graph: graph, Exclude: exclude, Path: dir, Limits: limits})
 }
 
-// codebaseUnit returns the one unit of a plan of dir and its size in
-// bytes. problem says why the plan holds none or more than one, or names a
-// file under dir it left out that a review of one unit refuses: a file it
-// could not read, could not name or could not split small enough, or files
-// past its read bounds.
-func codebaseUnit(plan codebaseplan.Plan, dir string) (unit targethandler.Unit, total int, problem string) {
-	shown, limits := terminalText(dir, 200), plan.Limits
-	if slices.Contains(plan.Incomplete, codebaseplan.IncompleteTree) {
-		return unit, 0, "The files of HEAD could not be listed."
-	}
-	if paths := plan.LeftOutOf(codebaseplan.ReasonUnnameable).Paths; len(paths) > 0 {
-		return unit, 0, fmt.Sprintf("The path %s cannot be named in a review, so a codebase review cannot review it yet; leave it out with paths.exclude in %s.", terminalText(paths[0], 200), localreview.ReviewConfigPath)
-	}
-	if paths := plan.LeftOutOf(codebaseplan.ReasonUnreadable).Paths; len(paths) > 0 {
-		return unit, 0, fmt.Sprintf("%s could not be read.", terminalText(paths[0], 200))
-	}
-	if paths := plan.LeftOutOf(codebaseplan.ReasonFileSize).Paths; len(paths) > 0 {
-		return unit, 0, fmt.Sprintf("%s is over %d bytes, or holds a line over the %d bytes one unit of a codebase review holds with this setup's models; a codebase review cannot review a file that large yet.", terminalText(paths[0], 200), limits.MaxFileBytes, limits.UnitBytes)
-	}
-	if plan.LeftOutOf(codebaseplan.ReasonReadLimit).Files > 0 {
-		return unit, 0, fmt.Sprintf("The files under %s are over %d bytes or %d files to read; give a smaller folder with --path.", shown, limits.MaxReadBytes, limits.MaxReadFiles)
-	}
-	switch len(plan.Units) {
-	case 0:
-		return unit, 0, fmt.Sprintf("%s holds no source file to review at HEAD; tests and generated, vendored and excluded files are left out.", shown)
-	case 1:
-		one := plan.Units[0]
-		spec, err := one.Target(plan.Head)
-		if err != nil {
-			return unit, one.Bytes, "The files could not be made into one unit."
-		}
-		return spec, one.Bytes, ""
-	}
-	var split []codebaseplan.Range
-	ranges, config, modules := 0, false, map[string]bool{}
-	for _, u := range plan.Units {
-		ranges += len(u.Ranges)
-		config = config || u.Config
-		if !u.Config {
-			modules[u.Module] = true
-		}
-		for _, r := range u.Ranges {
-			if r.Parts > 1 {
-				split = append(split, r)
-			}
-		}
-	}
-	switch {
-	case len(split) > 0:
-		first := slices.MinFunc(split, func(a, b codebaseplan.Range) int { return strings.Compare(a.Path, b.Path) })
-		return unit, 0, fmt.Sprintf("%s is %d bytes, over the %d bytes one unit of a codebase review holds with this setup's models; a codebase review cannot review a file that large yet.", terminalText(first.Path, 200), first.FileBytes, limits.UnitBytes)
-	case config && len(modules) > 0:
-		return unit, 0, fmt.Sprintf("The files under %s form %d units: a codebase review reviews repository configuration, such as CI workflows, Dockerfiles and dependency manifests, apart from source files; give a smaller folder with --path.", shown, len(plan.Units))
-	case len(modules) > 1:
-		return unit, 0, fmt.Sprintf("The files under %s belong to %d modules, and one unit of a codebase review holds files of one module; give a smaller folder with --path.", shown, len(modules))
-	case ranges > limits.MaxUnitRanges:
-		return unit, 0, fmt.Sprintf("%s holds more than %d source files, the most one unit of a codebase review holds for now; give a smaller folder with --path.", shown, limits.MaxUnitRanges)
-	}
-	return unit, 0, fmt.Sprintf("The source files under %s are over %d bytes, the most one unit of a codebase review holds with this setup's models; give a smaller folder with --path.", shown, limits.UnitBytes)
+// codebaseRunOutcome is what one run of a codebase review did.
+type codebaseRunOutcome struct {
+	// stop is codebaseStopCap or codebaseStopLimit for a run that was not
+	// started because it could pass the cost cap or a key's spending limit;
+	// it holds nothing then.
+	stop   string
+	result localreview.Result
+	// reserved is what the run and its answer retries held, and spent what
+	// it cost: the settled cost when known is set, otherwise its upper bound.
+	reserved, spent uint64
+	known           bool
+	partialCheckout bool
 }
 
-// runCodebaseUnit runs the review of one unit and writes its result, as a
-// direct review of a change runs its one member. bad marks a refusal. The
-// run reserves cost.reservation against the cost cap and the keys' spending
-// limits before it starts, each answer retry its own reservation, and it
-// settles them once its spend is in the ledger.
-func runCodebaseUnit(ctx context.Context, bad string, options localModelReviewOptions, repository evidence.RepositoryIdentity, unit targethandler.Unit, cost codebaseRunCost, stdout, stderr io.Writer) int {
-	unstarted := func(status string) int {
-		result, err := localreview.NewUnstartedSpecialistResult(status, options.objectStoreProfile, options.specialist)
-		if err != nil {
-			return 1
-		}
-		result = localreview.WithReviewTarget(localreview.WithReviewConfig(result, reviewConfigOf(ctx)), unit)
-		return writeLocalModelResultWithOptions(options.format, options.exitPolicy, options.renderOptions(), result, stdout, stderr)
-	}
-	if progress := startReviewProgress(stderr); progress != nil {
-		defer progress.stop()
-		ctx = withReviewProgress(ctx, progress)
-		stdout, stderr = stopWriter{progress, stdout}, progressWriter{progress, stderr}
-	}
-	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
-	defer cancel()
-	inputs, status := prepareLocalModelReview(execution, &options, repository, evidence.RevisionIdentity{}, evidence.RevisionIdentity{}, stderr)
-	defer inputs.index.close()
-	defer saveTokenRatios(ctx, inputs.tokensPath, inputs.tokens)
-	if status == "" && inputs.head != unit.Head() {
-		fmt.Fprintf(stderr, "  %s HEAD moved while the files to review were listed. Nothing was sent; run the review again.\n", bad)
-		status = "refused"
-	}
-	if status != "" {
-		return unstarted(status)
-	}
-	inputs.unit = &unit
-	inputs.spending = newReviewSpending(inputs, options, stderr)
-	if inputs.spending != nil {
-		inputs.spending.strict = true
-	}
-	inputs.chatGPT = newPlanReview(inputs, stderr)
+// runCodebaseRun runs one member's review of one unit of a codebase review
+// in a fresh session, under the review's timeout, as a direct review of a
+// change runs its one member. The run reserves cost.reservation against the
+// cost cap and then the keys' spending limits before it starts, each answer
+// retry its own reservation, and it settles them once its spend is in the
+// ledger. Runs share inputs: the index, the token estimators, the scanner
+// factory and the spending state.
+func runCodebaseRun(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, unit targethandler.Unit, specialist review.ContextSpecialist, cost codebaseRunCost) codebaseRunOutcome {
 	if !cost.costCap.Reserve(cost.reservation) {
-		fmt.Fprintf(stderr, "  %s %s\n", bad, capRefusal(cost.costCap, cost.reservation))
-		return unstarted("refused")
+		return codebaseRunOutcome{stop: codebaseStopCap}
 	}
 	if !inputs.spending.reserve(cost.reservation) {
 		cost.costCap.Settle(cost.reservation, 0, true)
-		result, err := localreview.NewSpendingLimitRefusalResult(options.objectStoreProfile, options.specialist)
-		if err != nil {
-			return 1
-		}
-		result = localreview.WithReviewTarget(localreview.WithReviewConfig(result, reviewConfigOf(ctx)), unit)
-		return writeLocalModelResultWithOptions(options.format, options.exitPolicy, options.renderOptions(), result, stdout, stderr)
+		return codebaseRunOutcome{stop: codebaseStopLimit}
 	}
+	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
+	defer cancel()
+	inputs.unit = &unit
 	var retried atomic.Uint64
 	inputs.answerRetry = codebaseAnswerRetry(cost.costCap, inputs.spending, &retried)
-	member, ok := runLocalModelReviewMember(ctx, execution, options, inputs, options.specialist, false)
+	member, _ := runLocalModelReviewMember(ctx, execution, options, inputs, specialist, false)
 	if member.open != nil {
 		closeMember(inputs, &member)
 		inputs.chatGPT.finish(execution)
@@ -414,14 +427,101 @@ func runCodebaseUnit(ctx context.Context, bad string, options localModelReviewOp
 	}
 	cost.costCap.Settle(held, spent, known)
 	inputs.spending.release(held)
-	if !ok {
-		return 1
+	return codebaseRunOutcome{result: member.result, reserved: held, spent: spent, known: known, partialCheckout: member.partialCheckout}
+}
+
+// runCodebaseUnits reviews the units of plan in plan order, each by members
+// in order, one run at a time; runs are the estimate's, in the same order.
+// A run that does not finish is recorded and the next one starts, except
+// that no run starts once the next one could pass the cost cap or a key's
+// spending limit, once the review is canceled, or after a run that did not
+// finish for a reason every later run would meet (codebaseRepeats). bad
+// marks the line that says why it stopped.
+func runCodebaseUnits(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, plan codebaseplan.Plan, members []review.ContextSpecialist, runs []localreview.CodebaseRun, costCap *spending.Cap, bad string, stderr io.Writer) *codebaseReview {
+	result := newCodebaseReview(plan, members)
+	progress := reviewProgressOf(ctx)
+	defer progress.setUnit("")
+	total, done := len(plan.Units), 0
+	stop := func(reason, message string) {
+		result.Stop = &codebaseStopWire{Reason: reason, UnitsDone: done, Message: message}
+		fmt.Fprintf(stderr, "  %s %s\n", bad, message)
 	}
-	result := localreview.WithReviewConfig(member.result, reviewConfigOf(ctx))
-	reviewProgressOf(ctx).finish()
-	if member.partialCheckout {
-		fmt.Fprintln(stderr, partialCheckoutHint)
+	for index, unit := range plan.Units {
+		state := &result.Units[index]
+		target, targetErr := unit.Target(plan.Head)
+		for m, specialist := range members {
+			if result.Stop == nil && ctx.Err() != nil {
+				stop(codebaseStopCanceled, fmt.Sprintf("Stopped after %d of %d units: the review was canceled.", done, total))
+			}
+			if result.Stop != nil {
+				state.Members = append(state.Members, codebaseMemberWire{Member: memberLabel(specialist), Status: codebaseNotRun})
+				continue
+			}
+			progress.setUnit(codebaseProgressText(index, total, unit, costCap))
+			cost := codebaseRunCost{runs[index*len(members)+m].Reservation(), costCap}
+			var outcome codebaseRunOutcome
+			if targetErr == nil {
+				outcome = runCodebaseRun(ctx, options, inputs, target, specialist, cost)
+			}
+			switch outcome.stop {
+			case codebaseStopCap:
+				stop(codebaseStopCap, capRefusal(costCap, cost.reservation, done, total))
+			case codebaseStopLimit:
+				stop(codebaseStopLimit, fmt.Sprintf("Stopped at a spending limit after %d of %d units.", done, total))
+			}
+			if outcome.stop != "" {
+				state.Members = append(state.Members, codebaseMemberWire{Member: memberLabel(specialist), Status: codebaseNotRun})
+				continue
+			}
+			member := result.addRun(index, specialist, outcome)
+			switch {
+			case ctx.Err() != nil:
+				stop(codebaseStopCanceled, fmt.Sprintf("Stopped after %d of %d units: the review was canceled.", done, total))
+			case codebaseRepeats(member):
+				stop(codebaseStopFailure, fmt.Sprintf("Stopped after %d of %d units: the %s review of %s did not finish (%s), and every later run would end the same way.", done, total, member.Member, unit.ID, codebaseMemberProblem(member)))
+			}
+		}
+		state.State = codebaseUnitReviewed
+		switch {
+		case !slices.ContainsFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status != codebaseNotRun }):
+			state.State, state.Reason, state.Members = codebaseUnitLeftOut, result.Stop.Reason, []codebaseMemberWire{}
+		case !slices.ContainsFunc(state.Members, func(m codebaseMemberWire) bool { return m.Status == codebaseNotRun }):
+			done++
+		}
 	}
-	inputs.spending.finish()
-	return writeLocalModelResultWithOptions(options.format, options.exitPolicy, options.renderOptions(), result, stdout, stderr)
+	return result
+}
+
+// codebaseRepeatingDetails are the failure details of a run that every
+// later run of the review would meet: the provider refused the key, the
+// account or the route, or no route may take the request.
+var codebaseRepeatingDetails = []string{"provider_authentication_failed", "provider_authorization_denied", "provider_payment_required", "provider_model_unavailable",
+	"provider_model_retired", "provider_request_rejected", "no_eligible_route", localreview.FailureDetailProviderNoAllowedEndpoint}
+
+// codebaseRepeats reports a run that did not finish for a reason every
+// later run would meet: it was not opened, because the scan helper, the
+// credentials, the objects, the ChatGPT plan's usage limit or the session
+// refused it, or it failed with one of codebaseRepeatingDetails. A canceled
+// run is not one.
+func codebaseRepeats(member codebaseMemberWire) bool {
+	if member.RunStatus == "succeeded" || member.RunStatus == "unknown" || member.Status == "canceled" {
+		return false
+	}
+	return member.RunStatus == "not_opened" || slices.Contains(codebaseRepeatingDetails, member.FailureDetail)
+}
+
+// codebaseProgressText leads the progress of the runs of unit, the
+// index-th of total: its module, its first path and what the review spent
+// against the cost cap.
+func codebaseProgressText(index, total int, unit codebaseplan.Unit, costCap *spending.Cap) string {
+	first := ""
+	if len(unit.Ranges) > 0 {
+		first = unit.Ranges[0].Path
+	}
+	spent, _ := costCap.Spent()
+	money := spending.FormatUSD(spent) + " spent"
+	if limit, limited := costCap.Limit(); limited {
+		money = fmt.Sprintf("%s of %s spent", spending.FormatUSD(spent), spending.FormatUSD(limit))
+	}
+	return fmt.Sprintf("Unit %d of %d · %s · %s · %s", index+1, total, terminalText(codebaseModuleText(unit.Module, unit.Config), 80), terminalText(first, 120), money)
 }

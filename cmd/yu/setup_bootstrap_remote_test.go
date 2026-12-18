@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,8 +63,21 @@ type remoteModelTransport struct {
 	generation     string
 	generationHook func()
 	// otherFiles accepts requests that carry neither a.go nor caller.go, as a
-	// review of commits that changed only other files sends.
+	// review of commits that changed only other files sends. A codebase
+	// review's request without them gets its candidate on the first line of
+	// its first review_target source, citing that source.
 	otherFiles bool
+	// targetInvalid answers the target generation requests of these units
+	// with text that is not JSON, and targetStatus, when set, every target
+	// generation request with that HTTP status and no usage. targetHook runs
+	// while a target generation request is in flight, with the request's
+	// context and unit; a request whose context it ends fails.
+	targetInvalid map[string]bool
+	targetStatus  int
+	targetHook    func(ctx context.Context, unit string)
+	// promptTokens, when set, is the prompt tokens every answer reports
+	// using instead of 120.
+	promptTokens int
 	// invalidVerifications answers that many first verification requests
 	// with text that is not JSON, and invalidVerificationsFrom, when set,
 	// every one from that number on, counting every verification request the
@@ -157,10 +171,13 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	}
 	// A codebase review anchors its candidate on the reviewed code itself.
 	target := strings.HasPrefix(packet.Task, "target_")
-	var changed, caller localModelSource
+	var changed, caller, first localModelSource
 	for _, source := range packet.Sources {
 		if target && source.Stage != "review_target" {
 			continue
+		}
+		if first.ID == "" {
+			first = source
 		}
 		switch source.Path {
 		case "a.go":
@@ -173,13 +190,17 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		return nil, errors.New("remote request omitted changed code or caller")
 	}
 	evidenceIDs := []string{changed.ID, caller.ID}
+	anchor := 2
+	if target && changed.ID == "" && first.ID != "" {
+		changed, evidenceIDs, anchor = first, []string{first.ID}, first.Start
+	}
 	var output any
 	switch packet.Task {
 	case "candidate_generation", "target_candidate_generation":
 		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid generation request")
 		}
-		output = map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
+		output = map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed.ID, "start_line": anchor, "end_line": anchor}, "evidence_ids": evidenceIDs}}}
 	case "candidate_verification", "target_candidate_verification":
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid verification request")
@@ -267,6 +288,23 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	if packet.Task == "candidate_generation" && r.generationHook != nil {
 		r.generationHook()
 	}
+	var unit struct {
+		ReviewTarget struct {
+			UnitID string `json:"unit_id"`
+		} `json:"review_target"`
+	}
+	if packet.Task == "target_candidate_generation" {
+		_ = json.Unmarshal(payload, &unit)
+		if r.targetHook != nil {
+			r.targetHook(request.Context(), unit.ReviewTarget.UnitID)
+			if err := request.Context().Err(); err != nil {
+				return nil, err
+			}
+		}
+		if r.targetStatus != 0 {
+			failure = r.targetStatus
+		}
+	}
 	if packet.Task == "candidate_verification" && r.verificationStatus != 0 {
 		failure = r.verificationStatus
 	}
@@ -280,6 +318,9 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	if packet.Task == "candidate_generation" && r.generation == "malformed" {
 		text = []byte(`{"schema_version":3,"candidates":[`)
 	}
+	if packet.Task == "target_candidate_generation" && r.targetInvalid[unit.ReviewTarget.UnitID] {
+		text = append([]byte("<|message|>"), text...)
+	}
 	if packet.Task == "candidate_verification" && (verifications <= r.invalidVerifications || r.invalidVerificationsFrom > 0 && verifications >= r.invalidVerificationsFrom) {
 		text = append([]byte("<|message|>"), text...)
 	}
@@ -287,7 +328,11 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		r.invalidDiscussions--
 		text = append([]byte("<|message|>"), text...)
 	}
-	usage := map[string]any{"prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200}
+	prompt := 120
+	if r.promptTokens > 0 {
+		prompt = r.promptTokens
+	}
+	usage := map[string]any{"prompt_tokens": prompt, "completion_tokens": 80, "total_tokens": prompt + 80}
 	if strings.HasPrefix(r.target, "https://openrouter.ai/") {
 		usage["cost"], usage["is_byok"] = 0.0012, false
 		usage["cost_details"] = map[string]any{"upstream_inference_prompt_cost": 0.0008, "upstream_inference_completions_cost": 0.0004, "upstream_inference_cost": nil}

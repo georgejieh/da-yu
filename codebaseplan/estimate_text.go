@@ -31,16 +31,27 @@ var leftOutWords = map[string]string{
 func EstimateLines(plan Plan, view spending.EstimateView) []string {
 	view.Subject = plan.subject()
 	lines := view.Lines()
-	var parts []string
-	for _, reason := range reasons {
-		if left := plan.LeftOutOf(reason); left.Files > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", left.Files, leftOutWords[reason]))
-		}
-	}
-	if len(parts) > 0 {
-		lines = append(lines, "Left out: "+strings.Join(parts, ", ")+".")
+	if text := LeftOutText(plan.LeftOut); text != "" {
+		lines = append(lines, "Left out: "+text+".")
 	}
 	return lines
+}
+
+// LeftOutText words the files left out by reason, in the order a plan lists
+// the reasons, such as "12 generated, 3 test files (context only)"; it is
+// empty when none is.
+func LeftOutText(leftOut []LeftOut) string {
+	files := map[string]int{}
+	for _, left := range leftOut {
+		files[left.Reason] += left.Files
+	}
+	var parts []string
+	for _, reason := range reasons {
+		if files[reason] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", files[reason], leftOutWords[reason]))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // subject says what plan covers: "Whole codebase at 4c1d2e9a7b3f: 431

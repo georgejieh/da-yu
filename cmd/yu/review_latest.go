@@ -400,8 +400,8 @@ func writeLatestReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "       --uncommitted: your staged, unstaged and untracked changes against HEAD; --staged: only the staged ones")
 	fmt.Fprintln(w, "       with none of them: the commits since your last review of the branch when nothing else changed,")
 	fmt.Fprintln(w, "       else the branch when HEAD has commits since that merge base, else the last commit")
-	fmt.Fprintln(w, "       yu review --codebase --path DIR [--max-cost USD] [--max-units N] [--format text|json|markdown] [--profile ID] [--note TEXT | --note-file PATH]")
-	fmt.Fprintln(w, "       --codebase --path DIR: the code at HEAD under DIR as existing code; for now DIR must fit one unit")
+	fmt.Fprintln(w, "       yu review --codebase [--path DIR] [--max-cost USD] [--max-units N] [--format text|json|markdown] [--profile ID | --specialists auto|none|ID[,ID...] [--max-specialists N]] [--note TEXT | --note-file PATH]")
+	fmt.Fprintln(w, "       --codebase: the code at HEAD as existing code, unit by unit; --path DIR: only the code under DIR")
 	fmt.Fprintln(w, "       --max-cost USD: stop before spending could pass USD; without a terminal a review that costs money needs it; --max-units N: at most N units")
 	fmt.Fprintln(w, "       yu review <path>   (review a local fixture file)")
 }

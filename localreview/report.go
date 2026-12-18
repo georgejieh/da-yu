@@ -228,6 +228,9 @@ type Report struct {
 	// as advisory context. It is not part of SourceOmitted and never makes a
 	// review incomplete.
 	InstructionContextOmitted uint32
+	// OutsideTargetOmitted counts a codebase review's candidates dropped
+	// because they were located outside the reviewed files.
+	OutsideTargetOmitted int
 	// AgentConfigurationSources and InstructionLikeSources count generation
 	// sources flagged as repository AI material or instruction-like text. They
 	// are attention signals; flagged sources are reviewed as code.
@@ -269,7 +272,7 @@ func (r Result) Report() (Report, error) {
 		ReviewRunID: r.wire.Run, ScopeIdentity: r.wire.Scope, PlanIdentity: r.wire.Plan, ContextIdentity: r.wire.Context,
 		GenerationRoute: r.wire.GenerationRoute, VerificationRoute: r.wire.VerificationRoute,
 		UsageKnown: r.wire.UsageKnown, ActualCostMicroUSD: r.wire.ActualCostMicroUSD,
-		InstructionContextOmitted: r.wire.InstructionContextOmitted,
+		InstructionContextOmitted: r.wire.InstructionContextOmitted, OutsideTargetOmitted: r.wire.OutsideTargetAnchorOmitted,
 		AgentConfigurationSources: r.wire.AgentConfigurationSources, InstructionLikeSources: r.wire.InstructionLikeSources,
 		StyleAdvice: r.StyleAdvice(),
 	}

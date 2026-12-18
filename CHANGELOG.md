@@ -6,20 +6,25 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
-- `yu review --codebase --path DIR` reviews the code at `HEAD` under a folder as existing code,
-  not as a change, and marks each finding as found in existing code. For now it reviews one
-  folder that fits one unit: at most 16 source files and at most 64 KiB, less when the setup's
-  models have a smaller context. A larger folder, or a single file over that size, is refused with
-  the limit before anything is sent. A unit holds the source files of one module, or only
-  repository configuration such as CI workflows, Dockerfiles and dependency manifests. Tests,
-  generated, vendored and excluded files, and files `.da-yu/ignore` removes, are left out. It
-  needs no new setup and is not kept in the review history. Before anything is sent it prints
-  what the review may cost, expected and at most, and asks `Start?`, default no. With
-  `--max-cost USD` it stops before spending could pass that amount. Without it, no new run starts
-  once spending passes 1.5 times the expected cost, and runs already started can add at most the
-  reservation of the largest run. Without a terminal, a review that costs money needs
-  `--max-cost`. A spending limit on the API key is strict: the run does not start when it could
-  reach the limit or the limit cannot be read. `--max-units N` plans at most N units.
+- `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
+  each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds
+  the index of `HEAD`, plans the code as units ranked by the index, and reviews every unit in that
+  order, one run at a time, with the general review and then each specialist the setup or
+  `--specialists` chooses. A unit holds the source files of one module, or only repository
+  configuration such as CI workflows, Dockerfiles and dependency manifests, at most 16 files and
+  64 KiB; a larger file is split at the end of a definition. Tests, generated, vendored and
+  excluded files, and files `.da-yu/ignore` removes, are left out and counted. It needs no new
+  setup and is not kept in the review history. Before anything is sent it prints what the review
+  may cost, expected and at most, and asks `Start?`, default no. With `--max-cost USD` no run
+  starts that could pass that amount; the review stops there and says after how many units.
+  Without it, no new run starts once spending passes 1.5 times the expected cost, and runs
+  already started can add at most the reservation of the largest run. Without a terminal, a
+  review that costs money needs `--max-cost`. A spending limit on the API key is strict: no run
+  starts that could reach the limit or when the limit cannot be read. A run that does not finish
+  is reported and the review goes on, except after Ctrl-C or a failure every later run would
+  meet. It writes one report in text, Markdown or JSON (`da-yu/codebase-review-result`), with the
+  findings of every unit ranked together and grouped by module, and exits as a review set does.
+  `--max-units N` plans at most N units. SARIF and `--format brief` are not supported yet.
   See [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the

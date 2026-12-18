@@ -419,6 +419,9 @@ func FindingText(group MergedFinding, contributors []string, key string) string 
 	if key != "" {
 		fmt.Fprintf(&buffer, "key: %s\n", key)
 	}
+	if len(group.Elsewhere) > 0 {
+		fmt.Fprintf(&buffer, "also at: %s\n", strings.Join(elsewhere(group, func(value string) string { return value }), ", "))
+	}
 	fmt.Fprintf(&buffer, "message: %s\nevidence: %s\n", finding.Claim, strings.Join(finding.EvidenceIDs, ", "))
 	if finding.Category != "" {
 		fmt.Fprintf(&buffer, "category: %s\n", finding.Category)
@@ -446,6 +449,16 @@ func FindingText(group MergedFinding, contributors []string, key string) string 
 		fmt.Fprintf(&buffer, "also reported as: %s\n", also)
 	}
 	return buffer.String()
+}
+
+// elsewhere renders the places of a finding's near-identical findings,
+// each with code.
+func elsewhere(group MergedFinding, code func(string) string) []string {
+	places := make([]string, 0, len(group.Elsewhere))
+	for _, other := range group.Elsewhere {
+		places = append(places, code(SourceText(other.Path, other.Side, other.StartLine, other.EndLine, other.HeadLine)))
+	}
+	return places
 }
 
 // alsoReportedAs joins the other wordings of a merged defect, each title
@@ -679,6 +692,9 @@ func findingMarkdown(group MergedFinding, contributors []string, key string) str
 		buffer.WriteString(", " + MarkdownText(finding.Category))
 	}
 	buffer.WriteString(")\n")
+	if len(group.Elsewhere) > 0 {
+		fmt.Fprintf(&buffer, "   Also at: %s\n", strings.Join(elsewhere(group, MarkdownCode), ", "))
+	}
 	fmt.Fprintf(&buffer, "   %s\n", MarkdownText(finding.Claim))
 	if note := SeverityNoteText(finding.SeverityNote); note != "" {
 		fmt.Fprintf(&buffer, "   Severity: %s.\n", MarkdownText(note))

@@ -29,6 +29,16 @@ has an introduced finding of medium severity or higher, when a member was
 refused, or when the repository checks proved a test regression. See
 [the set table](local-model-review.md#specialist-review-set-opt-in).
 
+A codebase review (`--codebase`) is judged the same way, with each run of
+each unit as a member. A review that stopped at the cost cap or a spending
+limit exits `4`, one that was canceled `3` unless a high or critical finding
+blocks it. A failed run gives `1`, or `4` with a high or critical finding,
+when no run finished or the review stopped early; otherwise the review is
+incomplete and exits `4` or `3` by its findings. An incomplete review never
+exits `0` under `findings` or `strict`, and `always-zero` exits `0` once a
+run finished. See [codebase review
+output](local-model-review.md#codebase-review-output).
+
 ### Exit-code policy
 
 `--exit-code-policy` changes only the process exit status. The result, its

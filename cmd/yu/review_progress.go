@@ -47,6 +47,8 @@ type reviewProgress struct {
 	name        string
 	total, done int
 	concurrent  bool
+	// unit, when set, leads each stage: the unit a codebase review runs.
+	unit string
 
 	// started is when the first stage began; completed is set once the last
 	// stage starts, so stop closes a finished run with its total time.
@@ -236,15 +238,19 @@ func (p *reviewProgress) endLocked() {
 }
 
 func (p *reviewProgress) textLocked() string {
+	text := p.label
 	switch {
 	case p.concurrent:
-		return fmt.Sprintf("%s · %d of %d reviewers done", p.label, p.done, p.total)
+		text = fmt.Sprintf("%s · %d of %d reviewers done", p.label, p.done, p.total)
 	case p.name != "" && p.total > 0:
-		return fmt.Sprintf("%s · %s (%d of %d reviewers)", p.label, p.name, p.done+1, p.total)
+		text = fmt.Sprintf("%s · %s (%d of %d reviewers)", p.label, p.name, p.done+1, p.total)
 	case p.name != "":
-		return p.label + " · " + p.name
+		text = p.label + " · " + p.name
 	}
-	return p.label
+	if p.unit != "" {
+		text = p.unit + " · " + text
+	}
+	return text
 }
 
 func (p *reviewProgress) drawLocked() {
@@ -388,6 +394,16 @@ func (p *reviewProgress) endWave() {
 	defer p.mu.Unlock()
 	p.endLocked()
 	p.concurrent = false
+}
+
+// setUnit sets the text that leads each later stage, or clears it.
+func (p *reviewProgress) setUnit(text string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unit = text
 }
 
 // finish starts the last stage, after every reviewer is done.

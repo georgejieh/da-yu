@@ -144,7 +144,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--issue N\|OWNER/REPO#N\|URL` | Also read this GitHub issue as stated intent. Repeat it for more; a review reads at most 3 issues. Read before the issues the commit messages close. See [linked issues](local-model-review.md#linked-issues). |
 | `--no-issues` | Read no linked issue, not even the ones the commit messages close. It cannot be combined with `--issue`. |
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
-| `--codebase --path DIR` | Review the code at `HEAD` under `DIR` as existing code, not a change. See [reviewing existing code](#reviewing-existing-code). |
+| `--codebase` | Review the code at `HEAD` as existing code, unit by unit, not a change. See [reviewing existing code](#reviewing-existing-code). |
+| `--path DIR` | With `--codebase`: review only the code under `DIR`. |
 | `--max-cost USD` | With `--codebase`: stop before spending could pass `USD`, such as `2` or `0.50`. Without a terminal, a codebase review that costs money needs it. |
 | `--max-units N` | With `--codebase`: plan at most `N` units, from 1 to 1,000,000; the default is 200. |
 
@@ -161,90 +162,114 @@ reviews a local fixture file instead.
 
 #### Reviewing existing code
 
-`yu review --codebase --path DIR` reviews the code at `HEAD` under `DIR`, a
-folder or one file, as existing code rather than as a change. For now it
-reviews only a folder that fits one unit: at most 16 source files, and at
-most as many bytes as half the source context of the setup's models allows,
-never more than 64 KiB. A unit holds the source files of one module, or only
-repository configuration: CI workflows, build files such as Dockerfiles,
-dependency manifests and agent instruction files. A larger folder, or one
-whose files would form more than one unit, is refused with the reason,
-exit `2`, before anything is sent; give a smaller folder. A single file over
-the unit's size is refused the same way, and so is a file over 2 MiB or with
-one line longer than the unit: a codebase review cannot review a file that
-large yet. So is a file whose path a review cannot name, such as one over 512
-bytes; leave it out with `paths.exclude`.
+`yu review --codebase` reviews the code at `HEAD` as existing code rather
+than as a change: the whole repository, or with `--path DIR` only what is
+under `DIR`, a folder or one file. It first builds or refreshes the index of
+`HEAD`, as a change review does, and plans the code as units. A unit holds the
+source files of one module, or only repository configuration: CI workflows,
+build files such as Dockerfiles, dependency manifests and agent instruction
+files. It holds at most 16 files and at most as many bytes as half the source
+context of the setup's models allows, never more than 64 KiB. A larger file is
+split into parts, at the end of a top-level definition when the index has
+one. The index ranks the units by how central their code is to the codebase;
+when it cannot be built in time, the review plans without it and the
+report says the ranking is incomplete.
+
+The units are reviewed in that order, one run at a time, each in a session of
+its own. Each unit is reviewed by the general review and then by each
+specialist, in order of profile ID; a specialist is told to apply its guidance
+about a change to the code it reviews. The specialists are the setup's choice
+unless `--specialists` gives another. With `auto` they are those of the
+highest priority, as many as `--max-specialists` allows (3 by default), since
+there is no change to choose them by. `--profile ID` runs that specialist
+alone. No checks run, even when repository checks are on; it says so. While it
+runs, a terminal shows the unit, its module and first file, and what was
+spent against the cap.
 
 Tests, generated, vendored, lock and minified files, other configuration,
-docs and data, empty files, links, files that are not UTF-8 text, files
-`.da-yu/ignore` removes, and files a `paths.exclude` glob of the
-[review config](config.md) matches are left out. They and the rest of the repository can reach the finder only as
-context, and a candidate it locates outside the unit is dropped and counted as
-`outside_target_candidates_omitted`.
+docs and data, empty files, links, files that are not UTF-8 text, files over
+2 MiB or with a line longer than a unit, files whose path a review cannot
+name, files `.da-yu/ignore` removes, and files a `paths.exclude` glob of the
+[review config](config.md) matches are left out and counted by reason. They
+and the rest of the repository can reach the finder only as context, and a
+candidate it locates outside its unit is dropped and counted.
+`--max-units N` plans at most `N` units, 200 by default; files past them are
+left out and counted.
 
-It uses the setup's routes and review config, with no new setup. It runs the
-general review, or the one specialist `--profile` names, and no checks, even
-when repository checks are on; it says so. A setup whose review runs as an
-investigation or with retained memory is refused. It cannot be combined with
-`--branch`, `--since-last`, `--last-commit`, `--base`, `--head`,
-`--uncommitted`, `--staged`, `--checks`, `--model-checks`, `--issue`,
-`--specialists` or `--max-specialists`. A review config that lists custom
-`checks` stops it before anything is sent; `--ignore-config` runs it without
-them. It writes text, JSON or Markdown; `--format sarif` and `--format brief`
-are refused.
+It uses the setup's routes and review config, with no new setup. A setup
+whose review runs as an investigation or with retained memory is refused. It
+cannot be combined with `--branch`, `--since-last`, `--last-commit`,
+`--base`, `--head`, `--uncommitted`, `--staged`, `--checks`,
+`--model-checks` or `--issue`. A review config that lists custom `checks`
+stops it before anything is sent; `--ignore-config` runs it without them.
 
 Before anything is sent, it prints an estimate on standard error. For
 `yu review --codebase --path src --max-cost 1`:
 
 ```
-src at 4c1d2e9a7b3f: 12 source files in 1 unit.
-Members: general review; 2 model requests, and up to 2 more if an answer is not usable and is asked for again.
-Expected about $0.08.
-At most $0.55. Stops before spending could pass $1.00 (--max-cost).
+src at 4c1d2e9a7b3f: 12 source files in 2 units.
+Members: general review; 4 model requests, and up to 4 more if an answer is not usable and is asked for again.
+Expected about $0.16.
+At most $1.10. Stops before spending could pass $1.00 (--max-cost).
 Left out: 40 outside the folder, 3 test files (context only), 1 generated.
 Start? (y/N):
 ```
 
-The expected cost counts the unit and half the context room the setup's
-models leave, at each route's own price and token ratio, and a quarter of the
-output allowance. "At most" counts every request, and one more of each if an
-answer is not usable, at what the gateway reserves for it: as many input
-tokens as the largest request a route accepts holds bytes, and the full output
-allowance, never more than the setup's per-request bound. A route with no
-declared price counts at that bound and is marked "price unknown". A model on
-this machine, the Ollama sign-in route and a ChatGPT plan cost nothing; when
-every request goes to one of them, the estimate says the review costs nothing
-and no cost cap applies.
+"Expected" is what the requests are likely to cost at each route's price;
+"at most" is every request and every retry at what the gateway reserves for
+it, never more than the setup's per-request bound, and a route with no
+declared price counts at that bound. A model on this machine, the Ollama
+sign-in route and a ChatGPT plan cost nothing; when every request goes to one
+of them, no cost cap applies.
 
 In a terminal it always asks `Start?`; the default is no, and no sends
-nothing. With `--max-cost USD`, a run is not started, and nothing is sent,
-when what it may cost, its requests at their reservation, could pass `USD`;
-the message names what was spent and the smallest `--max-cost` that lets the
-run start. Without it, no new run starts once spending passes 1.5 times the
-expected cost, and runs already started can add at most the reservation of
-the largest run. An answer sent again after one that was not usable is
-checked against the cap the same way.
-Without a terminal, or with `--stop-on-stdin-close`, a review that costs money
-prints the estimate and stops with exit `2` unless `--max-cost` is given; one
-that costs nothing starts.
+nothing. With `--max-cost USD`, a run is not started when what it may cost,
+its requests at their reservation, could pass `USD` with what was spent.
+Without it, no new run starts once spending passes 1.5 times the expected
+cost, and runs already started can add at most the reservation of the
+largest run. An answer sent again after one that was not usable is checked
+against the cap the same way. When the first run does not fit, nothing is
+sent and it exits `2`, naming the smallest `--max-cost` that lets it start.
+When a later run does not fit, the review stops there, says
+`Stopped at the cost cap after N of M units ($X spent).`, names the
+`--max-cost` to continue with, and reports what it reviewed. Without a terminal,
+or with `--stop-on-stdin-close`, a review that costs money prints the
+estimate and stops with exit `2` unless `--max-cost` is given; one that costs
+nothing starts.
 
-A [spending limit](#yu-usage) on the API key is strict here: the run is not
+A [spending limit](#yu-usage) on the API key is strict here: a run is not
 started when the spend recorded for the key plus what the run may cost could
-reach the limit, or when a limit is set but cannot be read. A run that sends
-requests records its spend as any review does.
+reach the limit, or when a limit is set but cannot be read; the review stops
+there. Each run that sends requests records its spend as any review does.
 
-`--max-units N` plans at most `N` units, 200 by default; files past them are
-left out and counted. For now only one unit is reviewed, so `--max-units 1`
-reviews the first unit of a larger folder.
+A run that does not finish is reported and the next one starts. The review
+stops early only at the cost cap or a spending limit, on Ctrl-C, or after a
+run that failed for a reason every later run would meet: the provider refused
+the key, the account, the payment or the model, rejected the request, no
+route may take it, or the run could not be opened. The units it did not
+start are reported as left out with that reason.
 
-Each finding is marked as found in existing code: text prints
-`origin: found in existing code`, and JSON has `review_target` with the
-`unit_id`, `finding_origin` `existing` and the reviewed `files`, also when the
-review was refused or failed after its files were chosen. Markdown shows how
-many file ranges were reviewed. An existing finding counts toward the exit
-status as a finding of a change review does. The review is
-not kept in the review history, so `yu discuss`, `yu brief` and
-`--since-last` do not see it.
+The report is one document for the whole review. Text and Markdown start
+with a summary: what was reviewed, the units and files reviewed and left
+out, the cost, why the review stopped, the runs that did not finish, and
+what left the ranking incomplete. Then come the findings, by module, ranked
+together across every unit. Each finding is marked as found in existing
+code, and near-identical findings at several places are shown once with the
+other places. JSON is the `da-yu/codebase-review-result` contract, which
+keeps each finding apart; see
+[codebase review output](local-model-review.md#codebase-review-output).
+
+The exit status follows a change review's: `4` when a finding blocks, `3`
+when the review is inconclusive, `1` on error, by the rules of a
+[review set](local-model-review.md#review-set-output), with each run as a
+member. A review that stopped early or has a run that did not finish is
+incomplete: it never exits `0` under `--exit-code-policy findings` or
+`strict`, and under `always-zero` only when a run finished. See
+[exit codes](exit-codes.md#reviews).
+
+Not yet: `--format sarif` and `--format brief` are refused. The review is not
+kept in the review history, so `yu discuss`, `yu brief` and `--since-last`
+do not see it, and a later review reviews every unit again.
 
 #### Uncommitted changes
 

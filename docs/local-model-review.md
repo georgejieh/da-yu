@@ -418,6 +418,28 @@ The exit-code policies apply to the merged set:
 - `strict` exits with 0 only when every member completed as `no_candidates` and there is no check regression.
 - `always-zero` exits with 0 when the general review completed, even if a specialist was refused or failed.
 
+### Codebase review output
+
+`yu review --codebase --format json` writes `da-yu/codebase-review-result` schema version 1, one document for the whole [codebase review](commands.md#reviewing-existing-code). Its fields are:
+
+- `status`, `ci_disposition` and `complete`, judged as a review set's with each run as a member (below).
+- `head_revision_algorithm` and `head_revision_digest`: the commit reviewed. `path`: the folder under review, `.` for the whole repository. `plan_digest`: the SHA-256 of the plan.
+- `members`: the members that review each unit, in order: `general`, then the specialists' profile IDs.
+- `units`: every unit of the plan, in rank order, each with `unit_id`, `config` (a unit of repository configuration), `module`, `score`, `bytes`, its `ranges` (`path`, `start_line`, `end_line`, `part`, `parts`), its `state` and its `members`. `state` is `reviewed` once a run of the unit started, or `left_out` with the `reason` the review stopped before it: `cost_cap`, `spending_limit`, `canceled` or `repeating_failure`. Each member has `member`, `status` (`not_run` when the review stopped first), `run_status`, `failure`, `failure_task`, `failure_detail`, `review_run_id`, `verified_findings`, `outside_target_candidates_omitted`, `reserved_micro_usd`, `spent_micro_usd` and `usage_known`.
+- `coverage`: the `files` and `bytes` of the units whose every run finished, and the `planned_files` and `planned_bytes` of every unit.
+- `left_out`: the files of `HEAD` the plan left out, by `reason`, with their count and the first `paths`. `incomplete` names what left the ranking or the facts incomplete, such as `index_missing`; `ranking_complete` and `facts_complete` say whether either is.
+- `estimate`: the estimate shown before the review started (`requests`, `retries`, `expected_micro_usd`, `most_micro_usd`, `price_unknown_requests`, `costless_requests`). `spent_micro_usd` is what the runs cost, an upper bound unless `spent_exact`. `cap_micro_usd` is the cost cap, absent when none applied, and `cap_given` says `--max-cost` set it.
+- `stop`, when the review stopped before its last run: `reason`, `units_done` (the units whose every run finished) and `message`.
+- `outside_target_candidates_omitted`: the candidates the runs dropped as located outside their unit.
+- `findings`: in [rank order](#rank) across every unit. Each has the fields of a review set's finding, merged within its unit as a set's members are, with `unit_id`, `module` and `origin` `existing`. Findings of different units are never merged, so near-identical findings at several places stay separate here.
+- `comprehensive_clearance: false`.
+
+The status and CI disposition follow the review set table above, with three differences. A run that did not finish takes the place of a member that did not complete. A review that stopped at the cost cap or a spending limit counts as `refused`, and one that was canceled as `canceled`. Runs that failed do not fail a review that ran to its end and finished another run, as a failed specialist does not fail a set whose general review completed. A unit reviewed in a later run of the same review is not reused: `reused` is not a unit state yet.
+
+Text starts with `status:` and `ci:`, then a summary: `reviewed:` (the units, files and bytes), `reviewers:`, `units left out:`, `files left out:`, `cost:`, `stopped:`, `candidates omitted:` and `ranking incomplete:`, as they apply. A run that did not finish gets a `not finished:` line with its unit and member and a `hint:` line. Then come the findings, under one `module:` line per module, in the order of each module's best-ranked finding, each printed as a set's finding is. A finding whose defect statement is near-identical to a better-ranked one's, at the same level and of a compatible category, is shown with it on an `also at:` line rather than again. An incomplete review says so, and the text ends with `comprehensive clearance: false`. `--verbose` adds one `unit:` line per unit. `--format markdown` writes the same as a pull request summary, with a `### Module` heading per module.
+
+The exit-code policies apply as to a set: `findings` and `strict` exit with 0 only for a complete review, and `always-zero` exits with 0 once a run finished.
+
 ## Snapshot investigation (opt-in)
 
 Add `--investigation-policy /protected/investigation.json` to let the generation model request bounded snapshot tools. Without this flag, there is a single generation. The runtime policy must pin one generation route and permit a verifier. Investigation requests are not secret-scanned, so an investigation runs only with `--egress local-only`.

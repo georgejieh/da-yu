@@ -1,0 +1,16 @@
+status: findings
+ci: blocked
+reviewed: the whole codebase at <hex>: 3 of 3 units; 4 of 4 files and 177 of 177 bytes in units whose every run finished
+reviewers: general
+cost: expected about $0.00, at most $0.00; spent $0.00; cap $1.00 (--max-cost)
+module: .
+confirmed findings (ranked): 1
+finding: high Zero-valued caller now panics
+rank: 1
+source: a.go:2-2
+also at: .da-yu/config.yaml:1-1, src/keep.go:1-1
+message: Consume passes zero to Changed after removal of the division guard.
+evidence: <hex>, <hex>
+category: correctness
+origin: found in existing code
+comprehensive clearance: false

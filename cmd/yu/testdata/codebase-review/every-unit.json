@@ -1,0 +1,236 @@
+{
+  "contract": "da-yu/codebase-review-result",
+  "schema_version": 1,
+  "status": "findings",
+  "ci_disposition": "blocked",
+  "complete": true,
+  "head_revision_algorithm": "sha1",
+  "head_revision_digest": "<hex>",
+  "path": ".",
+  "plan_digest": "<hex>",
+  "members": [
+    "general"
+  ],
+  "units": [
+    {
+      "unit_id": "u1",
+      "config": true,
+      "module": "",
+      "score": 0,
+      "bytes": 11,
+      "ranges": [
+        {
+          "path": ".da-yu/config.yaml",
+          "start_line": 1,
+          "end_line": 1,
+          "part": 1,
+          "parts": 1
+        }
+      ],
+      "state": "reviewed",
+      "members": [
+        {
+          "member": "general",
+          "status": "findings",
+          "run_status": "succeeded",
+          "review_run_id": "local-<hex>",
+          "verified_findings": 1,
+          "outside_target_candidates_omitted": 0,
+          "reserved_micro_usd": 0,
+          "spent_micro_usd": 0,
+          "usage_known": true
+        }
+      ]
+    },
+    {
+      "unit_id": "u2",
+      "config": false,
+      "module": ".",
+      "score": <hex>,
+      "bytes": 139,
+      "ranges": [
+        {
+          "path": "a.go",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1
+        },
+        {
+          "path": "caller.go",
+          "start_line": 1,
+          "end_line": 2,
+          "part": 1,
+          "parts": 1
+        }
+      ],
+      "state": "reviewed",
+      "members": [
+        {
+          "member": "general",
+          "status": "findings",
+          "run_status": "succeeded",
+          "review_run_id": "local-<hex>",
+          "verified_findings": 1,
+          "outside_target_candidates_omitted": 0,
+          "reserved_micro_usd": 0,
+          "spent_micro_usd": 0,
+          "usage_known": true
+        }
+      ]
+    },
+    {
+      "unit_id": "u3",
+      "config": false,
+      "module": "src",
+      "score": <hex>,
+      "bytes": 27,
+      "ranges": [
+        {
+          "path": "src/keep.go",
+          "start_line": 1,
+          "end_line": 2,
+          "part": 1,
+          "parts": 1
+        }
+      ],
+      "state": "reviewed",
+      "members": [
+        {
+          "member": "general",
+          "status": "findings",
+          "run_status": "succeeded",
+          "review_run_id": "local-<hex>",
+          "verified_findings": 1,
+          "outside_target_candidates_omitted": 0,
+          "reserved_micro_usd": 0,
+          "spent_micro_usd": 0,
+          "usage_known": true
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "files": 4,
+    "bytes": 177,
+    "planned_files": 4,
+    "planned_bytes": 177
+  },
+  "left_out": [],
+  "incomplete": [],
+  "ranking_complete": true,
+  "facts_complete": true,
+  "estimate": {
+    "requests": 6,
+    "retries": 6,
+    "expected_micro_usd": 0,
+    "most_micro_usd": 0,
+    "price_unknown_requests": 0,
+    "costless_requests": 0
+  },
+  "spent_micro_usd": 0,
+  "spent_exact": true,
+  "cap_micro_usd": 1000000,
+  "cap_given": true,
+  "outside_target_candidates_omitted": 0,
+  "findings": [
+    {
+      "unit_id": "u2",
+      "module": ".",
+      "origin": "existing",
+      "finding_identity": "<hex>",
+      "title": "Zero-valued caller now panics",
+      "claim": "Consume passes zero to Changed after removal of the division guard.",
+      "severity": "error",
+      "review_severity": "high",
+      "path": "a.go",
+      "start_line": 2,
+      "end_line": 2,
+      "category": "correctness",
+      "evidence_ids": [
+        "<hex>",
+        "<hex>"
+      ],
+      "contributors": [
+        {
+          "member": "general",
+          "finding_identity": "<hex>",
+          "severity": "error",
+          "review_severity": "high",
+          "start_line": 2,
+          "end_line": 2
+        }
+      ],
+      "rank": 1,
+      "level_from": {
+        "member": "general",
+        "finding_identity": "<hex>"
+      }
+    },
+    {
+      "unit_id": "u1",
+      "module": "",
+      "origin": "existing",
+      "finding_identity": "<hex>",
+      "title": "Zero-valued caller now panics",
+      "claim": "Consume passes zero to Changed after removal of the division guard.",
+      "severity": "error",
+      "review_severity": "high",
+      "path": ".da-yu/config.yaml",
+      "start_line": 1,
+      "end_line": 1,
+      "category": "correctness",
+      "evidence_ids": [
+        "<hex>"
+      ],
+      "contributors": [
+        {
+          "member": "general",
+          "finding_identity": "<hex>",
+          "severity": "error",
+          "review_severity": "high",
+          "start_line": 1,
+          "end_line": 1
+        }
+      ],
+      "rank": 2,
+      "level_from": {
+        "member": "general",
+        "finding_identity": "<hex>"
+      }
+    },
+    {
+      "unit_id": "u3",
+      "module": "src",
+      "origin": "existing",
+      "finding_identity": "<hex>",
+      "title": "Zero-valued caller now panics",
+      "claim": "Consume passes zero to Changed after removal of the division guard.",
+      "severity": "error",
+      "review_severity": "high",
+      "path": "src/keep.go",
+      "start_line": 1,
+      "end_line": 1,
+      "category": "correctness",
+      "evidence_ids": [
+        "<hex>"
+      ],
+      "contributors": [
+        {
+          "member": "general",
+          "finding_identity": "<hex>",
+          "severity": "error",
+          "review_severity": "high",
+          "start_line": 1,
+          "end_line": 1
+        }
+      ],
+      "rank": 3,
+      "level_from": {
+        "member": "general",
+        "finding_identity": "<hex>"
+      }
+    }
+  ],
+  "comprehensive_clearance": false
+}

@@ -114,6 +114,9 @@ type MergedFinding struct {
 	Independence string
 	// Rank is the 1-based position RankFindings assigned; 0 before ranking.
 	Rank int
+	// Elsewhere holds near-identical findings at other places that text and
+	// Markdown show with this one; only a codebase review sets it.
+	Elsewhere []ReportFinding
 
 	origin int
 	tokens DefectStatement
