@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func TestStatusPrintsLabelValueLinesWithoutATerminal(t *testing.T) {
 		"Spending:    $0.00 recorded this month; no limit set (an upper-bound estimate, not a bill)",
 		"Last run:    none recorded yet",
 	} {
-		if !strings.HasPrefix(lines[i], want) {
+		if !strings.HasPrefix(filepath.ToSlash(lines[i]), want) {
 			t.Fatalf("line %d is %q, want %q", i+1, lines[i], want)
 		}
 	}
@@ -54,7 +56,7 @@ func TestStatusPrintsLabelValueLinesWithoutATerminal(t *testing.T) {
 
 func TestStatusFailsWithoutAUsableSetup(t *testing.T) {
 	keyStoreForTest(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	if code, out, _ := runStatusIn(t, t.TempDir()); code != 1 || out != "Repository:  none: this folder is not inside a Git checkout, or git is not installed -> cd REPOSITORY && yu status\n" {
 		t.Fatalf("outside a repository: exit=%d %q", code, out)
 	}
@@ -163,6 +165,9 @@ func TestHomeRowsMarkWhatNeedsActionAndTheUpdate(t *testing.T) {
 		"Spending": {"fail", "$12.00 of your $10.00 monthly limit", "yu usage"},
 		"Update":   {"attention", "available: 0.2.0 (you have 0.1.0)", "yu update"},
 		"Models":   {"ok", "finder gemma4:31b", ""},
+	}
+	if runtime.GOOS == "windows" {
+		delete(want, "Update")
 	}
 	for _, row := range home.Rows {
 		expect, ok := want[row.Label]

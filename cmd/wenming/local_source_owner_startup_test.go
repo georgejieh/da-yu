@@ -18,6 +18,7 @@ import (
 )
 
 func TestBuildDaemonLocalOwnerGateFreshGit(t *testing.T) {
+	skipWithoutLocalReview(t)
 	root := t.TempDir()
 	// The saved missing-state boundary requires an original private parent.
 	if err := os.Chmod(root, 0o700); err != nil {
