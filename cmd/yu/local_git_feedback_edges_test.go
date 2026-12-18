@@ -199,6 +199,76 @@ func TestLocalGitFeedbackReviewAcceptsVersion6TokenUsage(t *testing.T) {
 	feedbackJourneyCalls(t, f, 1)
 }
 
+// TestLocalGitFeedbackReviewAcceptsRecordedReviewState requires the feedback
+// review to accept unproven_origin and ignored_findings beside token_usage and
+// review_config in a result of any version, and to refuse each of them as null
+// and an unknown key beside them.
+func TestLocalGitFeedbackReviewAcceptsRecordedReviewState(t *testing.T) {
+	f := newLocalModelFixture(t, localModelFixtureOptions{})
+	_, reviewOut := localModelExecute(t, f, f.args, 4)
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(reviewOut), &wire); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		unproven = `["` + "1111111111111111111111111111111111111111111111111111111111111111" + `"]`
+		ignored  = `{"count":1,"findings":[{"finding_identity":"` + "1111111111111111111111111111111111111111111111111111111111111111" + `","key":"F-3f9a2c71b0d4","reason":"test fixture"}]}`
+	)
+	document := func(version string, key string, value string) []byte {
+		changed := make(map[string]json.RawMessage, len(wire)+1)
+		for name, field := range wire {
+			changed[name] = field
+		}
+		if version == "1" {
+			changed["schema_version"] = json.RawMessage(version)
+			for _, name := range strings.Fields("token_usage rank pre_existing unproven_origin declaration_anchors walkthrough check_regressions model_written_checks dependency_advisories finding_severity custom_checks ignored_findings incremental finding_guidance style_recommendations style_withheld style_configuration_unread style_advice_unavailable") {
+				delete(changed, name)
+			}
+		}
+		if key != "" {
+			changed[key] = json.RawMessage(value)
+		}
+		return append(feedbackJourneyJSON(t, changed), '\n')
+	}
+	feedback := rmiFeedbackFile(t, map[string]string{"a.go": "preference"})
+	for _, test := range []struct {
+		name, version, key, value string
+		want                      int
+	}{
+		{"version 1 alone", "1", "", "", 0},
+		{"unproven_origin", "6", "unproven_origin", unproven, 0},
+		{"unproven_origin null", "6", "unproven_origin", "null", 4},
+		{"unproven_origin in version 1", "1", "unproven_origin", unproven, 4},
+		{"ignored_findings", "6", "ignored_findings", ignored, 0},
+		{"ignored_findings null", "6", "ignored_findings", "null", 4},
+		{"ignored_findings in version 1", "1", "ignored_findings", ignored, 4},
+		{"review_config", "6", "review_config", `{"ignored":true}`, 0},
+		{"review_config null", "6", "review_config", "null", 4},
+		{"review_config in version 1", "1", "review_config", `{"ignored":true}`, 0},
+		{"custom_checks", "6", "custom_checks", `[]`, 0},
+		{"custom_checks null", "6", "custom_checks", "null", 4},
+		{"custom_checks in version 1", "1", "custom_checks", `[]`, 4},
+		{"incremental", "6", "incremental", `{}`, 0},
+		{"incremental null", "6", "incremental", "null", 4},
+		{"incremental in version 1", "1", "incremental", `{}`, 4},
+		{"instruction_context_omitted", "6", "instruction_context_omitted", "2", 0},
+		{"instruction_context_omitted null", "6", "instruction_context_omitted", "null", 4},
+		{"instruction_context_omitted in version 1", "1", "instruction_context_omitted", "2", 0},
+		{"repository_context_anchor_candidates_omitted in version 1", "1", "repository_context_anchor_candidates_omitted", "1", 0},
+		{"excluded_path_candidates_omitted in version 1", "1", "excluded_path_candidates_omitted", "1", 0},
+		{"agent_configuration_sources in version 1", "1", "agent_configuration_sources", "1", 0},
+		{"instruction_like_sources in version 1", "1", "instruction_like_sources", "1", 0},
+		{"unknown key", "6", "unknown_state", "true", 4},
+		{"unknown key in version 1", "1", "unknown_state", "true", 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reviewPath := feedbackJourneyProtectedFile(t, "review.json", document(test.version, test.key, test.value))
+			feedbackJourneyRun(t, feedbackJourneyArgs(f, reviewPath, feedback, rmiOutputPath(t)), test.want)
+		})
+	}
+	feedbackJourneyCalls(t, f, 1)
+}
+
 // TestLocalGitFeedbackReviewRefusesStyleAdviceNoReviewEmits requires the
 // feedback review to refuse a version 5 result whose style advice a review
 // could not have recorded.

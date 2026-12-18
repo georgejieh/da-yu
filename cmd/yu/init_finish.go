@@ -526,7 +526,7 @@ func (w *initWizard) reviewLatest(setup initSetup, first bool) (int, error) {
 	w.printSelection(choice.base, choice.label, choice.head, source, initSummarizeChange(w.ctx, w.checkout, source.base, source.head))
 	// The first review reads the repository's review config as yu review
 	// does; a config it cannot use is something to fix before a review.
-	config, configCode := loadReviewConfig(w.ctx, w, source.base, source.head, false)
+	config, configCode := loadReviewConfig(w.ctx, w, source.base, source.head, false, repo.investigation())
 	switch configCode {
 	case 0:
 	case 2:

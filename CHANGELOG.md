@@ -418,6 +418,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- `yu local-git retained-memory-input` no longer refuses a saved review result that carries
+  fields added since its version 6, such as `ignored_findings`, `custom_checks` or `review_config`.
+- A discussion of a review that ran with `--ignore-config` now uses the defaults, as the review did,
+  instead of reading the config file and possibly refusing the turn.
+- A review that runs as an investigation now says that `paths.exclude` is not applied.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
