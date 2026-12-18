@@ -276,7 +276,7 @@ func (h *Handler) Validate() error {
 }
 
 // contextAssemblyHandlerVersion versions the route-granting context handler.
-// It assembles version 17 generation contexts: the text fallback for non-Go
+// It assembles version 18 generation contexts: the text fallback for non-Go
 // changed text, repository instruction and agent rule files and project
 // intent documents from the base snapshot or a bound policy tree (used only
 // when the head is byte-identical) as repository_context sources,
@@ -285,10 +285,11 @@ func (h *Handler) Validate() error {
 // IndexContextSource fitted to a token budget with a context manifest, check
 // run outcomes when they are bound, path_filter omissions when path filters
 // are bound, path_instructions when path instructions are bound, and
-// learnings when learnings are bound. A plan that recorded another identity
-// is not executed by this handler, so a run that straddles an upgrade fails
-// closed instead of rebuilding different packet bytes.
-const contextAssemblyHandlerVersion = 17
+// learnings when learnings are bound; they request model-candidate-batch-v3.
+// A plan that recorded another identity is not executed by this handler, so a
+// run that straddles an upgrade fails closed instead of rebuilding different
+// packet bytes.
+const contextAssemblyHandlerVersion = 18
 
 // deriveHandlerIdentity omits the specialist, intent-source, index-source,
 // budget and check-runs fields when none is bound.

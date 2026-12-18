@@ -240,15 +240,15 @@ func (m *localModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.
 	}
 	var packet localModelPacket
 	request, requestErr := provider.NewRequest(provider.CapabilityReviewV1, "application/json", payload)
-	// Generation, with or without a specialist block, uses context version 17
+	// Generation, with or without a specialist block, uses context version 18
 	// and verification version 19.
 	decodeErr := json.Unmarshal(payload, &packet)
 	contextVersion := 19
 	if packet.Task == "candidate_generation" {
-		contextVersion = 17
+		contextVersion = 18
 	}
 	if decodeErr != nil || requestErr != nil || packet.Version != contextVersion {
-		t.Error("model did not receive the v17 generation or v19 verification context")
+		t.Error("model did not receive the v18 generation or v19 verification context")
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
@@ -395,7 +395,7 @@ func (m *localModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.
 				"source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs,
 			})
 		}
-		result = map[string]any{"schema_version": 2, "candidates": candidates}
+		result = map[string]any{"schema_version": 3, "candidates": candidates}
 	case "candidate_verification":
 		if m.model != "model-b" || packet.GenerationContext == "" || packet.CandidateBatch == "" {
 			t.Error("verification lost independent provider or generation lineage")
@@ -462,7 +462,7 @@ func (m *localModelEndpoint) respond(t *testing.T, w http.ResponseWriter, packet
 	// specialist block, so a general review completes and a specialist fails.
 	// malformed_first breaks only the first answer, so its retry succeeds.
 	if m.mode == "malformed" || m.mode == "malformed_first" && call == 1 || m.mode == "malformed_specialist" && len(packet.Specialist) > 0 && string(packet.Specialist) != "null" {
-		text = []byte(`{"schema_version":2,"candidates":[`)
+		text = []byte(`{"schema_version":3,"candidates":[`)
 	}
 	// template_tokens wraps a valid answer in raw chat-template tokens, and
 	// control_character puts a raw control character in a JSON string: both
@@ -550,7 +550,7 @@ func removedOnlyModelResult(t *testing.T, model string, packet localModelPacket)
 		t.Error("removed file text did not reach the model as removed_lines evidence")
 	}
 	if packet.Task == "candidate_generation" {
-		return map[string]any{"schema_version": 2, "candidates": []any{map[string]any{
+		return map[string]any{"schema_version": 3, "candidates": []any{map[string]any{
 			"title": "Removed helper", "claim": "Helper is removed while callers elsewhere may still use it.", "severity_hint": "high", "category": "correctness",
 			"source_range": map[string]any{"source_id": gone.ID, "start_line": 3, "end_line": 3}, "evidence_ids": []string{gone.ID},
 		}}}

@@ -747,6 +747,7 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 				return Result{}, ErrInvalidResult
 			}
 			w.CandidateBatch = generation.Candidates().Identity()
+			walk.changeSummary = generation.ChangeSummary()
 			for _, candidate := range generation.Candidates().Findings() {
 				w.CandidateIDs = append(w.CandidateIDs, candidate.Identity())
 			}

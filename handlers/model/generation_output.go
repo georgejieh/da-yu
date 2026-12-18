@@ -17,12 +17,14 @@ import (
 
 const maximumGenerationResultBytes = 4 << 20
 
-// GenerationResult is one admitted candidate set with complete successful route lineage.
+// GenerationResult is one admitted candidate set with complete successful
+// route lineage, and the finder's change summary beside it.
 type GenerationResult struct {
 	identity, artifactIdentity               string
 	inputArtifactIdentity                    string
 	contextArtifactIdentity, contextIdentity string
 	candidates                               review.CandidateBatch
+	changeSummary                            review.ChangeSummary
 	routeExecution                           gateway.RouteExecutionRecord
 }
 
@@ -30,8 +32,13 @@ func (r GenerationResult) Identity() string                             { return
 func (r GenerationResult) ContextIdentity() string                      { return r.contextIdentity }
 func (r GenerationResult) Candidates() review.CandidateBatch            { return r.candidates }
 func (r GenerationResult) RouteExecution() gateway.RouteExecutionRecord { return r.routeExecution }
-func (r GenerationResult) String() string                               { return "model generation result" }
-func (r GenerationResult) GoString() string                             { return "model.GenerationResult{<redacted>}" }
+
+// ChangeSummary returns the finder's grouping of the changed files by
+// purpose: model-written and unchecked, never evidence, never a candidate and
+// never sent to the checker. It is zero when the answer had none.
+func (r GenerationResult) ChangeSummary() review.ChangeSummary { return r.changeSummary.Clone() }
+func (r GenerationResult) String() string                      { return "model generation result" }
+func (r GenerationResult) GoString() string                    { return "model.GenerationResult{<redacted>}" }
 func (r GenerationResult) Format(state fmt.State, verb rune) {
 	writeModelRedacted(state, verb, "model generation result", "model.GenerationResult{<redacted>}")
 }
@@ -39,12 +46,13 @@ func (r GenerationResult) Format(state fmt.State, verb rune) {
 func newGenerationResult(
 	inputArtifactIdentity, contextArtifactIdentity, contextIdentity string,
 	candidates review.CandidateBatch,
+	changeSummary review.ChangeSummary,
 	routeExecution gateway.RouteExecutionRecord,
 ) (GenerationResult, error) {
 	result := GenerationResult{
 		inputArtifactIdentity:   inputArtifactIdentity,
 		contextArtifactIdentity: contextArtifactIdentity, contextIdentity: contextIdentity,
-		candidates: candidates, routeExecution: routeExecution,
+		candidates: candidates, changeSummary: changeSummary.Clone(), routeExecution: routeExecution,
 	}
 	result.identity = deriveGenerationResultIdentity(result)
 	if err := result.Validate(); err != nil {
@@ -56,7 +64,7 @@ func newGenerationResult(
 // Validate verifies candidate, route, request, response, and context lineage.
 func (r GenerationResult) Validate() error {
 	if !validDigest(r.inputArtifactIdentity) || !validDigest(r.contextArtifactIdentity) || !validDigest(r.contextIdentity) ||
-		r.candidates.Validate() != nil || r.routeExecution.Validate() != nil {
+		r.candidates.Validate() != nil || r.changeSummary.Validate() != nil || r.routeExecution.Validate() != nil {
 		return ErrInvalidGenerationResult
 	}
 	output := r.routeExecution.Output()
@@ -82,6 +90,45 @@ type generationResultWire struct {
 	RouteExecutionIdentity  string          `json:"route_execution_identity"`
 	CandidateBatch          json.RawMessage `json:"candidate_batch"`
 	RouteExecution          json.RawMessage `json:"route_execution"`
+	// ChangeSummary is the finder's change summary and ChangeSummaryInvalid
+	// marks one dropped for breaking its schema. Both are absent when the
+	// answer had none, so earlier results keep their bytes.
+	ChangeSummary        *changeSummaryWire `json:"change_summary,omitempty"`
+	ChangeSummaryInvalid bool               `json:"change_summary_invalid,omitempty"`
+}
+
+type changeSummaryWire struct {
+	Groups []changeGroupWire `json:"groups"`
+}
+
+type changeGroupWire struct {
+	Title   string   `json:"title"`
+	Purpose string   `json:"purpose"`
+	Files   []string `json:"files"`
+}
+
+// encodeChangeSummary is the wire form of a summary: nil without groups.
+func encodeChangeSummary(summary review.ChangeSummary) *changeSummaryWire {
+	if len(summary.Groups) == 0 {
+		return nil
+	}
+	wire := &changeSummaryWire{Groups: []changeGroupWire{}}
+	for _, group := range summary.Groups {
+		wire.Groups = append(wire.Groups, changeGroupWire{Title: group.Title, Purpose: group.Purpose, Files: append([]string{}, group.Files...)})
+	}
+	return wire
+}
+
+// decodeChangeSummary reads a summary back from its wire form.
+func decodeChangeSummary(wire *changeSummaryWire, invalid bool) review.ChangeSummary {
+	summary := review.ChangeSummary{Invalid: invalid}
+	if wire != nil {
+		summary.Groups = []review.ChangeGroup{}
+		for _, group := range wire.Groups {
+			summary.Groups = append(summary.Groups, review.ChangeGroup{Title: group.Title, Purpose: group.Purpose, Files: append([]string(nil), group.Files...)})
+		}
+	}
+	return summary
 }
 
 func encodeGenerationResult(result GenerationResult) ([]byte, error) {
@@ -102,7 +149,8 @@ func encodeGenerationResult(result GenerationResult) ([]byte, error) {
 		ContextArtifactIdentity: result.contextArtifactIdentity,
 		ContextIdentity:         result.contextIdentity, CandidateBatchIdentity: result.candidates.Identity(),
 		RouteExecutionIdentity: result.routeExecution.Identity(), CandidateBatch: candidates,
-		RouteExecution: routeExecution,
+		RouteExecution: routeExecution, ChangeSummary: encodeChangeSummary(result.changeSummary),
+		ChangeSummaryInvalid: result.changeSummary.Invalid,
 	})
 	if err != nil || len(encoded) == 0 || len(encoded) > maximumGenerationResultBytes {
 		return nil, ErrInvalidGenerationResult
@@ -213,7 +261,11 @@ func ParseGenerationResultArtifact(
 		routeExecution.Authorization().ReviewScopeIdentity() != value.Scope().Identity() {
 		return GenerationResult{}, ErrInvalidGenerationResult
 	}
-	result, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), input.ContextIdentity(), candidates, routeExecution)
+	summary := decodeChangeSummary(wire.ChangeSummary, wire.ChangeSummaryInvalid)
+	if wire.ChangeSummary != nil && len(summary.Groups) == 0 {
+		return GenerationResult{}, ErrInvalidGenerationResult
+	}
+	result, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), input.ContextIdentity(), candidates, summary, routeExecution)
 	if err != nil || result.Identity() != wire.Identity {
 		return GenerationResult{}, ErrInvalidGenerationResult
 	}
@@ -243,9 +295,14 @@ func deriveGenerationResultIdentity(result GenerationResult) string {
 		ContextIdentity         string `json:"context_identity"`
 		CandidateBatchIdentity  string `json:"candidate_batch_identity"`
 		RouteExecutionIdentity  string `json:"route_execution_identity"`
+		// The change summary fields are absent without a summary, so earlier
+		// results keep their identities.
+		ChangeSummary        *changeSummaryWire `json:"change_summary,omitempty"`
+		ChangeSummaryInvalid bool               `json:"change_summary_invalid,omitempty"`
 	}{
 		"da-yu/model-generation-result", 1, result.inputArtifactIdentity,
 		result.contextArtifactIdentity, result.contextIdentity, result.candidates.Identity(), result.routeExecution.Identity(),
+		encodeChangeSummary(result.changeSummary), result.changeSummary.Invalid,
 	})
 	if err != nil {
 		return ""

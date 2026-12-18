@@ -161,7 +161,7 @@ func TestVerifierReceivesIndexSourcesWithoutTheManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	generationRequest, _ := generation.ProviderRequest()
-	document := `{"schema_version":2,"candidates":[{"title":"Caller breaks","claim":"The caller passes a value the change no longer accepts.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"` + changed.ReferenceID() + `","start_line":10,"end_line":10},"evidence_ids":["` + changed.ReferenceID() + `","` + caller.ReferenceID() + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Caller breaks","claim":"The caller passes a value the change no longer accepts.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"` + changed.ReferenceID() + `","start_line":10,"end_line":10},"evidence_ids":["` + changed.ReferenceID() + `","` + caller.ReferenceID() + `"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), generationRequest.Payload(), snapshot, generation.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)

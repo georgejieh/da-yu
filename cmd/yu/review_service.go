@@ -156,6 +156,16 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 		if len(walk.ReadingOrder) > 0 {
 			out.ReadingOrderMore = walk.FilesNotListed
 		}
+		if groups := walk.ChangeGroups; groups != nil {
+			for _, group := range groups.Groups {
+				item := reviewapp.ChangeGroup{Title: reviewViewText(group.Title), Purpose: reviewViewText(group.Purpose), Other: group.Other}
+				for _, filePath := range group.Files {
+					item.Files = append(item.Files, reviewViewText(filePath))
+				}
+				out.ChangeGroups = append(out.ChangeGroups, item)
+			}
+			out.ChangeGroupsNote = localreview.ChangeGroupsNote(groups)
+		}
 	}
 	if carried := view.incremental; carried != nil {
 		out.Since, out.CarriedNotListed, out.Recheck = carried.Since, carried.Unlisted, reviewViewText(carried.Recheck)

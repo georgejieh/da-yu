@@ -205,10 +205,10 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 	decodeErr := json.Unmarshal(payload, &packet)
 	contextVersion := 19
 	if packet.Task == "candidate_generation" {
-		contextVersion = 17
+		contextVersion = 18
 	}
 	if decodeErr != nil || requestErr != nil || packet.Version != contextVersion {
-		t.Error("model did not receive the v17 generation or the v19 verification context")
+		t.Error("model did not receive the v18 generation or the v19 verification context")
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
@@ -289,7 +289,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 				"source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs,
 			})
 		}
-		result = map[string]any{"schema_version": 2, "candidates": candidates}
+		result = map[string]any{"schema_version": 3, "candidates": candidates}
 	case "candidate_verification", "finding_discussion":
 		if m.model != "model-b" || packet.GenerationContext == "" || packet.CandidateBatch == "" {
 			t.Error("verification lost independent provider or generation lineage")
