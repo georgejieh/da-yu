@@ -20,9 +20,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 				}
 				root := t.TempDir()
 				real := filepath.Join(root, "real")
-				if err := os.Mkdir(real, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				makePrivateDirectory(t, real)
 				sentinel := filepath.Join(real, "sentinel")
 				if err := os.WriteFile(sentinel, []byte("unchanged"), 0o600); err != nil {
 					t.Fatal(err)
@@ -37,25 +35,18 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 					state = filepath.Join(linked, "runtime")
 				case "linked artifact leaf":
 					state = filepath.Join(root, "runtime")
-					if err := os.Mkdir(state, 0o700); err != nil {
-						t.Fatal(err)
-					}
+					makePrivateDirectory(t, state)
 					if err := os.Symlink(real, filepath.Join(state, "artifacts")); err != nil {
 						t.Fatal(err)
 					}
 				case "public state":
 					state = real
-					if err := os.Chmod(state, 0o755); err != nil {
-						t.Fatal(err)
-					}
+					exposeDirectoryToOthers(t, state)
 				case "public artifacts":
 					state = filepath.Join(root, "runtime")
-					if err := os.Mkdir(state, 0o700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Mkdir(filepath.Join(state, "artifacts"), 0o755); err != nil {
-						t.Fatal(err)
-					}
+					makePrivateDirectory(t, state)
+					makePrivateDirectory(t, filepath.Join(state, "artifacts"))
+					exposeDirectoryToOthers(t, filepath.Join(state, "artifacts"))
 				case "file state":
 					state = filepath.Join(root, "runtime")
 					if err := os.WriteFile(state, []byte("not a directory"), 0o600); err != nil {
@@ -63,9 +54,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 					}
 				case "file artifacts":
 					state = filepath.Join(root, "runtime")
-					if err := os.Mkdir(state, 0o700); err != nil {
-						t.Fatal(err)
-					}
+					makePrivateDirectory(t, state)
 					if err := os.WriteFile(filepath.Join(state, "artifacts"), []byte("artifact file unchanged"), 0o600); err != nil {
 						t.Fatal(err)
 					}
@@ -91,17 +80,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 				if err != nil || string(data) != "unchanged" {
 					t.Fatalf("sentinel=%q err=%v", data, err)
 				}
-				info, err := os.Lstat(real)
-				if err != nil {
-					t.Fatal(err)
-				}
-				expected := os.FileMode(0o700)
-				if kind == "public state" {
-					expected = 0o755
-				}
-				if info.Mode().Perm() != expected {
-					t.Fatalf("real root mode=%#o", info.Mode().Perm())
-				}
+				requireDirectoryAccessUnchanged(t, real, kind == "public state")
 				entries, err := os.ReadDir(real)
 				if err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
 					t.Fatalf("real target modified: %v, %v", entries, err)
@@ -112,10 +91,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 					}
 				}
 				if kind == "public artifacts" {
-					info, err := os.Lstat(filepath.Join(state, "artifacts"))
-					if err != nil || info.Mode().Perm() != 0o755 {
-						t.Fatalf("artifact mode changed: %v %v", info, err)
-					}
+					requireDirectoryAccessUnchanged(t, filepath.Join(state, "artifacts"), true)
 					entries, err := os.ReadDir(filepath.Join(state, "artifacts"))
 					if err != nil || len(entries) != 0 {
 						t.Fatalf("artifact constructor ran: %v %v", entries, err)
@@ -145,6 +121,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 }
 
 func TestLocalGitPathPreflightAcceptsFreshAndPrivateRoots(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, kind := range []string{"absent state", "absent artifacts", "private artifacts", "normalized alias"} {
 		t.Run(kind, func(t *testing.T) {
 			args, getenv, _, _, _, _, _ := localFullDaemonFixture(t)

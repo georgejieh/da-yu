@@ -54,6 +54,7 @@ func mustRecordedSymlink(t *testing.T, target, path string) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotExactShape(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, artifacts := recordedFixture(t)
 	assertSnapshotNoWrite(t, filepath.Dir(state), func() {
 		snap, err := inspectLocalSourceOwnerRecordedSnapshot(context.Background(), state)
@@ -98,6 +99,7 @@ func TestLocalSourceOwnerRecordedSnapshotExactShape(t *testing.T) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotRefusesUnsafeShapes(t *testing.T) {
+	skipWithoutLocalReview(t)
 	cases := map[string]func(*testing.T, string, string){
 		"owner absent": func(t *testing.T, s, a string) { os.Remove(filepath.Join(s, localSourceOwnerLeaf)) },
 		"owner empty":  func(t *testing.T, s, a string) { os.WriteFile(filepath.Join(s, localSourceOwnerLeaf), nil, 0600) },
@@ -207,6 +209,7 @@ func TestLocalSourceOwnerRecordedSnapshotRefusesUnsafeShapes(t *testing.T) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotBounds(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, kind := range []string{"state", "artifact"} {
 		t.Run(kind, func(t *testing.T) {
 			state, artifacts := recordedFixture(t)
@@ -261,6 +264,7 @@ func cloneRecordedTree(t *testing.T, from, to string) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotRecheckChanges(t *testing.T) {
+	skipWithoutLocalReview(t)
 	changes := map[string]func(*testing.T, string, string){
 		"owner replaced": func(t *testing.T, s, a string) {
 			p := filepath.Join(s, localSourceOwnerLeaf)
@@ -352,6 +356,7 @@ func TestLocalSourceOwnerRecordedSnapshotRecheckChanges(t *testing.T) {
 // metadata updates model a filesystem whose directory size stays stable across an add;
 // they do not make the original saved entry set or retained pins authoritative anew.
 func TestLocalSourceOwnerRecordedSnapshotRecheckAddedEntrySet(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, kind := range []string{"state", "artifact"} {
 		t.Run(kind, func(t *testing.T) {
 			state, artifacts := recordedFixture(t)
@@ -401,6 +406,7 @@ func TestLocalSourceOwnerRecordedSnapshotRecheckAddedEntrySet(t *testing.T) {
 // The callback is scoped to this call, after localExistingRoot returned the opened inode.
 // Reparenting the same state tree must not let a later fresh pin bless its new parent.
 func TestLocalSourceOwnerRecordedSnapshotOriginalAncestor(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, rootToSwap := range []string{"state", "artifact"} {
 		t.Run(rootToSwap, func(t *testing.T) {
 			state, _ := recordedFixture(t)
@@ -445,6 +451,7 @@ func (c *recordedCancelAfterChecks) Err() error {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotRecheckCancellation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, _ := recordedFixture(t)
 	snap, err := inspectLocalSourceOwnerRecordedSnapshot(context.Background(), state)
 	if err != nil {
@@ -460,6 +467,7 @@ func TestLocalSourceOwnerRecordedSnapshotRecheckCancellation(t *testing.T) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotFirstUseUnchanged(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, shape := range []string{"missing", "empty", "setup-only", "recordless-lock", "recordless-artifacts"} {
 		t.Run(shape, func(t *testing.T) {
 			state, path, plan := snapshotFixture(t)
@@ -518,6 +526,7 @@ func TestLocalSourceOwnerRecordedSnapshotFirstUseUnchanged(t *testing.T) {
 }
 
 func TestLocalSourceOwnerRecordedSnapshotBorrowedArtifactMismatch(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, _ := recordedFixture(t)
 	otherState, otherArtifact := recordedFixture(t)
 	_ = otherState
@@ -545,6 +554,7 @@ func TestLocalSourceOwnerRecordedSnapshotBorrowedArtifactMismatch(t *testing.T) 
 }
 
 func TestLocalSourceOwnerRecordedSnapshotCloseExternallyClosedRoots(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, _ := recordedFixture(t)
 	snap, err := inspectLocalSourceOwnerRecordedSnapshot(context.Background(), state)
 	if err != nil {

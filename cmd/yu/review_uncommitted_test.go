@@ -236,9 +236,10 @@ func TestABuildLeavesGitUntouched(t *testing.T) {
 			t.Fatal(problem)
 		}
 		info, err := os.Stat(change.folder)
-		if err != nil || filepath.Dir(change.folder) != dir || info.Mode().Perm()&0o077 != 0 {
+		if err != nil || filepath.Dir(change.folder) != dir {
 			t.Fatalf("build folder %s: %v %v", change.folder, info, err)
 		}
+		requirePrivateDirectory(t, change.folder)
 		change.remove()
 		if _, err := os.Stat(change.folder); !os.IsNotExist(err) {
 			t.Fatalf("the build folder is still there: %v", err)

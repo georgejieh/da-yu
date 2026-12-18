@@ -23,6 +23,7 @@ import (
 )
 
 func TestDaemonFullLocalReviewPersistsLinkedContextAbstention(t *testing.T) {
+	skipWithoutLocalReview(t)
 	cases := []struct {
 		name, path, reason string
 		content            []byte
@@ -226,6 +227,7 @@ func abstentionHeadRevision(t *testing.T, objects, changedPath string, changedCo
 }
 
 func TestDaemonFullLocalReviewAbstainsEmptySourceDiff(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, _, policy, inventory := localFullDaemonFixture(t)
 	objects := ""
 	for i := range args {

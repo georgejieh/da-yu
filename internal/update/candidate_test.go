@@ -48,6 +48,7 @@ func digest(content []byte) string {
 }
 
 func TestNewWorkspaceIsPrivate(t *testing.T) {
+	skipWithoutUpdate(t)
 	workspace := newWorkspace(t)
 	if mode(t, workspace.Dir()) != 0o700 || !strings.HasPrefix(filepath.Base(workspace.Dir()), "da-yu-update-") {
 		t.Fatalf("workspace %s mode %v", workspace.Dir(), mode(t, workspace.Dir()))
@@ -61,6 +62,7 @@ func TestNewWorkspaceIsPrivate(t *testing.T) {
 }
 
 func TestPrepareLocalVerifiesTheCopy(t *testing.T) {
+	skipWithoutUpdate(t)
 	dir := localFolder(t, "0.1.6-dev")
 	build, _, err := FindLocal(dir)
 	if err != nil {
@@ -84,6 +86,7 @@ func TestPrepareLocalVerifiesTheCopy(t *testing.T) {
 // The copy is what is verified: a change to the source after copying does not
 // reach it, and a change to the copy before verification is refused.
 func TestPrepareLocalVerifiesAfterCopying(t *testing.T) {
+	skipWithoutUpdate(t)
 	dir := localFolder(t, "0.1.6-dev")
 	build, _, err := FindLocal(dir)
 	if err != nil {
@@ -119,6 +122,7 @@ func TestPrepareLocalVerifiesAfterCopying(t *testing.T) {
 }
 
 func TestPrepareLocalRefusesAMismatchedSidecar(t *testing.T) {
+	skipWithoutUpdate(t)
 	dir := localFolder(t, "0.1.6-dev")
 	sidecar := filepath.Join(dir, SidecarName)
 	os.Chmod(sidecar, 0o644)
@@ -146,6 +150,7 @@ func signedStatement(t *testing.T, private ed25519.PrivateKey, archive []byte, v
 }
 
 func TestPrepareLocalChecksASignatureBesideIt(t *testing.T) {
+	skipWithoutUpdate(t)
 	private, public := testKey(t)
 	otherPrivate, _ := testKey(t)
 	for name, test := range map[string]struct {
@@ -211,6 +216,7 @@ func requested(fake *testsupport.FakeGitHub, suffix string) bool {
 }
 
 func TestPrepareReleaseVerifiesSignatureThenCopy(t *testing.T) {
+	skipWithoutUpdate(t)
 	private, public := testKey(t)
 	archive := testsupport.UpdateArchive("0.2.0", Target)
 	fake, release := fakeRelease(t, private, "0.2.0", archive)
@@ -228,6 +234,7 @@ func TestPrepareReleaseVerifiesSignatureThenCopy(t *testing.T) {
 }
 
 func TestPrepareReleaseRefusals(t *testing.T) {
+	skipWithoutUpdate(t)
 	private, public := testKey(t)
 	otherPrivate, _ := testKey(t)
 	archive := testsupport.UpdateArchive("0.2.0", Target)
@@ -299,6 +306,7 @@ func TestPrepareReleaseRefusals(t *testing.T) {
 }
 
 func TestRecheckBeforeTheCopyRuns(t *testing.T) {
+	skipWithoutUpdate(t)
 	build, _, err := FindLocal(localFolder(t, "0.1.6-dev"))
 	if err != nil {
 		t.Fatal(err)
@@ -344,6 +352,7 @@ func TestRecheckBeforeTheCopyRuns(t *testing.T) {
 }
 
 func TestCheckRootFile(t *testing.T) {
+	skipWithoutUpdate(t)
 	self := uint32(os.Getuid())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "yu")

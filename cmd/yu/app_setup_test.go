@@ -174,7 +174,7 @@ func setupPageFor(t *testing.T, checkout string, clock setupClock) *setupPage {
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	if initEvidenceTransport == nil {
 		initEvidenceTransport = initOfflineTransport{}
 		t.Cleanup(func() { initEvidenceTransport = nil })
@@ -249,7 +249,7 @@ func TestWebSetupSavesWhatTheWizardSaves(t *testing.T) {
 	page := setupPageFor(t, checkout, clock)
 
 	state := os.Getenv("XDG_STATE_HOME")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var stdout, stderr bytes.Buffer
 	script := strings.NewReader("1\nvendor/generator\nother/verifier\n20\n\nn\n")
@@ -257,7 +257,7 @@ func TestWebSetupSavesWhatTheWizardSaves(t *testing.T) {
 		t.Fatalf("init exit=%d\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 	wizard := setupFiles(t, defaultSetupDirectory(page.checkout))
-	t.Setenv("HOME", page.home)
+	setTestHome(t, page.home)
 	t.Setenv("XDG_STATE_HOME", state)
 	requests := len(fake.requests)
 
@@ -1663,14 +1663,14 @@ func TestWebSetupFoldersAreTheWizards(t *testing.T) {
 func terminalFolder(t *testing.T, page *setupPage, flags []string, clock setupClock) map[string]string {
 	t.Helper()
 	home, state := t.TempDir(), os.Getenv("XDG_STATE_HOME")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := runInitWithClock(t.Context(), flags, strings.NewReader(""), &stdout, &stderr, clock); code != initExitDone {
 		t.Fatalf("init exit=%d\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 	files := folderFiles(t, home, defaultSetupDirectory(page.checkout))
-	t.Setenv("HOME", page.home)
+	setTestHome(t, page.home)
 	t.Setenv("XDG_STATE_HOME", state)
 	return files
 }
