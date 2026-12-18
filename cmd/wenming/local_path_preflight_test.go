@@ -55,9 +55,7 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 				case "file artifacts":
 					state = filepath.Join(root, "runtime")
 					makePrivateDirectory(t, state)
-					if err := os.WriteFile(filepath.Join(state, "artifacts"), []byte("artifact file unchanged"), 0o600); err != nil {
-						t.Fatal(err)
-					}
+					writePrivateFile(t, filepath.Join(state, "artifacts"), []byte("artifact file unchanged"))
 				}
 				args[3] = state // --state-dir value
 				if kind == "linked artifact leaf" {
@@ -107,9 +105,10 @@ func TestLocalGitPathPreflightRejectsBeforeArtifactConstruction(t *testing.T) {
 					filePath := filepath.Join(state, "artifacts")
 					info, statErr := os.Lstat(filePath)
 					data, readErr := os.ReadFile(filePath)
-					if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || readErr != nil || string(data) != "artifact file unchanged" {
+					if statErr != nil || !info.Mode().IsRegular() || readErr != nil || string(data) != "artifact file unchanged" {
 						t.Fatalf("artifact file changed: info=%v stat=%v data=%q read=%v", info, statErr, data, readErr)
 					}
+					requirePrivateFile(t, filePath)
 					entries, listErr := os.ReadDir(state)
 					if listErr != nil || len(entries) != 1 || entries[0].Name() != "artifacts" {
 						t.Fatalf("state mutated: %v %v", entries, listErr)

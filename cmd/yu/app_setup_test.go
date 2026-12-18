@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -230,11 +231,18 @@ func (p *setupPage) pickProvider(provider string) {
 	p.at(1)
 }
 
+// replacePath replaces path with name in text, both as written and as a JSON
+// string holds it, where backslashes are doubled.
+func replacePath(text, path, name string) string {
+	text = strings.ReplaceAll(text, strings.ReplaceAll(path, `\`, `\\`), name)
+	return strings.ReplaceAll(text, path, name)
+}
+
 func setupFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	for _, name := range []string{"routes.json", "policy.json", "bootstrap.json", "NEXT-STEPS.txt"} {
-		files[name] = strings.ReplaceAll(stringMustRead(t, filepath.Join(dir, name)), dir, "FOLDER")
+		files[name] = replacePath(stringMustRead(t, filepath.Join(dir, name)), dir, "FOLDER")
 	}
 	return files
 }
@@ -913,7 +921,11 @@ func TestWebSetupSaveRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	page.do("save", nil)
-	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, "is not a folder. Move it away and check again") {
+	refusal := "is not a folder. Move it away and check again"
+	if runtime.GOOS == "windows" {
+		refusal = "Make its parent folder writable and save again"
+	}
+	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, refusal) {
 		t.Fatalf("state %+v", page.state)
 	}
 	if err := os.Remove(blocked); err != nil {
@@ -1555,7 +1567,7 @@ func folderFiles(t *testing.T, home, dir string) map[string]string {
 		}
 		name, _ := filepath.Rel(dir, path)
 		name = filepath.ToSlash(name)
-		content := strings.ReplaceAll(strings.ReplaceAll(stringMustRead(t, path), dir, "FOLDER"), home, "HOME")
+		content := replacePath(replacePath(stringMustRead(t, path), dir, "FOLDER"), home, "HOME")
 		if strings.HasPrefix(name, "runs/") {
 			name, content = setupIdentity.ReplaceAllString(name, "IDENTITY"), setupIdentity.ReplaceAllString(content, "IDENTITY")
 		}

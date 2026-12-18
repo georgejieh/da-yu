@@ -68,3 +68,12 @@ func requireMode0755OnUnix(t *testing.T, path string) {
 		t.Fatalf("directory %s=(%v,%v)", path, information, err)
 	}
 }
+
+// requireMode0700 fails the test unless path is a directory of mode 0700.
+func requireMode0700(t *testing.T, path string) {
+	t.Helper()
+	information, err := os.Stat(path)
+	if err != nil || information.Mode().Perm() != 0o700 {
+		t.Fatalf("directory=(%v,%v)", information, err)
+	}
+}

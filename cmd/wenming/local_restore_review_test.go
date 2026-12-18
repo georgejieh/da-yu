@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -59,7 +60,7 @@ func TestRecoveryDiffNamesAsset(t *testing.T) {
 	observed.Assets = append([]localRecoveryAsset(nil), expected.Assets...)
 	observed.Assets[1].SHA256 = strings.Repeat("d", 64)
 	err := compareLocalRecoveryPoint(expected, observed)
-	if err == nil || !strings.Contains(err.Error(), "scan-helper") || !strings.Contains(err.Error(), filepath.Join(localOwnerFixtureRoot(), "scan-helper")) {
+	if err == nil || !strings.Contains(err.Error(), "scan-helper") || !strings.Contains(err.Error(), strconv.Quote(filepath.Join(localOwnerFixtureRoot(), "scan-helper"))) {
 		t.Fatalf("asset difference not named: %v", err)
 	}
 }

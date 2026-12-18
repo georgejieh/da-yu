@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestLocalSourceOwnerRecordMalformed(t *testing.T) {
 		"no-newline":       bytes.Clone(encoded[:len(encoded)-1]),
 		"oversized":        bytes.Repeat([]byte("x"), maxLocalSourceOwnerRecordBytes+1),
 		"checksum":         bytes.Replace(encoded, []byte(`"tenant_id":"team"`), []byte(`"tenant_id":"else"`), 1),
-		"checksum-non-hex": bytes.Replace(encoded, []byte(`"checksum_sha256":"d830627b267499b92328de50c682c323b2d2bf22de218998be8579e73a48e9b2"`), []byte(`"checksum_sha256":"`+strings.Repeat("g", 64)+`"`), 1),
+		"checksum-non-hex": regexp.MustCompile(`"checksum_sha256":"[0-9a-f]{64}"`).ReplaceAll(encoded, []byte(`"checksum_sha256":"`+strings.Repeat("g", 64)+`"`)),
 	}
 	for name, input := range variants {
 		t.Run(name, func(t *testing.T) {

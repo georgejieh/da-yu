@@ -53,3 +53,10 @@ func requirePrivateDirectory(t *testing.T, path string) {
 }
 
 func requireMode0755OnUnix(*testing.T, string) {}
+
+// requireMode0700 fails the test unless only this account, SYSTEM and
+// Administrators can access the directory path.
+func requireMode0700(t *testing.T, path string) {
+	t.Helper()
+	ownersonlytest.RequireOwnerOnly(t, path)
+}
