@@ -27,7 +27,7 @@ FORBIDDEN_PATHS = frozenset(("AGENTS.md", "CLAUDE.md"))
 
 # Repository AI-tool configuration stays out of the published tree. These are
 # the conventions the harness recognizes when reading a repository under review
-# (see internal/review.agentConfigurationPath and
+# (see internal/review.AgentConfigurationPath and
 # docs/prompt-injection-boundary.md); shipping them here would couple the
 # published tree to one vendor's local tooling.
 AGENT_CONFIGURATION_FILE_NAMES = frozenset(
@@ -56,7 +56,7 @@ def tracked_paths(root: Path = Path(".")) -> tuple[str, ...]:
 def is_agent_configuration(path: str) -> bool:
     """Report whether a tracked path is repository AI-tool configuration.
 
-    The rules mirror internal/review.agentConfigurationPath, except that the
+    The rules mirror internal/review.AgentConfigurationPath, except that the
     harness's own shipped specialist profiles are product assets and remain
     tracked.
     """

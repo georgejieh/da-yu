@@ -84,9 +84,27 @@ const acquisitionBytes = 64 << 20
 
 var errNextAcquisition = errors.New("next acquisition")
 
+// ErrBlobTooLarge is passed by ReadBlobsWithin for a blob over its bound.
+var ErrBlobTooLarge = errors.New("the blob is larger than the read allows")
+
 // ReadBlobs implements Tree. A blob past an acquisition's work budget is
 // read again in a fresh acquisition before it counts as unreadable.
 func (t *GitTree) ReadBlobs(ctx context.Context, next func() (string, bool), deliver func([]byte, error) error) error {
+	return t.readBlobs(ctx, 0, next, deliver)
+}
+
+// ReadBlobsWithin is ReadBlobs for blobs of at most maxBytes: a larger blob
+// is passed to deliver as ErrBlobTooLarge, and no more of it is read than
+// the bound.
+func (t *GitTree) ReadBlobsWithin(ctx context.Context, maxBytes int, next func() (string, bool), deliver func([]byte, error) error) error {
+	if maxBytes <= 0 {
+		return errors.New("a blob read needs a positive bound")
+	}
+	return t.readBlobs(ctx, maxBytes, next, deliver)
+}
+
+// readBlobs reads blobs, each within maxBytes unless it is zero.
+func (t *GitTree) readBlobs(ctx context.Context, maxBytes int, next func() (string, bool), deliver func([]byte, error) error) error {
 	carry, more := "", true
 	for more {
 		err := t.store.WithObjectReader(ctx, func(reader scm.LocalGitObjectReader) error {
@@ -100,7 +118,7 @@ func (t *GitTree) ReadBlobs(ctx context.Context, next func() (string, bool), del
 					}
 				}
 				carry = ""
-				content, err := reader.ReadBlob(ctx, t.revision.Algorithm(), object)
+				content, err := t.readBlob(ctx, reader, object, maxBytes)
 				if errors.Is(err, scm.LocalGitRevisionResourceLimit) && !fresh {
 					carry = object
 					return errNextAcquisition
@@ -109,7 +127,11 @@ func (t *GitTree) ReadBlobs(ctx context.Context, next func() (string, bool), del
 				if err := deliver(content, err); err != nil {
 					return err
 				}
-				if read += int64(len(content)); read >= t.acquisitionBytes {
+				spent := int64(len(content))
+				if errors.Is(err, ErrBlobTooLarge) {
+					spent = int64(maxBytes)
+				}
+				if read += spent; read >= t.acquisitionBytes {
 					return errNextAcquisition
 				}
 			}
@@ -119,4 +141,15 @@ func (t *GitTree) ReadBlobs(ctx context.Context, next func() (string, bool), del
 		}
 	}
 	return nil
+}
+
+func (t *GitTree) readBlob(ctx context.Context, reader scm.LocalGitObjectReader, object string, maxBytes int) ([]byte, error) {
+	if maxBytes == 0 {
+		return reader.ReadBlob(ctx, t.revision.Algorithm(), object)
+	}
+	content, err := scm.ReadBlobWithin(ctx, reader, t.revision.Algorithm(), object, maxBytes)
+	if scm.IsObjectTooLarge(err) && ctx.Err() == nil {
+		return nil, ErrBlobTooLarge
+	}
+	return content, err
 }

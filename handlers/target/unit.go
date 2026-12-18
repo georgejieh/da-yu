@@ -171,32 +171,41 @@ func NewUnitArtifact(scope audit.ReviewScope, unit Unit, classification artifact
 
 // SplitRanges returns the ranges of one text file, each at most maxBytes
 // long, that cover every line once in order: the whole file when it fits,
-// otherwise parts that end at the last blank line within the bound, or at
-// the last line that fits when the part has no blank line. A line longer
-// than maxBytes is ErrLineTooLong.
-func SplitRanges(path string, content []byte, maxBytes int) ([]Range, error) {
+// otherwise parts. ends are the last lines of the file's top-level
+// definitions, in any order: a part ends at the last of them within the
+// bound, so that the lines between two definitions join the following
+// part. Without one in reach, as in a file without definitions or inside a
+// definition longer than the bound, a part ends at the last blank line
+// within the bound, or else at the last line that fits. A line longer than
+// maxBytes is ErrLineTooLong.
+func SplitRanges(path string, content []byte, maxBytes int, ends []int) ([]Range, error) {
 	if len(content) == 0 || maxBytes <= 0 {
 		return nil, ErrInvalidUnit
 	}
-	var ends []int
+	var lineEnds []int
 	for i, b := range content {
 		if b == '\n' {
-			ends = append(ends, i+1)
+			lineEnds = append(lineEnds, i+1)
 		}
 	}
 	if content[len(content)-1] != '\n' {
-		ends = append(ends, len(content))
+		lineEnds = append(lineEnds, len(content))
+	}
+	defined := make([]bool, len(lineEnds))
+	for _, end := range ends {
+		if end >= 1 && end <= len(lineEnds) {
+			defined[end-1] = true
+		}
 	}
 	var ranges []Range
-	for start, offset := 0, 0; start < len(ends); {
-		last, blank := -1, -1
-		for i := start; i < len(ends) && ends[i]-offset <= maxBytes; i++ {
+	for start, offset := 0, 0; start < len(lineEnds); {
+		last, definition, blank := -1, -1, -1
+		for i := start; i < len(lineEnds) && lineEnds[i]-offset <= maxBytes; i++ {
 			last = i
-			lineStart := offset
-			if i > start {
-				lineStart = ends[i-1]
+			if defined[i] {
+				definition = i
 			}
-			if i > start && len(bytes.TrimSpace(content[lineStart:ends[i]])) == 0 {
+			if i > start && len(bytes.TrimSpace(content[lineEnds[i-1]:lineEnds[i]])) == 0 {
 				blank = i
 			}
 		}
@@ -204,11 +213,15 @@ func SplitRanges(path string, content []byte, maxBytes int) ([]Range, error) {
 			return nil, ErrLineTooLong
 		}
 		end := last
-		if last < len(ends)-1 && blank >= 0 {
+		switch {
+		case last == len(lineEnds)-1:
+		case definition >= 0:
+			end = definition
+		case blank >= 0:
 			end = blank
 		}
 		ranges = append(ranges, Range{Path: path, StartLine: start + 1, EndLine: end + 1})
-		start, offset = end+1, ends[end]
+		start, offset = end+1, lineEnds[end]
 	}
 	for i := range ranges {
 		ranges[i].Part, ranges[i].Parts = i+1, len(ranges)

@@ -21,6 +21,12 @@ type Symbol struct {
 	NameRange     syntaxanalysis.Range          `json:"name_range"`
 }
 
+// Lines returns the first and last line of the definition.
+func (s Symbol) Lines() (int, int) {
+	start, end := toRange32(s.Range).lines()
+	return int(start), int(end)
+}
+
 // SymbolID identifies a definition within one graph.
 type SymbolID int32
 

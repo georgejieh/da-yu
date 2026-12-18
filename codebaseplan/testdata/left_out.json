@@ -1,0 +1,177 @@
+{
+  "contract": "da-yu/codebase-plan",
+  "schema_version": 1,
+  "head_revision_algorithm": "sha1",
+  "head_revision_digest": "2222222222222222222222222222222222222222",
+  "path": ".",
+  "limits": {
+    "unit_bytes": 200,
+    "max_unit_ranges": 16,
+    "max_units": 200,
+    "max_file_bytes": 4096,
+    "max_entries": 1000000,
+    "max_read_bytes": 268435456,
+    "max_read_files": 50000,
+    "max_ranked_packages": 500,
+    "max_listed_paths": 100
+  },
+  "files": 18,
+  "units": [
+    {
+      "unit_id": "u1",
+      "config": true,
+      "module": "",
+      "score": 0,
+      "bytes": 8,
+      "ranges": [
+        {
+          "path": ".da-yu/ignore",
+          "start_line": 1,
+          "end_line": 1,
+          "part": 1,
+          "parts": 1,
+          "bytes": 8,
+          "file_bytes": 8,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        }
+      ]
+    },
+    {
+      "unit_id": "u2",
+      "config": false,
+      "module": "app",
+      "score": 166666666667,
+      "bytes": 29,
+      "ranges": [
+        {
+          "path": "app/main.go",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 29,
+          "file_bytes": 29,
+          "module_rank": 166666666667,
+          "package_rank": 1000000000000,
+          "file_rank": 0
+        }
+      ]
+    },
+    {
+      "unit_id": "u3",
+      "config": false,
+      "module": "tool",
+      "score": 166666666667,
+      "bytes": 59,
+      "ranges": [
+        {
+          "path": "tool/other/other.go",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 31,
+          "file_bytes": 31,
+          "module_rank": 166666666667,
+          "package_rank": 500000000000,
+          "file_rank": 0
+        },
+        {
+          "path": "tool/tool.go",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 28,
+          "file_bytes": 28,
+          "module_rank": 166666666667,
+          "package_rank": 500000000000,
+          "file_rank": 0
+        }
+      ]
+    }
+  ],
+  "left_out": [
+    {
+      "reason": "ignored",
+      "files": 1,
+      "paths": [
+        "legacy/old.go"
+      ]
+    },
+    {
+      "reason": "vendored",
+      "files": 1,
+      "paths": [
+        "vendor/dep/dep.go"
+      ]
+    },
+    {
+      "reason": "generated",
+      "files": 2,
+      "paths": [
+        "app/api.pb.go",
+        "app/gen.go"
+      ]
+    },
+    {
+      "reason": "test",
+      "files": 1,
+      "paths": [
+        "app/main_test.go"
+      ]
+    },
+    {
+      "reason": "not_source",
+      "files": 1,
+      "paths": [
+        "docs/guide.md"
+      ]
+    },
+    {
+      "reason": "path_filter",
+      "files": 1,
+      "paths": [
+        "scratch/s.go"
+      ]
+    },
+    {
+      "reason": "unnameable",
+      "files": 1,
+      "paths": [
+        "lib/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.go"
+      ]
+    },
+    {
+      "reason": "not_text",
+      "files": 3,
+      "paths": [
+        "app/binary.go",
+        "app/empty.go",
+        "app/link.go"
+      ]
+    },
+    {
+      "reason": "unreadable",
+      "files": 1,
+      "paths": [
+        "app/missing.go"
+      ]
+    },
+    {
+      "reason": "file_size",
+      "files": 2,
+      "paths": [
+        "app/huge.go",
+        "app/line.go"
+      ]
+    }
+  ],
+  "incomplete": [
+    "index_incomplete",
+    "index_missing"
+  ]
+}
+digest: fc24669ca34e4b21b88ff720a4b80d0cc9332ac2c8d245bdbdf0fdd5e3e62988

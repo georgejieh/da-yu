@@ -25,7 +25,7 @@ func MemoryGraph(ctx context.Context, commit string, files map[string][]byte, an
 			return nil, err
 		}
 		content := files[p]
-		f := newFileEntry(TreeEntry{Path: p, Kind: EntryFile})
+		f := NewFileEntry(TreeEntry{Path: p, Kind: EntryFile})
 		if path.Base(p) == "go.mod" && f.Role != RoleVendored {
 			if module := goModulePath(content); module != "" {
 				s.Modules = append(s.Modules, GoModule{Dir: path.Dir(p), Path: module})

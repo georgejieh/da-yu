@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,22 +9,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
-	contexthandler "github.com/georgejieh/da-yu/handlers/context"
+	"github.com/georgejieh/da-yu/codebaseplan"
 	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
-	"github.com/georgejieh/da-yu/internal/repoconfig"
-	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoindex"
 	"github.com/georgejieh/da-yu/runtimeconfig"
 )
-
-// maxCodebaseReadBytes bounds the file bytes a codebase review reads to pick
-// the files of its unit, generated files included.
-const maxCodebaseReadBytes = 64 << 20
 
 // checkCodebaseReviewFlags refuses --path without --codebase, --codebase
 // without --path, and --codebase with a flag a codebase review cannot honor.
@@ -136,8 +127,12 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if index == nil {
 		return refuse(1, "The repository's Git objects cannot be read. Nothing was sent.")
 	}
-	unit, total, problem := codebaseUnit(ctx, index, head, dir, config.exclude, unitBytes)
+	plan, err := codebasePlan(ctx, index, head, dir, config.exclude, unitBytes)
 	index.close()
+	if err != nil {
+		return refuse(2, "The files of HEAD could not be read. Nothing was sent.")
+	}
+	unit, total, problem := codebaseUnit(plan, dir)
 	if problem != "" {
 		return refuse(2, problem+" Nothing was sent.")
 	}
@@ -190,99 +185,75 @@ func codebaseReviewDirectory(checkout, value string) (string, bool) {
 	return filepath.ToSlash(relative), true
 }
 
-// codebaseUnit lists the files under dir at head that a codebase review
-// reviews: source and configuration files that are text, not empty, not
-// generated, not left out by exclude or by the context's own exclusions,
-// tests and vendored files never. Each file is one range. problem says why
-// they do not fit one unit, or names a file the review cannot take yet;
-// total is their size in bytes.
-func codebaseUnit(ctx context.Context, session *indexSession, head evidence.RevisionIdentity, dir string, exclude []string, unitBytes int) (unit targethandler.Unit, total int, problem string) {
-	shown := terminalText(dir, 200)
+// codebasePlan plans the units of a codebase review of dir at head from
+// the tree of head alone, without the index.
+func codebasePlan(ctx context.Context, session *indexSession, head evidence.RevisionIdentity, dir string, exclude []string, unitBytes int) (codebaseplan.Plan, error) {
 	tree, err := repoindex.NewGitTree(session.store, head)
 	if err != nil {
+		return codebaseplan.Plan{}, err
+	}
+	return codebaseplan.Build(ctx, codebaseplan.Input{Head: head, Tree: tree, Exclude: exclude, Path: dir, Limits: codebaseplan.DefaultLimits(unitBytes)})
+}
+
+// codebaseUnit returns the one unit of a plan of dir and its size in
+// bytes. problem says why the plan holds none or more than one, or names a
+// file under dir it left out that a review of one unit refuses: a file it
+// could not read, could not name or could not split small enough, or files
+// past its read bounds.
+func codebaseUnit(plan codebaseplan.Plan, dir string) (unit targethandler.Unit, total int, problem string) {
+	shown, limits := terminalText(dir, 200), plan.Limits
+	if slices.Contains(plan.Incomplete, codebaseplan.IncompleteTree) {
 		return unit, 0, "The files of HEAD could not be listed."
 	}
-	var paths, objects []string
-	walk, err := tree.Walk(ctx, repoindex.DefaultBuildLimits().MaxEntries, func(e repoindex.TreeEntry) error {
-		if e.Kind != repoindex.EntryFile || dir != "." && e.Path != dir && !strings.HasPrefix(e.Path, dir+"/") {
-			return nil
-		}
-		if role := repoindex.ClassifyPath(e.Path); role != repoindex.RoleSource && role != repoindex.RoleConfig || !contexthandler.TargetablePath(e.Path) {
-			return nil
-		}
-		if _, excluded := repoconfig.ExcludedBy(exclude, e.Path); excluded {
-			return nil
-		}
-		if !review.ValidReviewTargetPath(e.Path) {
-			problem = fmt.Sprintf("The path %s cannot be named in a review, so a codebase review cannot review it yet; leave it out with paths.exclude in %s.", terminalText(e.Path, 200), localreview.ReviewConfigPath)
-			return errors.New(problem)
-		}
-		paths, objects = append(paths, e.Path), append(objects, e.Object)
-		return nil
-	})
-	if problem != "" {
-		return unit, 0, problem
+	if paths := plan.LeftOutOf(codebaseplan.ReasonUnnameable).Paths; len(paths) > 0 {
+		return unit, 0, fmt.Sprintf("The path %s cannot be named in a review, so a codebase review cannot review it yet; leave it out with paths.exclude in %s.", terminalText(paths[0], 200), localreview.ReviewConfigPath)
 	}
-	if err != nil || walk.Truncated {
-		return unit, 0, "The files of HEAD could not be listed."
+	if paths := plan.LeftOutOf(codebaseplan.ReasonUnreadable).Paths; len(paths) > 0 {
+		return unit, 0, fmt.Sprintf("%s could not be read.", terminalText(paths[0], 200))
 	}
-	var ranges []targethandler.Range
-	next, read := 0, 0
-	err = tree.ReadBlobs(ctx, func() (string, bool) {
-		if next == len(objects) {
-			return "", false
-		}
-		next++
-		return objects[next-1], true
-	}, func(content []byte, err error) error {
-		if err != nil {
-			problem = fmt.Sprintf("%s could not be read.", terminalText(paths[next-1], 200))
-			return err
-		}
-		if read += len(content); read > maxCodebaseReadBytes {
-			problem = fmt.Sprintf("The files under %s are over %d bytes to read; give a smaller folder with --path.", shown, maxCodebaseReadBytes)
-			return errors.New(problem)
-		}
-		filePath := paths[next-1]
-		if len(content) == 0 || !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 || repoindex.ClassifyFile(filePath, content) == repoindex.RoleGenerated {
-			return nil
-		}
-		if len(content) > unitBytes {
-			problem = fmt.Sprintf("%s is %d bytes, over the %d bytes one unit of a codebase review holds with this setup's models; a codebase review cannot review a file that large yet.", terminalText(filePath, 200), len(content), unitBytes)
-			return errors.New(problem)
-		}
-		if total += len(content); total > unitBytes {
-			problem = fmt.Sprintf("The source files under %s are over %d bytes, the most one unit of a codebase review holds with this setup's models; give a smaller folder with --path.", shown, unitBytes)
-			return errors.New(problem)
-		}
-		if len(ranges) == review.MaxReviewTargetFiles {
-			problem = fmt.Sprintf("%s holds more than %d source files, the most one unit of a codebase review holds for now; give a smaller folder with --path.", shown, review.MaxReviewTargetFiles)
-			return errors.New(problem)
-		}
-		parts, err := targethandler.SplitRanges(filePath, content, unitBytes)
-		if err != nil {
-			problem = fmt.Sprintf("%s could not be made into a range.", terminalText(filePath, 200))
-			return err
-		}
-		ranges = append(ranges, parts...)
-		return nil
-	})
-	if problem != "" {
-		return unit, total, problem
+	if paths := plan.LeftOutOf(codebaseplan.ReasonFileSize).Paths; len(paths) > 0 {
+		return unit, 0, fmt.Sprintf("%s is over %d bytes, or holds a line over the %d bytes one unit of a codebase review holds with this setup's models; a codebase review cannot review a file that large yet.", terminalText(paths[0], 200), limits.MaxFileBytes, limits.UnitBytes)
 	}
-	if err != nil {
-		return unit, total, "The files of HEAD could not be read."
+	if plan.LeftOutOf(codebaseplan.ReasonReadLimit).Files > 0 {
+		return unit, 0, fmt.Sprintf("The files under %s are over %d bytes or %d files to read; give a smaller folder with --path.", shown, limits.MaxReadBytes, limits.MaxReadFiles)
 	}
-	if len(ranges) == 0 {
+	switch len(plan.Units) {
+	case 0:
 		return unit, 0, fmt.Sprintf("%s holds no source file to review at HEAD; tests and generated, vendored and excluded files are left out.", shown)
+	case 1:
+		one := plan.Units[0]
+		spec, err := one.Target(plan.Head)
+		if err != nil {
+			return unit, one.Bytes, "The files could not be made into one unit."
+		}
+		return spec, one.Bytes, ""
 	}
-	slices.SortFunc(ranges, func(a, b targethandler.Range) int {
-		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.StartLine, b.StartLine))
-	})
-	if unit, err = targethandler.NewUnit(head, "u1", ranges); err != nil {
-		return unit, total, "The files could not be made into one unit."
+	var split []codebaseplan.Range
+	ranges, config, modules := 0, false, map[string]bool{}
+	for _, u := range plan.Units {
+		ranges += len(u.Ranges)
+		config = config || u.Config
+		if !u.Config {
+			modules[u.Module] = true
+		}
+		for _, r := range u.Ranges {
+			if r.Parts > 1 {
+				split = append(split, r)
+			}
+		}
 	}
-	return unit, total, ""
+	switch {
+	case len(split) > 0:
+		first := slices.MinFunc(split, func(a, b codebaseplan.Range) int { return strings.Compare(a.Path, b.Path) })
+		return unit, 0, fmt.Sprintf("%s is %d bytes, over the %d bytes one unit of a codebase review holds with this setup's models; a codebase review cannot review a file that large yet.", terminalText(first.Path, 200), first.FileBytes, limits.UnitBytes)
+	case config && len(modules) > 0:
+		return unit, 0, fmt.Sprintf("The files under %s form %d units: a codebase review reviews repository configuration, such as CI workflows, Dockerfiles and dependency manifests, apart from source files; give a smaller folder with --path.", shown, len(plan.Units))
+	case len(modules) > 1:
+		return unit, 0, fmt.Sprintf("The files under %s belong to %d modules, and one unit of a codebase review holds files of one module; give a smaller folder with --path.", shown, len(modules))
+	case ranges > limits.MaxUnitRanges:
+		return unit, 0, fmt.Sprintf("%s holds more than %d source files, the most one unit of a codebase review holds for now; give a smaller folder with --path.", shown, limits.MaxUnitRanges)
+	}
+	return unit, 0, fmt.Sprintf("The source files under %s are over %d bytes, the most one unit of a codebase review holds with this setup's models; give a smaller folder with --path.", shown, limits.UnitBytes)
 }
 
 // runCodebaseUnit runs the review of one unit and writes its result, as a

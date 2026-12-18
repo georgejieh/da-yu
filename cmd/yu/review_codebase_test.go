@@ -274,14 +274,18 @@ func TestCodebaseReviewSendsTheFolderOfHEADNotALinkedOne(t *testing.T) {
 }
 
 // A codebase review reads the review config of HEAD: a file paths.exclude
-// matches is not reviewed, and custom checks refuse the review.
+// matches is not reviewed, and custom checks refuse the review. The review
+// config is repository configuration, which forms a unit of its own, so
+// the review names the source folder.
 func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 	checkout := latestChangeCheckout(t)
 	checkoutGit(t, checkout, "checkout", "-q", "main")
-	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": "version: 1\npaths:\n  exclude: [\"extra.go\"]\n", "extra.go": "package p\nconst Extra = 1\n"})
+	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": "version: 1\npaths:\n  exclude: [\"src/extra.go\"]\n", "src/extra.go": "package src\nconst Extra = 1\n",
+		"src/keep.go": "package src\nconst Keep = 1\n"})
 	latestChangeSetup(t, checkout)
 	transport := latestFixtureTransport(t)
-	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	transport.generation, transport.otherFiles = "empty", true
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "src", "--format", "json")
 	var payload codebasePayload
 	if len(transport.payloads) == 0 || json.Unmarshal([]byte(transport.payloads[0]), &payload) != nil || payload.ReviewTarget == nil {
 		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
@@ -290,8 +294,15 @@ func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 	for _, file := range payload.ReviewTarget.Files {
 		paths = append(paths, file.Path)
 	}
-	if slices.Contains(paths, "extra.go") || !slices.Contains(paths, "a.go") {
+	if !slices.Equal(paths, []string{"src/keep.go"}) {
 		t.Fatalf("reviewed %v", paths)
+	}
+	// The whole checkout holds the review config and the source files of
+	// two modules, the top folder and src, which form three units.
+	transport = latestFixtureTransport(t)
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".")
+	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "The files under . form 3 units: a codebase review reviews repository configuration, such as CI workflows, Dockerfiles and dependency manifests, apart from source files; give a smaller folder with --path. Nothing was sent.") {
+		t.Fatalf("three units: exit=%d requests=%v\n%s", code, transport.requests, stderr)
 	}
 	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": checksConfig})
 	transport = latestFixtureTransport(t)

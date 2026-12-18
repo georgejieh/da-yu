@@ -94,7 +94,7 @@ func (g *Graph) Rank(ctx context.Context, seeds []string, limits RankLimits) (Ra
 	for i := range found {
 		personal[i] = 1 / float64(found)
 	}
-	rank, err := pageRank(ctx, personal, w.edges())
+	rank, err := PageRank(ctx, personal, w.edges())
 	if err != nil {
 		return Ranking{}, err
 	}
@@ -132,9 +132,10 @@ type rankUse struct {
 	count     int32
 }
 
-type rankEdge struct {
-	to     int32
-	weight float64
+// RankLink is a link of a PageRank graph to node To.
+type RankLink struct {
+	To     int32
+	Weight float64
 }
 
 // node returns the node of a file, adding it within the file bound.
@@ -268,27 +269,29 @@ func (w *rankWalk) candidateUses(file int32) map[int32]int32 {
 }
 
 // edges normalises each node's links by the square root of their counts.
-func (w *rankWalk) edges() [][]rankEdge {
-	edges := make([][]rankEdge, len(w.nodes))
+func (w *rankWalk) edges() [][]RankLink {
+	edges := make([][]RankLink, len(w.nodes))
 	for i, targets := range w.links {
 		total := 0.0
 		for _, t := range slices.Sorted(maps.Keys(targets)) {
 			weight := math.Sqrt(targets[t])
-			edges[i] = append(edges[i], rankEdge{to: t, weight: weight})
+			edges[i] = append(edges[i], RankLink{To: t, Weight: weight})
 			total += weight
 		}
 		for k := range edges[i] {
-			edges[i][k].weight /= total
+			edges[i][k].Weight /= total
 		}
 	}
 	return edges
 }
 
-// pageRank iterates until the ranks change by less than the tolerance. The
-// rank of a file without links returns to the personalisation. Each product
-// is converted explicitly before it is added, so that no platform fuses the
+// PageRank ranks the nodes of a graph, personalised to personal, which sums
+// to one: edges[i] are the links of node i, whose weights sum to one. It
+// iterates until the ranks change by less than the tolerance. The rank of a
+// node without links returns to the personalisation. Each product is
+// converted explicitly before it is added, so that no platform fuses the
 // two into one operation with a different rounding.
-func pageRank(ctx context.Context, personal []float64, edges [][]rankEdge) ([]float64, error) {
+func PageRank(ctx context.Context, personal []float64, edges [][]RankLink) ([]float64, error) {
 	rank := slices.Clone(personal)
 	next := make([]float64, len(rank))
 	for iteration := 0; iteration < rankIterations; iteration++ {
@@ -303,7 +306,7 @@ func pageRank(ctx context.Context, personal []float64, edges [][]rankEdge) ([]fl
 				continue
 			}
 			for _, e := range edges[i] {
-				next[e.to] += float64(rankDamping * r * e.weight)
+				next[e.To] += float64(rankDamping * r * e.Weight)
 			}
 		}
 		teleport := (1 - rankDamping) + float64(rankDamping*dangling)

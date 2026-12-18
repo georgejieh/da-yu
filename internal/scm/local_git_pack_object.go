@@ -44,13 +44,16 @@ func (c *localGitPackIndexCatalog) resolveObject(ctx context.Context, ref localG
 	if len(chain) == 0 {
 		return nil, "", LocalGitRevisionInvalidGraph
 	}
+	// maxPayloadBytes bounds the object asked for. An object it is built
+	// from may be as large as its type allows.
+	limits := [2]int64{maxPayloadBytes, max(maxPayloadBytes, localGitTypePayloadBytes(expectedType))}
 	base := chain[len(chain)-1]
 	decoded, ok, err := scope.cacheGet(base.ref)
 	if err != nil {
 		return nil, "", err
 	}
 	if !ok {
-		payload, err := readPackedObjectInflated(ctx, base.ref, base.header, scope, maxPayloadBytes)
+		payload, err := readPackedObjectInflated(ctx, base.ref, base.header, scope, limits[min(len(chain)-1, 1)])
 		if err != nil {
 			return nil, "", err
 		}
@@ -84,7 +87,7 @@ func (c *localGitPackIndexCatalog) resolveObject(ctx context.Context, ref localG
 		if err != nil {
 			return nil, "", err
 		}
-		payload, err := applyLocalGitPackDelta(ctx, current.payload, delta, maxPayloadBytes, scope)
+		payload, err := applyLocalGitPackDelta(ctx, current.payload, delta, limits[min(i, 1)], scope)
 		if err != nil {
 			return nil, "", err
 		}
@@ -99,10 +102,25 @@ func (c *localGitPackIndexCatalog) resolveObject(ctx context.Context, ref localG
 	if current.objectType != expectedType {
 		return nil, "", LocalGitRevisionInvalidGraph
 	}
+	if int64(len(current.payload)) > maxPayloadBytes {
+		return nil, "", payloadLimitError{LocalGitRevisionResourceLimit}
+	}
 	if err := scope.chargeDecompressedWork(int64(len(current.payload))); err != nil {
 		return nil, "", err
 	}
 	return append([]byte{}, current.payload...), current.objectType, ctx.Err()
+}
+
+// localGitTypePayloadBytes is the largest payload read for an object type.
+func localGitTypePayloadBytes(objectType string) int64 {
+	switch objectType {
+	case "commit":
+		return maxGitCommitPayloadBytes
+	case "tree":
+		return maxGitTreePayloadBytes
+	default:
+		return maxGitBlobPayloadBytes
+	}
 }
 
 type localGitPackChainEntry struct {

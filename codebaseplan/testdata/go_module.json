@@ -1,0 +1,150 @@
+{
+  "contract": "da-yu/codebase-plan",
+  "schema_version": 1,
+  "head_revision_algorithm": "sha1",
+  "head_revision_digest": "2222222222222222222222222222222222222222",
+  "path": ".",
+  "limits": {
+    "unit_bytes": 200,
+    "max_unit_ranges": 16,
+    "max_units": 200,
+    "max_file_bytes": 2097152,
+    "max_entries": 1000000,
+    "max_read_bytes": 268435456,
+    "max_read_files": 50000,
+    "max_ranked_packages": 500,
+    "max_listed_paths": 100
+  },
+  "files": 6,
+  "units": [
+    {
+      "unit_id": "u1",
+      "config": true,
+      "module": "",
+      "score": 0,
+      "bytes": 30,
+      "ranges": [
+        {
+          "path": "go.mod",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 30,
+          "file_bytes": 30,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        }
+      ]
+    },
+    {
+      "unit_id": "u2",
+      "config": false,
+      "module": ".",
+      "score": 317541574882,
+      "bytes": 113,
+      "ranges": [
+        {
+          "path": "store/store.go",
+          "start_line": 1,
+          "end_line": 6,
+          "part": 1,
+          "parts": 1,
+          "bytes": 113,
+          "file_bytes": 113,
+          "module_rank": 1000000000000,
+          "package_rank": 317541574882,
+          "file_rank": 465274407810
+        }
+      ]
+    },
+    {
+      "unit_id": "u3",
+      "config": false,
+      "module": ".",
+      "score": 257466141630,
+      "bytes": 121,
+      "ranges": [
+        {
+          "path": "auth/token.go",
+          "start_line": 1,
+          "end_line": 6,
+          "part": 1,
+          "parts": 1,
+          "bytes": 121,
+          "file_bytes": 121,
+          "module_rank": 1000000000000,
+          "package_rank": 171644094420,
+          "file_rank": 388629193406
+        }
+      ]
+    },
+    {
+      "unit_id": "u4",
+      "config": false,
+      "module": ".",
+      "score": 240903992048,
+      "bytes": 118,
+      "ranges": [
+        {
+          "path": "cmd/app/main.go",
+          "start_line": 1,
+          "end_line": 10,
+          "part": 1,
+          "parts": 1,
+          "bytes": 118,
+          "file_bytes": 118,
+          "module_rank": 1000000000000,
+          "package_rank": 120451996024,
+          "file_rank": 347275140890
+        }
+      ]
+    },
+    {
+      "unit_id": "u5",
+      "config": false,
+      "module": ".",
+      "score": 197477416364,
+      "bytes": 129,
+      "ranges": [
+        {
+          "path": "calc/acc.go",
+          "start_line": 1,
+          "end_line": 7,
+          "part": 1,
+          "parts": 1,
+          "bytes": 129,
+          "file_bytes": 129,
+          "module_rank": 1000000000000,
+          "package_rank": 390362334674,
+          "file_rank": 350877192906
+        }
+      ]
+    },
+    {
+      "unit_id": "u6",
+      "config": false,
+      "module": ".",
+      "score": 192884918309,
+      "bytes": 126,
+      "ranges": [
+        {
+          "path": "calc/calc.go",
+          "start_line": 1,
+          "end_line": 7,
+          "part": 1,
+          "parts": 1,
+          "bytes": 126,
+          "file_bytes": 126,
+          "module_rank": 1000000000000,
+          "package_rank": 390362334674,
+          "file_rank": 649122807094
+        }
+      ]
+    }
+  ],
+  "left_out": [],
+  "incomplete": []
+}
+digest: f4337aca12e5f78d20819bf8056bfe69356de81f0986e83a060f686eb8236443

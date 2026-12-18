@@ -66,3 +66,30 @@ func TestReadTreeFilesSkipsAFileOverThePerFileBound(t *testing.T) {
 		t.Fatalf("files = %q, oversized = %q", files, oversized)
 	}
 }
+
+// The per-file bound is for the file read, not for a larger object its
+// packed form is built from.
+func TestReadTreeFilesBoundsThePackedFileNotItsDeltaBase(t *testing.T) {
+	algorithm := evidence.RevisionAlgorithmSHA1
+	builder := newPackedTestBuilder(t, algorithm)
+	large := builder.addWhole(t, "blob", []byte(strings.Repeat("x", 2<<10)))
+	small := builder.addOFSDelta(t, large, "blob", []byte("small\n"))
+	grown := builder.addREFDelta(t, small, "blob", []byte(strings.Repeat("y", 2<<10)))
+	treePayload := packedTreeEntry(t, algorithm, "100644", "a.md", builder.entries[small].digest)
+	treePayload = append(treePayload, packedTreeEntry(t, algorithm, "100644", "b.md", builder.entries[grown].digest)...)
+	tree := builder.addWhole(t, "tree", treePayload)
+	commit := builder.addWhole(t, "commit", []byte("tree "+builder.entries[tree].digest+"\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\ndelta fixture\n"))
+	objectRoot := t.TempDir()
+	packedWritePackAndIndex(t, objectRoot, builder, nil)
+	store, _ := packedOpenStore(t, objectRoot, algorithm)
+	revision := packedRevision(t, algorithm, builder.entries[commit].digest)
+	for range 2 {
+		files, oversized, err := store.ReadTreeFiles(context.Background(), revision, []string{""}, func(string) bool { return true }, 1<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(oversized, []string{"b.md"}) || !reflect.DeepEqual(files, map[string][]byte{"a.md": []byte("small\n")}) {
+			t.Fatalf("files = %q, oversized = %q", files, oversized)
+		}
+	}
+}

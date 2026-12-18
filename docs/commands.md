@@ -163,16 +163,20 @@ reviews a local fixture file instead.
 folder or one file, as existing code rather than as a change. For now it
 reviews only a folder that fits one unit: at most 16 source files, and at
 most as many bytes as half the source context of the setup's models allows,
-never more than 64 KiB. A larger folder is refused with the limit it passed,
+never more than 64 KiB. A unit holds the source files of one module, or only
+repository configuration: CI workflows, build files such as Dockerfiles,
+dependency manifests and agent instruction files. A larger folder, or one
+whose files would form more than one unit, is refused with the reason,
 exit `2`, before anything is sent; give a smaller folder. A single file over
-that size is refused the same way: a codebase review cannot review a file that
+the unit's size is refused the same way, and so is a file over 2 MiB or with
+one line longer than the unit: a codebase review cannot review a file that
 large yet. So is a file whose path a review cannot name, such as one over 512
 bytes; leave it out with `paths.exclude`.
 
-The unit holds the source and configuration files under `DIR`. Tests,
-generated, vendored, lock and minified files, empty files, files that are not
-UTF-8 text, and files a `paths.exclude` glob of the [review config](config.md) matches are
-left out. They and the rest of the repository can reach the finder only as
+Tests, generated, vendored, lock and minified files, other configuration,
+docs and data, empty files, links, files that are not UTF-8 text, files
+`.da-yu/ignore` removes, and files a `paths.exclude` glob of the
+[review config](config.md) matches are left out. They and the rest of the repository can reach the finder only as
 context, and a candidate it locates outside the unit is dropped and counted as
 `outside_target_candidates_omitted`.
 

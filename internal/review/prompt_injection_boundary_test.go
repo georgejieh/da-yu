@@ -557,12 +557,12 @@ func TestAgentConfigurationPathAndExtendedMarkers(t *testing.T) {
 		"review.prompt", "review.prompt.md", "chat.prompty", ".da-yu/review-instructions.md",
 		".windsurfrules", ".clinerules", ".clinerules/go.md", "pkg/.windsurfrules", ".claude/rules/go.md",
 	} {
-		if !agentConfigurationPath(path) {
+		if !AgentConfigurationPath(path) {
 			t.Errorf("%s is not classified as agent configuration", path)
 		}
 	}
 	for _, path := range []string{"README.md", "main.go", "skills/loader.go", "docs/prompting.md", "prompts", ".github/workflows/ci.yml", "notcopilot-instructions.md", "agents.go", "src/prompt.go"} {
-		if agentConfigurationPath(path) {
+		if AgentConfigurationPath(path) {
 			t.Errorf("%s is classified as agent configuration", path)
 		}
 	}

@@ -75,7 +75,7 @@ Owners. The map reads the first `CODEOWNERS` file of `.github/CODEOWNERS`, `CODE
 
 ## The ignore file
 
-`.da-yu/ignore` at the root of the commit removes paths from the map. Ignored files belong to no module, take part in no import, and appear only as ignored areas. Only the file in the commit being described is read, never one in the working tree. It does not change what a review reviews.
+`.da-yu/ignore` at the root of the commit removes paths from the map. Ignored files belong to no module, take part in no import, and appear only as ignored areas. Only the file in the commit being described is read, never one in the working tree. A codebase review leaves ignored files out; it does not change what a change review reviews.
 
 It uses gitignore syntax. This subset is supported, and `CODEOWNERS` patterns use the same subset without `!`:
 

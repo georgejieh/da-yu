@@ -10,8 +10,10 @@ All notable changes to released versions of Da Yu will be documented in this fil
   not as a change, and marks each finding as found in existing code. For now it reviews one
   folder that fits one unit: at most 16 source files and at most 64 KiB, less when the setup's
   models have a smaller context. A larger folder, or a single file over that size, is refused with
-  the limit before anything is sent. Tests and generated, vendored and excluded files are left
-  out. It needs no new setup and is not kept in the review history. See
+  the limit before anything is sent. A unit holds the source files of one module, or only
+  repository configuration such as CI workflows, Dockerfiles and dependency manifests. Tests,
+  generated, vendored and excluded files, and files `.da-yu/ignore` removes, are left out. It
+  needs no new setup and is not kept in the review history. See
   [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the

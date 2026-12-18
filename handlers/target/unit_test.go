@@ -3,6 +3,7 @@ package target
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,7 +102,7 @@ func TestSplitRangesCoversEveryLineOnce(t *testing.T) {
 		{content, 64},
 		{bytes.TrimSuffix(content, []byte("\n")), 100},
 	} {
-		ranges, err := SplitRanges("a.go", test.content, test.maxBytes)
+		ranges, err := SplitRanges("a.go", test.content, test.maxBytes, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +127,49 @@ func TestSplitRangesCoversEveryLineOnce(t *testing.T) {
 			t.Fatalf("a file that fits was split: %+v", ranges)
 		}
 	}
-	if _, err := SplitRanges("a.go", []byte("short\n"+strings.Repeat("y", 80)+"\n"), 40); !errors.Is(err, ErrLineTooLong) {
+	if _, err := SplitRanges("a.go", []byte("short\n"+strings.Repeat("y", 80)+"\n"), 40, nil); !errors.Is(err, ErrLineTooLong) {
+		t.Fatalf("a line over the bound: err=%v", err)
+	}
+}
+
+// With the ends of its definitions, a file splits after a definition, and
+// the lines before the next one join the next part; without them it splits
+// at the last blank line in reach. A definition over the bound splits at
+// its last blank line in reach, else at the last line that fits.
+func TestSplitRangesPrefersDefinitionBoundaries(t *testing.T) {
+	first := "package p\n\n// A adds.\nfunc A() {\n\tx := 1\n\n\ty := 2\n}\n"
+	second := "\n// B subtracts.\nfunc B() {\n\tz := 3\n}\n"
+	content := []byte(first + second)
+	type lines struct{ start, end int }
+	split := func(content []byte, maxBytes int, ends []int) []lines {
+		t.Helper()
+		ranges, err := SplitRanges("a.go", content, maxBytes, ends)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []lines
+		for _, r := range ranges {
+			out = append(out, lines{r.StartLine, r.EndLine})
+		}
+		return out
+	}
+	bound := len(first) + 3
+	if got, want := split(content, bound, []int{13, 8}), []lines{{1, 8}, {9, 13}}; !slices.Equal(got, want) {
+		t.Fatalf("with definitions: %v, want %v", got, want)
+	}
+	if got, want := split(content, bound, nil), []lines{{1, 9}, {10, 13}}; !slices.Equal(got, want) {
+		t.Fatalf("without definitions: %v, want %v", got, want)
+	}
+	// A spans lines 3 to 8 and holds a blank line 6; the part in reach of a
+	// bound inside A ends there, not at the blank line 2.
+	if got, want := split(content, len("package p\n\n// A adds.\nfunc A() {\n\tx := 1\n\n\ty"), []int{8, 13}), []lines{{1, 6}, {7, 8}, {9, 13}}; !slices.Equal(got, want) {
+		t.Fatalf("a definition over the bound: %v, want %v", got, want)
+	}
+	long := []byte("func C() {\n" + strings.Repeat("\tc()\n", 8) + "}\n")
+	if got, want := split(long, 30, []int{10}), []lines{{1, 4}, {5, 10}}; !slices.Equal(got, want) {
+		t.Fatalf("no blank line in reach: %v, want %v", got, want)
+	}
+	if _, err := SplitRanges("a.go", []byte("func D() {}\n"+strings.Repeat("d", 40)+"\n"), 30, []int{1}); !errors.Is(err, ErrLineTooLong) {
 		t.Fatalf("a line over the bound: err=%v", err)
 	}
 }

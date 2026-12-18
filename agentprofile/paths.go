@@ -130,6 +130,18 @@ func classifyPath(filePath string, language Language, hasLanguage bool) FileClas
 	return FileClassOther
 }
 
+// RepositoryConfigPath reports whether a path names repository
+// configuration by the routing file classes: a CI or build file, a
+// Dockerfile or compose file, or a dependency manifest or lock file.
+func RepositoryConfigPath(filePath string) bool {
+	if !validRepositoryPath(filePath) {
+		return false
+	}
+	language, hasLanguage := languageForPath(filePath)
+	class := classifyPath(filePath, language, hasLanguage)
+	return class == FileClassCIBuild || class == FileClassDependencyManifest
+}
+
 func isCIBuildPath(lower, base string) bool {
 	if strings.HasPrefix(lower, ".github/workflows/") || strings.HasPrefix(lower, ".circleci/") || strings.HasPrefix(lower, ".buildkite/") {
 		return true

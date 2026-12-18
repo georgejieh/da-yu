@@ -1,0 +1,257 @@
+{
+  "contract": "da-yu/codebase-plan",
+  "schema_version": 1,
+  "head_revision_algorithm": "sha1",
+  "head_revision_digest": "2222222222222222222222222222222222222222",
+  "path": ".",
+  "limits": {
+    "unit_bytes": 160,
+    "max_unit_ranges": 16,
+    "max_units": 200,
+    "max_file_bytes": 2097152,
+    "max_entries": 1000000,
+    "max_read_bytes": 268435456,
+    "max_read_files": 50000,
+    "max_ranked_packages": 500,
+    "max_listed_paths": 100
+  },
+  "files": 10,
+  "units": [
+    {
+      "unit_id": "u1",
+      "config": true,
+      "module": "",
+      "score": 0,
+      "bytes": 132,
+      "ranges": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "start_line": 1,
+          "end_line": 7,
+          "part": 1,
+          "parts": 1,
+          "bytes": 99,
+          "file_bytes": 99,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        },
+        {
+          "path": "AGENTS.md",
+          "start_line": 1,
+          "end_line": 1,
+          "part": 1,
+          "parts": 1,
+          "bytes": 33,
+          "file_bytes": 33,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        }
+      ]
+    },
+    {
+      "unit_id": "u2",
+      "config": true,
+      "module": "",
+      "score": 0,
+      "bytes": 91,
+      "ranges": [
+        {
+          "path": "Dockerfile",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 48,
+          "file_bytes": 48,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        },
+        {
+          "path": "py/pyproject.toml",
+          "start_line": 1,
+          "end_line": 2,
+          "part": 1,
+          "parts": 1,
+          "bytes": 23,
+          "file_bytes": 23,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        },
+        {
+          "path": "web/package.json",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 20,
+          "file_bytes": 20,
+          "module_rank": 0,
+          "package_rank": 0,
+          "file_rank": 0
+        }
+      ]
+    },
+    {
+      "unit_id": "u3",
+      "config": false,
+      "module": "py",
+      "score": 300000000000,
+      "bytes": 40,
+      "ranges": [
+        {
+          "path": "py/svc/handler.py",
+          "start_line": 1,
+          "end_line": 2,
+          "part": 1,
+          "parts": 1,
+          "bytes": 40,
+          "file_bytes": 40,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 1000000000000
+        }
+      ]
+    },
+    {
+      "unit_id": "u4",
+      "config": false,
+      "module": "web",
+      "score": 109202453988,
+      "bytes": 89,
+      "ranges": [
+        {
+          "path": "web/src/app.ts",
+          "start_line": 1,
+          "end_line": 5,
+          "part": 1,
+          "parts": 1,
+          "bytes": 89,
+          "file_bytes": 89,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 350877192906
+        }
+      ]
+    },
+    {
+      "unit_id": "u5",
+      "config": false,
+      "module": "web",
+      "score": 90797546012,
+      "bytes": 74,
+      "ranges": [
+        {
+          "path": "web/src/util.ts",
+          "start_line": 1,
+          "end_line": 3,
+          "part": 1,
+          "parts": 1,
+          "bytes": 74,
+          "file_bytes": 74,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 649122807094
+        }
+      ]
+    },
+    {
+      "unit_id": "u6",
+      "config": false,
+      "module": "big",
+      "score": 53863134658,
+      "bytes": 122,
+      "ranges": [
+        {
+          "path": "big/big.go",
+          "start_line": 1,
+          "end_line": 15,
+          "part": 1,
+          "parts": 4,
+          "bytes": 122,
+          "file_bytes": 453,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 1000000000000
+        }
+      ]
+    },
+    {
+      "unit_id": "u7",
+      "config": false,
+      "module": "big",
+      "score": 49006622517,
+      "bytes": 111,
+      "ranges": [
+        {
+          "path": "big/big.go",
+          "start_line": 44,
+          "end_line": 58,
+          "part": 4,
+          "parts": 4,
+          "bytes": 111,
+          "file_bytes": 453,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 1000000000000
+        }
+      ]
+    },
+    {
+      "unit_id": "u8",
+      "config": false,
+      "module": "big",
+      "score": 48565121413,
+      "bytes": 110,
+      "ranges": [
+        {
+          "path": "big/big.go",
+          "start_line": 16,
+          "end_line": 29,
+          "part": 2,
+          "parts": 4,
+          "bytes": 110,
+          "file_bytes": 453,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 1000000000000
+        }
+      ]
+    },
+    {
+      "unit_id": "u9",
+      "config": false,
+      "module": "big",
+      "score": 48565121413,
+      "bytes": 110,
+      "ranges": [
+        {
+          "path": "big/big.go",
+          "start_line": 30,
+          "end_line": 43,
+          "part": 3,
+          "parts": 4,
+          "bytes": 110,
+          "file_bytes": 453,
+          "module_rank": 200000000000,
+          "package_rank": 1000000000000,
+          "file_rank": 1000000000000
+        }
+      ]
+    }
+  ],
+  "left_out": [
+    {
+      "reason": "not_source",
+      "files": 1,
+      "paths": [
+        "README.md"
+      ]
+    }
+  ],
+  "incomplete": []
+}
+digest: 1c246fdcb70722781534a021c30d2206b005492ba4478fb864cdc93fa716d2cd

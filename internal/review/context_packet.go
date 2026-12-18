@@ -136,7 +136,7 @@ const (
 	ContextRiskInstructionLikeText
 	// ContextRiskAgentConfiguration marks a source whose path names repository AI
 	// material: agent instruction files, agent skills, prompts, or agent tool
-	// configuration (see agentConfigurationPath). Such files are reviewed as code.
+	// configuration (see AgentConfigurationPath). Such files are reviewed as code.
 	ContextRiskAgentConfiguration
 )
 
@@ -346,7 +346,7 @@ func detectSourceRisks(path, content string) ContextRisk {
 	if risks&ContextRiskInstructionLikeText == 0 && containsAnyMarker(strings.ToLower(content), extendedInstructionMarkers) {
 		risks |= ContextRiskInstructionLikeText
 	}
-	if agentConfigurationPath(path) {
+	if AgentConfigurationPath(path) {
 		risks |= ContextRiskAgentConfiguration
 	}
 	return risks
@@ -361,7 +361,7 @@ func containsAnyMarker(lower string, markers []string) bool {
 	return false
 }
 
-// agentConfigurationPath reports whether a repository-relative path names AI
+// AgentConfigurationPath reports whether a repository-relative path names AI
 // material by convention. The list is documented in
 // docs/prompt-injection-boundary.md: AGENTS.md, CLAUDE.md, GEMINI.md,
 // .cursorrules, .windsurfrules, .clinerules and SKILL.md at any depth (file
@@ -369,7 +369,7 @@ func containsAnyMarker(lower string, markers []string) bool {
 // .clinerules, .codex, .da-yu or prompts directory;
 // .github/copilot-instructions.md; Markdown files under a skills directory;
 // and *.prompt, *.prompt.md and *.prompty files.
-func agentConfigurationPath(path string) bool {
+func AgentConfigurationPath(path string) bool {
 	segments := strings.Split(path, "/")
 	base := strings.ToLower(segments[len(segments)-1])
 	switch base {

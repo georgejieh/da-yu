@@ -30,6 +30,21 @@ type localGitBoundedReader interface {
 	readGitObject(ctx context.Context, algorithm evidence.RevisionAlgorithm, digest, expectedType string, maxPayloadBytes int64) ([]byte, error)
 }
 
+// ReadBlobWithin reads a verified blob with a reader of WithObjectReader,
+// at most maxBytes of it: a larger blob is refused, with an error that
+// IsObjectTooLarge reports, before more than the bound is read.
+func ReadBlobWithin(ctx context.Context, reader LocalGitObjectReader, algorithm evidence.RevisionAlgorithm, digest string, maxBytes int) ([]byte, error) {
+	bounded, ok := reader.(localGitBoundedReader)
+	if !ok || maxBytes <= 0 {
+		return nil, LocalGitRevisionInvalidGraph
+	}
+	return bounded.readGitObject(ctx, algorithm, digest, "blob", min(int64(maxBytes), maxGitBlobPayloadBytes))
+}
+
+// IsObjectTooLarge reports a read refused because the object is larger than
+// the read allows.
+func IsObjectTooLarge(err error) bool { return errors.Is(err, errLocalGitPayloadLimit) }
+
 // ReadTreeFiles reads, in one acquisition, the regular and executable files
 // of a commit's tree that sit directly in one of dirs ("" is the top folder)
 // and whose path selected accepts, and returns their contents by path. A

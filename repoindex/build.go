@@ -78,7 +78,7 @@ func (b Builder) build(ctx context.Context, tree Tree) (Snapshot, error) {
 			invalid++
 			return nil
 		}
-		s.Files = append(s.Files, newFileEntry(e))
+		s.Files = append(s.Files, NewFileEntry(e))
 		return nil
 	})
 	if err != nil {
@@ -183,9 +183,9 @@ func (b Builder) build(ctx context.Context, tree Tree) (Snapshot, error) {
 	return s, sess.evict(append([]Snapshot{s}, stored...))
 }
 
-// newFileEntry classifies a tree entry. A file to be analysed is left
+// NewFileEntry classifies a tree entry. A file to be analysed is left
 // without a status.
-func newFileEntry(e TreeEntry) FileEntry {
+func NewFileEntry(e TreeEntry) FileEntry {
 	f := FileEntry{Path: e.Path, Object: e.Object, Role: ClassifyPath(e.Path)}
 	language, known := syntaxanalysis.LanguageForPath(e.Path)
 	if known {
