@@ -561,13 +561,23 @@ func trustedModelRequestOutputContract(payload []byte) (string, json.RawMessage,
 	if contractErr != nil || !validInstructions || header.OutputSchemaIdentity != identity || !bytes.Equal(header.OutputSchema, schema) {
 		return "", nil, ErrInvalidModelRequestContract
 	}
-	if !specialist.IsZero() {
-		instructions += fmt.Sprintf(specialistGuidanceHeading, specialist.ProfileID()) + specialist.Instructions()
-		if header.Task == ContextTaskTargetCandidateGeneration.String() {
-			instructions += targetSpecialistNote
-		}
-	}
+	instructions += specialistGuidance(header.Task, specialist)
 	return instructions, append(json.RawMessage(nil), schema...), nil
+}
+
+// specialistGuidance is what the system channel of a generation request of
+// task adds after its contract when it binds specialist: the profile's skill
+// text, followed in a codebase review by targetSpecialistNote. A zero
+// specialist adds nothing.
+func specialistGuidance(task string, specialist ContextSpecialist) string {
+	if specialist.IsZero() {
+		return ""
+	}
+	guidance := fmt.Sprintf(specialistGuidanceHeading, specialist.ProfileID()) + specialist.Instructions()
+	if task == ContextTaskTargetCandidateGeneration.String() {
+		guidance += targetSpecialistNote
+	}
+	return guidance
 }
 
 // SanitizedCandidatePayload returns a defensive copy of the validated inner provider payload.
@@ -678,6 +688,13 @@ func ModelRequestBudget(request provider.Request, declared provider.ModelCostBud
 	// estimate. A request without a trusted contract adds none.
 	// Request.Validate bounds payload length to 8 MiB and the system channel is
 	// bounded by the pinned contracts and the embedded catalog.
-	estimated := max(uint64(declared.EstimatedInputTokens()), ModelRequestInputBytes(request))
-	return provider.NewModelCostBudget(estimated, uint64(declared.MaxOutputTokens()), declared.MaxCostMicroUSD())
+	return ModelRequestReservation(ModelRequestInputBytes(request), declared)
+}
+
+// ModelRequestReservation is the budget ModelRequestBudget reserves for a
+// request whose measured input is inputBytes: one input token per byte, never
+// fewer than declared estimates, with declared's output bound and cost cap.
+// An estimate made before a request exists prices the same reservation.
+func ModelRequestReservation(inputBytes uint64, declared provider.ModelCostBudget) (provider.ModelCostBudget, error) {
+	return provider.NewModelCostBudget(max(uint64(declared.EstimatedInputTokens()), inputBytes), uint64(declared.MaxOutputTokens()), declared.MaxCostMicroUSD())
 }

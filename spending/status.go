@@ -179,6 +179,13 @@ func (s Status) ReachedLine() string {
 	return fmt.Sprintf("Spending limit reached: %s of your %s for %s (%d%%) is recorded %s, so this review was not started and nothing was sent. Run yu usage to see it; raise or clear the limit with yu usage set or yu usage clear, or wait until the %s ends.", FormatUSD(s.Spend.MicroUSD), s.Limit.Describe(), s.Limit.Scope.CredentialEnvironment, s.Percent(), s.Limit.Period.Current(), s.Limit.Period)
 }
 
+// WouldReachLine explains a review run refused because held, its own
+// reservation and what runs in flight hold, could take recorded spend to the
+// limit.
+func (s Status) WouldReachLine(held uint64) string {
+	return fmt.Sprintf("Spending limit: this review may cost up to %s, which could take the %s recorded %s to your %s for %s, so it was not started and nothing was sent. Run yu usage to see it; raise or clear the limit with yu usage set or yu usage clear.", FormatUSD(held), FormatUSD(s.Spend.MicroUSD), s.Limit.Period.Current(), s.Limit.Describe(), s.Limit.Scope.CredentialEnvironment)
+}
+
 // WarningLine says a review may take recorded spend past the limit; it runs.
 func (s Status) WarningLine(worst uint64) string {
 	return fmt.Sprintf("Spending warning: this review may cost up to %s, which could take the %s recorded %s past your %s for %s; it runs anyway.", FormatUSD(worst), FormatUSD(s.Spend.MicroUSD), s.Limit.Period.Current(), s.Limit.Describe(), s.Limit.Scope.CredentialEnvironment)

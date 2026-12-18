@@ -559,6 +559,9 @@ type localModelReviewInputs struct {
 	// unit is the unit of a codebase review of head; nil for a change
 	// review.
 	unit *targethandler.Unit
+	// answerRetry, when set, decides the answer retries in place of
+	// spending: a codebase review checks its cost cap too.
+	answerRetry func(reservedMicroUSD uint64) bool
 }
 
 // prepareLocalModelReview loads protected configuration and resolves the source
@@ -709,6 +712,9 @@ type localModelReviewMember struct {
 	// for model-written checks once the invocation's findings are ranked;
 	// closeMember closes it.
 	open *openMemberSession
+	// spent is what the run's requests were seen to cost, once closeMember
+	// closed its session.
+	spent localreview.SpendObservation
 }
 
 // openMemberSession is a member's review session kept open after its run,
@@ -740,6 +746,7 @@ func closeMember(inputs localModelReviewInputs, member *localModelReviewMember) 
 	if closeErr := open.close(); closeErr != nil || open.runErr != nil {
 		member.result = open.session.FailureResult()
 	}
+	member.spent = open.session.SpendObservation()
 	if !open.recorded {
 		// The ledger entry uses the result's settled cost when its usage is
 		// known, and otherwise the requests the session saw sent, at their
@@ -884,7 +891,11 @@ func memberSessionOptions(execution context.Context, options localModelReviewOpt
 		}
 		return scan.Close()
 	}
-	sessionOptions := localreview.SessionOptions{TenantID: options.tenant, RepositoryID: options.repository, Repository: inputs.repository, ObjectsRoot: objects, ObjectStoreProfile: options.objectStoreProfile, Inventory: inputs.inventory, Policy: inputs.policy, Egress: options.egress, Credentials: credentials, Clock: localReviewClock{}, Timeout: options.timeout, RetainedMemoryInput: inputs.retainedInput, CheckRuns: inputs.checks, ModelCheckFrameworks: inputs.checkFrameworks, ReviewerNote: options.note, Scanner: scan, GenerationSanitizer: localReviewGenerationSanitizer, VerificationSanitizer: localReviewVerificationSanitizer, AnswerRetry: inputs.spending.allowAnswerRetry, Tokens: inputs.tokens, BudgetTokens: inputs.budgetTokens}
+	answerRetry := inputs.spending.allowAnswerRetry
+	if inputs.answerRetry != nil {
+		answerRetry = inputs.answerRetry
+	}
+	sessionOptions := localreview.SessionOptions{TenantID: options.tenant, RepositoryID: options.repository, Repository: inputs.repository, ObjectsRoot: objects, ObjectStoreProfile: options.objectStoreProfile, Inventory: inputs.inventory, Policy: inputs.policy, Egress: options.egress, Credentials: credentials, Clock: localReviewClock{}, Timeout: options.timeout, RetainedMemoryInput: inputs.retainedInput, CheckRuns: inputs.checks, ModelCheckFrameworks: inputs.checkFrameworks, ReviewerNote: options.note, Scanner: scan, GenerationSanitizer: localReviewGenerationSanitizer, VerificationSanitizer: localReviewVerificationSanitizer, AnswerRetry: answerRetry, Tokens: inputs.tokens, BudgetTokens: inputs.budgetTokens}
 	if options.egress == localreview.EgressPolicyApproved {
 		sessionOptions.ModelHTTPClient, sessionOptions.ModelHTTPClientIdentity = localReviewModelHTTPClient, localReviewModelHTTPClientIdentity
 	}

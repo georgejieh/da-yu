@@ -10,12 +10,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/georgejieh/da-yu/codebaseplan"
+	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/secretscan"
+	"github.com/georgejieh/da-yu/localreview"
+	"github.com/georgejieh/da-yu/runtimeconfig"
+	"github.com/georgejieh/da-yu/spending"
 )
 
 // codebasePayload is the part of a codebase review's model request these
@@ -56,10 +64,11 @@ func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 	}
 	writeRepoFiles(t, checkout, map[string]string{"caller.go": "package p\n// WORKTREE_ONLY_EDIT\nfunc Consume() int { return Changed(0) }\n"})
 	transport := latestFixtureTransport(t)
-	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
 	if code != 4 || !slices.Equal(transport.requests, []string{"target_candidate_generation:gemma4:31b", "target_candidate_verification:qwen3.5:397b"}) {
 		t.Fatalf("exit=%d requests=%v\nstdout:\n%s\nstderr:\n%s", code, transport.requests, stdout, stderr)
 	}
+	assertCodebaseEstimateHoldsTheRequests(t, dir, stderr, transport.payloads)
 	for _, want := range []string{"Da Yu · review the codebase", "Reviewing . at " + initShort(head) + " as existing code: 2 files,", "A review sends the selected source to Ollama Cloud (https://ollama.com/v1).", "Repository checks are on, but a codebase review runs no checks."} {
 		if !initHas(stderr, want) {
 			t.Fatalf("stderr lacks %q:\n%s", want, stderr)
@@ -124,7 +133,7 @@ func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 	// The text result names where the finding was found, and the review is
 	// not kept as the last review of the branch.
 	latestFixtureTransport(t)
-	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".")
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--max-cost", "1")
 	if code != 4 || !strings.Contains(stdout, "origin: found in existing code") || !strings.Contains(stdout, "codebase review: 2 file ranges reviewed as existing code") {
 		t.Fatalf("text: exit=%d\n%s\n%s", code, stdout, stderr)
 	}
@@ -190,8 +199,18 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--specialists", "security"}, "yu review: --codebase runs one reviewer, so it cannot be combined with --specialists; --profile picks a specialist."},
 		{[]string{"--codebase", "--path", "src", "--format", "sarif"}, "yu review: --codebase writes text, json or markdown; --format sarif cannot show its findings yet."},
 		{[]string{"--codebase", "--path", "src", "--checks", "--note-file", filepath.Join(t.TempDir(), "missing.txt")}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
+		{[]string{"--max-cost", "1"}, "yu review: --max-cost limits a codebase review; give it with --codebase."},
+		{[]string{"--max-units", "3"}, "yu review: --max-units limits a codebase review; give it with --codebase."},
+		{[]string{"--codebase", "--path", "src", "--max-cost", "1.234"}, "yu review: --max-cost: give the most the review may spend in US dollars, at most $1000000.00"},
+		{[]string{"--codebase", "--path", "src", "--max-cost", "-1"}, "yu review: --max-cost: give the most"},
+		{[]string{"--codebase", "--path", "src", "--max-cost", "1000000.01"}, "yu review: --max-cost: give the most"},
+		{[]string{"--codebase", "--path", "src", "--max-units", "0"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
+		{[]string{"--codebase", "--path", "src", "--max-units", "1000001"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
+		{[]string{"--codebase", "--path", "src", "--max-units", "two"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
 		{[]string{"--codebase", "--path", "src"}, ""},
 		{[]string{"--codebase", "--path", "--checks"}, ""},
+		{[]string{"--codebase", "--path", "src", "--max-cost", "$2.50", "--max-units", "1000000"}, ""},
+		{[]string{"--codebase", "--path", "src", "--max-cost", "0"}, ""},
 		{[]string{"--codebase", "--path", "src", "--format", "json", "--profile", "security"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -256,7 +275,7 @@ func TestCodebaseReviewSendsTheFolderOfHEADNotALinkedOne(t *testing.T) {
 	}
 	transport := latestFixtureTransport(t)
 	transport.generation, transport.otherFiles = "empty", true
-	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "src", "--format", "json")
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "src", "--format", "json", "--max-cost", "1")
 	if len(transport.payloads) == 0 {
 		t.Fatalf("exit=%d nothing sent\n%s\n%s", code, stdout, stderr)
 	}
@@ -285,7 +304,7 @@ func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 	latestChangeSetup(t, checkout)
 	transport := latestFixtureTransport(t)
 	transport.generation, transport.otherFiles = "empty", true
-	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "src", "--format", "json")
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", "src", "--format", "json", "--max-cost", "1")
 	var payload codebasePayload
 	if len(transport.payloads) == 0 || json.Unmarshal([]byte(transport.payloads[0]), &payload) != nil || payload.ReviewTarget == nil {
 		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
@@ -303,6 +322,13 @@ func TestCodebaseReviewUsesTheReviewConfigOfHEAD(t *testing.T) {
 	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".")
 	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "The files under . form 3 units: a codebase review reviews repository configuration, such as CI workflows, Dockerfiles and dependency manifests, apart from source files; give a smaller folder with --path. Nothing was sent.") {
 		t.Fatalf("three units: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+	// --max-units 1 plans the first unit alone and says what it leaves out;
+	// without a terminal or --max-cost nothing is sent.
+	transport = latestFixtureTransport(t)
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--max-units", "1")
+	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "in 1 unit") || !initHas(stderr, "past the unit limit (--max-units).") || !initHas(stderr, "Nothing was sent: there is no terminal to ask at") {
+		t.Fatalf("--max-units 1: exit=%d requests=%v\n%s", code, transport.requests, stderr)
 	}
 	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": checksConfig})
 	transport = latestFixtureTransport(t)
@@ -336,7 +362,7 @@ func TestScanHelperMasksASecretInACodebaseReview(t *testing.T) {
 	localReviewModelHTTPClient = &http.Client{Transport: transport, Timeout: time.Minute}
 	localReviewModelHTTPClientIdentity = localModelDigest([]byte("offline codebase scan review transport"))
 	t.Cleanup(func() { localReviewModelHTTPClient, localReviewModelHTTPClientIdentity = nil, "" })
-	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
 	if code != 4 || len(transport.bodies) != 2 {
 		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.inner.requests, stdout, stderr)
 	}
@@ -344,5 +370,238 @@ func TestScanHelperMasksASecretInACodebaseReview(t *testing.T) {
 		if bytes.Contains(body, []byte(token)) || !bytes.Contains(body, []byte("Consume")) {
 			t.Fatal("a target request carried the token or lost the reviewed code")
 		}
+	}
+}
+
+// assertCodebaseEstimateHoldsTheRequests checks the estimate of the one-unit
+// review whose stderr and recorded payloads are given, made from the setup
+// in dir as the review makes it, against the requests it sent. Each request
+// is at most the most the estimate allows. The estimate expects the context
+// to fill half the room the source budget leaves after the unit; the
+// tolerance is that share, so a request is within it of the expected bytes,
+// the checker's also within the expected candidate allowance.
+func assertCodebaseEstimateHoldsTheRequests(t *testing.T, dir, stderr string, payloads []string) {
+	t.Helper()
+	if len(payloads) != 2 {
+		t.Fatalf("not two requests (%d):\n%s", len(payloads), stderr)
+	}
+	estimate, unitBytes := codebaseTestEstimate(t, dir, stderr)
+	unitRun := estimate.Runs[0]
+	finderSystem, checkerSystem, err := review.TargetSystemChannelBytes(review.ContextSpecialist{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := unitRun.FinderBytes.Expected - review.ModelRequestFramedBytes(uint64(unitBytes), finderSystem)
+	if share == 0 {
+		t.Fatal("the estimate expects no context")
+	}
+	for i, request := range []struct {
+		size              spending.RequestSize
+		system, allowance uint64
+	}{{unitRun.FinderBytes, finderSystem, 0}, {unitRun.CheckerBytes, checkerSystem, review.CandidateAllowanceBytes(review.ExpectedCandidates)}} {
+		recorded := review.ModelRequestFramedBytes(uint64(len(payloads[i])), request.system)
+		if recorded > request.size.Most || recorded+share+request.allowance < request.size.Expected || recorded > request.size.Expected+share {
+			t.Fatalf("request %d: recorded %d bytes, estimated %+v, tolerance %d", i, recorded, request.size, share)
+		}
+	}
+}
+
+// codebaseTestEstimate is the estimate a general review of one unit, of the
+// size the review's stderr gives, makes with the setup in dir before
+// anything was sent, and that size.
+func codebaseTestEstimate(t *testing.T, dir, stderr string) (localreview.CodebaseEstimate, int) {
+	t.Helper()
+	match := regexp.MustCompile(`as existing code: \d+ files?, (\d+) bytes`).FindStringSubmatch(strings.Join(strings.Fields(stderr), " "))
+	if match == nil {
+		t.Fatalf("no unit size:\n%s", stderr)
+	}
+	unitBytes, err := strconv.Atoi(match[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, policy, err := runtimeconfig.LoadProtectedConfiguration(t.Context(), filepath.Join(dir, "routes.json"), filepath.Join(dir, "policy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := codebaseplan.Plan{Units: []codebaseplan.Unit{{ID: "u1", Bytes: unitBytes}}}
+	estimate, err := localreview.EstimateCodebase(plan, []review.ContextSpecialist{{}}, inventory, policy, nil)
+	if err != nil || len(estimate.Runs) != 1 {
+		t.Fatalf("estimate %+v: %v", estimate, err)
+	}
+	return estimate, unitBytes
+}
+
+// codebaseTestStore is the usage store latestChangeSetup made.
+func codebaseTestStore(t *testing.T) *spending.Store {
+	t.Helper()
+	store, err := spending.NewStore(filepath.Join(os.Getenv("XDG_STATE_HOME"), "da-yu", "usage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// codebaseConsentTerminal makes the start question see a terminal that
+// answers answer.
+func codebaseConsentTerminal(t *testing.T, answer string) {
+	t.Helper()
+	previousTerminal, previousInput := costConsentTerminal, reviewChecksInput
+	costConsentTerminal = func(io.Reader, io.Writer) bool { return true }
+	reviewChecksInput = strings.NewReader(answer)
+	t.Cleanup(func() { costConsentTerminal, reviewChecksInput = previousTerminal, previousInput })
+}
+
+// A codebase review prints its estimate and asks before it sends anything.
+// Without a terminal and without --max-cost it refuses; at the question,
+// "n" and the default send nothing and "y" runs the review.
+func TestCodebaseReviewAsksBeforeItSends(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	head := checkoutGit(t, checkout, "rev-parse", "HEAD")
+	latestChangeSetup(t, checkout)
+	store := codebaseTestStore(t)
+	transport := latestFixtureTransport(t)
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	if code != 2 || stdout != "" || len(transport.requests) != 0 {
+		t.Fatalf("no terminal: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	for _, want := range []string{
+		"Whole codebase at " + initShort(head) + ": 2 source files in 1 unit.",
+		"Members: general review; 2 model requests, and up to 2 more if an answer is not usable and is asked for again.",
+		"Expected about $0.00.",
+		"At most $0.00. Stops starting new requests once $0.00 is spent (1.5 times expected); requests already started can add up to $0.00. Set another cap with --max-cost USD.",
+		"Nothing was sent: there is no terminal to ask at, so work that costs money starts only with --max-cost USD, the most it may spend.",
+	} {
+		if !initHas(stderr, want) {
+			t.Fatalf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, "Running the review") || strings.Contains(stderr, "\u2014") {
+		t.Fatalf("stderr:\n%s", stderr)
+	}
+	for _, answer := range []string{"n\n", "\n"} {
+		codebaseConsentTerminal(t, answer)
+		transport = latestFixtureTransport(t)
+		code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
+		if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "Start? (y/N):") || !initHas(stderr, "Nothing was sent.") || !initHas(stderr, "Stops before spending could pass $1.00 (--max-cost).") {
+			t.Fatalf("answer %q: exit=%d requests=%v\n%s", answer, code, transport.requests, stderr)
+		}
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 0 {
+		t.Fatalf("a review that did not start was recorded: %+v", entries)
+	}
+	codebaseConsentTerminal(t, "y\n")
+	transport = latestFixtureTransport(t)
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	if code != 4 || len(transport.requests) != 2 || !initHas(stderr, "Running the review.") {
+		t.Fatalf("yes: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+}
+
+// codebasePricedSetup is latestChangeSetup with priced routes, $1 and $2 a
+// million input and output tokens, under a $1 per-request bound. It returns
+// the setup folder and the usage store.
+func codebasePricedSetup(t *testing.T, checkout string) (string, *spending.Store) {
+	t.Helper()
+	dir := latestChangeSetupPriced(t, checkout, "1000000", "2000000", "1000000", "--specialists", "none")
+	return dir, codebaseTestStore(t)
+}
+
+// A given cap below the run's reservation is refused before the question,
+// naming the smallest cap that lets the run start, and nothing is recorded.
+// Under the default cap a priced review asks and runs; its estimate says
+// where it stops starting requests and what started ones can add, and its
+// settled spend is recorded as for any review.
+func TestCodebaseReviewStopsBeforeTheCostCap(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir, store := codebasePricedSetup(t, checkout)
+	codebaseConsentTerminal(t, "y\n")
+	transport := latestFixtureTransport(t)
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "0.05")
+	estimate, _ := codebaseTestEstimate(t, dir, stderr)
+	largest := estimate.Total.LargestRunMicroUSD
+	if largest <= 50_000 || largest != estimate.Runs[0].Reservation() {
+		t.Fatalf("the run reserves %d, not more than the $0.05 cap", largest)
+	}
+	refusal := "The next run of this review may cost up to " + spending.FormatUSD(largest) + ", which could pass the cost cap of $0.05. Nothing was sent. To continue, give --max-cost " + strings.TrimPrefix(spending.FormatUSD(largest), "$") + " or more."
+	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, refusal) || initHas(stderr, "Start?") {
+		t.Fatalf("exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 0 {
+		t.Fatalf("a refused review was recorded: %+v", entries)
+	}
+	codebaseConsentTerminal(t, "y\n")
+	transport = latestFixtureTransport(t)
+	code, _, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json")
+	stop := fmt.Sprintf("At most %s. Stops starting new requests once %s is spent (1.5 times expected); requests already started can add up to %s. Set another cap with --max-cost USD.", spending.FormatUSD(estimate.Total.MostMicroUSD), spending.FormatUSD(spending.DefaultStop(estimate.Total)), spending.FormatUSD(largest))
+	if code != 4 || len(transport.requests) != 2 || !initHas(stderr, "Start? (y/N):") || !initHas(stderr, stop) {
+		t.Fatalf("default cap: exit=%d requests=%v\n%s", code, transport.requests, stderr)
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 1 || entries[0].RequestsSent != 2 || entries[0].CostMicroUSD > largest {
+		t.Fatalf("ledger %+v", entries)
+	}
+}
+
+// In a codebase review a key's spending limit is strict: a run is not
+// started when its reservation could reach the limit, or when a limit that
+// is set cannot be read, and nothing is recorded for it.
+func TestCodebaseReviewKeepsKeyLimitsStrict(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir, store := codebasePricedSetup(t, checkout)
+	spendingTestLimit(t, store, 100_000, spending.DefaultAlertPercents)
+	transport := latestFixtureTransport(t)
+	code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
+	estimate, _ := codebaseTestEstimate(t, dir, stderr)
+	reach := "Spending limit: this review may cost up to " + spending.FormatUSD(estimate.Runs[0].Reservation()) + ", which could take the $0.00 recorded this month to your $0.10 monthly limit for DA_YU_PROVIDER_REMOTE_TEST, so it was not started and nothing was sent."
+	var result map[string]any
+	if json.Unmarshal([]byte(stdout), &result) != nil || result["status"] != "refused" || len(transport.requests) != 0 || estimate.Runs[0].Reservation() <= 100_000 || !initHas(stderr, reach) {
+		t.Fatalf("would reach: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	spendingTestLimit(t, store, 10_000_000, spending.DefaultAlertPercents)
+	if err := os.Chmod(store.Directory(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.Directory(), 0o700) })
+	transport = latestFixtureTransport(t)
+	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".", "--format", "json", "--max-cost", "1")
+	result = nil
+	if json.Unmarshal([]byte(stdout), &result) != nil || result["status"] != "refused" || len(transport.requests) != 0 || !initHas(stderr, "Spending limit not read for DA_YU_PROVIDER_REMOTE_TEST: ") || !initHas(stderr, "This review was not started and nothing was sent") {
+		t.Fatalf("unreadable: exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
+	}
+	if err := os.Chmod(store.Directory(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if entries := spendingMonthEntries(t, store); len(entries) != 0 {
+		t.Fatalf("a review that did not start was recorded: %+v", entries)
+	}
+}
+
+// Without a terminal, work that costs nothing starts without --max-cost and
+// work that costs money does not; a nil input is no terminal.
+func TestStartConsentWithoutATerminal(t *testing.T) {
+	for _, test := range []struct {
+		given, free, start bool
+	}{{false, false, false}, {true, false, true}, {false, true, true}} {
+		var out bytes.Buffer
+		w := &initWizard{out: &out}
+		if start := startConsent(t.Context(), w, nil, test.given, test.free); start != test.start || test.start == (out.Len() > 0) {
+			t.Fatalf("given %v free %v: start %v\n%s", test.given, test.free, start, out.String())
+		}
+	}
+}
+
+// An answer retry reserves against the cost cap like a run: one that could
+// pass the cap is not sent and holds nothing.
+func TestCodebaseAnswerRetryPassesTheCostCap(t *testing.T) {
+	costCap := spending.NewCap(100, true)
+	if !costCap.Reserve(80) {
+		t.Fatal("the run's reservation was refused")
+	}
+	var retried atomic.Uint64
+	retry := codebaseAnswerRetry(costCap, nil, &retried)
+	if retry(30) || costCap.Held() != 80 || retried.Load() != 0 {
+		t.Fatalf("a retry past the cap was allowed: held %d", costCap.Held())
+	}
+	if !retry(20) || costCap.Held() != 100 || retried.Load() != 20 || retry(1) {
+		t.Fatalf("held %d, retried %d", costCap.Held(), retried.Load())
 	}
 }

@@ -287,6 +287,13 @@ type latestReviewOptions struct {
 	// (--path) as existing code.
 	codebase bool
 	path     string
+	// maxCost and maxUnits are --max-cost and --max-units as given;
+	// checkCodebaseReviewFlags reads them into maxCostMicroUSD, with
+	// maxCostSet, and units.
+	maxCost, maxUnits string
+	maxCostMicroUSD   uint64
+	maxCostSet        bool
+	units             int
 }
 
 // latestReviewCommand is the saved review command with fresh commits and the
@@ -393,8 +400,9 @@ func writeLatestReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "       --uncommitted: your staged, unstaged and untracked changes against HEAD; --staged: only the staged ones")
 	fmt.Fprintln(w, "       with none of them: the commits since your last review of the branch when nothing else changed,")
 	fmt.Fprintln(w, "       else the branch when HEAD has commits since that merge base, else the last commit")
-	fmt.Fprintln(w, "       yu review --codebase --path DIR [--format text|json|markdown] [--profile ID] [--note TEXT | --note-file PATH]")
+	fmt.Fprintln(w, "       yu review --codebase --path DIR [--max-cost USD] [--max-units N] [--format text|json|markdown] [--profile ID] [--note TEXT | --note-file PATH]")
 	fmt.Fprintln(w, "       --codebase --path DIR: the code at HEAD under DIR as existing code; for now DIR must fit one unit")
+	fmt.Fprintln(w, "       --max-cost USD: stop before spending could pass USD; without a terminal a review that costs money needs it; --max-units N: at most N units")
 	fmt.Fprintln(w, "       yu review <path>   (review a local fixture file)")
 }
 
@@ -405,7 +413,7 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 	var strictness string
 	flags := flag.NewFlagSet("yu review", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	for name, target := range map[string]*string{"path": &options.path, "directory": &options.directory, "base": &options.base, "head": &options.head, "format": &options.format, "timeout": &options.timeout, "profile": &options.profile, "specialists": &options.specialists, "max-specialists": &options.maxSpecialists, "exit-code-policy": &options.exitPolicy, "note": &options.note, "note-file": &options.noteFile, "strictness": &strictness} {
+	for name, target := range map[string]*string{"path": &options.path, "directory": &options.directory, "base": &options.base, "head": &options.head, "format": &options.format, "timeout": &options.timeout, "profile": &options.profile, "specialists": &options.specialists, "max-specialists": &options.maxSpecialists, "exit-code-policy": &options.exitPolicy, "note": &options.note, "note-file": &options.noteFile, "strictness": &strictness, "max-cost": &options.maxCost, "max-units": &options.maxUnits} {
 		flags.StringVar(target, name, "", name)
 	}
 	flags.BoolVar(&options.branch, "branch", false, "branch")
@@ -512,7 +520,7 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 		options.strictness = diagnostics.StrictnessAll
 	}
 	options.strictnessSet = seen["strictness"] || options.all
-	if code, done := checkCodebaseReviewFlags(options, seen, stderr); done {
+	if code, done := checkCodebaseReviewFlags(&options, seen, stderr); done {
 		return options, code, true
 	}
 	if seen["note"] && seen["note-file"] {

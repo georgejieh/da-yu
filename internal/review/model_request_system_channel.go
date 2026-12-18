@@ -26,7 +26,31 @@ func ModelRequestSystemChannelBytes(request provider.Request) uint32 {
 // sanitizer wraps it.
 func ModelRequestInputBytes(request provider.Request) uint64 {
 	payload, systemBytes := modelRequestEstimateParts(request)
-	return uint64(len(payload)) + uint64(systemBytes) + modelRequestFramingReserve
+	return ModelRequestFramedBytes(uint64(len(payload)), uint64(systemBytes))
+}
+
+// ModelRequestFramedBytes is the input count ModelRequestBudget measures for
+// a payload of payloadBytes sent with systemBytes of trusted system channel:
+// both and the framing reserve.
+func ModelRequestFramedBytes(payloadBytes, systemBytes uint64) uint64 {
+	return payloadBytes + systemBytes + modelRequestFramingReserve
+}
+
+// TargetSystemChannelBytes returns the trusted system channel bytes of the
+// two requests of a codebase review run: the target generation contract with
+// the guidance of specialist, none for the general review, and the target
+// verification contract, which carries no guidance.
+func TargetSystemChannelBytes(specialist ContextSpecialist) (finder, checker uint64, err error) {
+	task := ContextTaskTargetCandidateGeneration.String()
+	generation, _, _, err := modelTaskContract(task)
+	if err != nil {
+		return 0, 0, err
+	}
+	verification, _, _, err := modelTaskContract(targetVerificationTask)
+	if err != nil {
+		return 0, 0, err
+	}
+	return uint64(len(generation) + len(specialistGuidance(task, specialist))), uint64(len(verification)), nil
 }
 
 // modelRequestEstimateParts returns the payload ModelRequestBudget measures and

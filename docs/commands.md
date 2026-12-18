@@ -145,6 +145,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--no-issues` | Read no linked issue, not even the ones the commit messages close. It cannot be combined with `--issue`. |
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
 | `--codebase --path DIR` | Review the code at `HEAD` under `DIR` as existing code, not a change. See [reviewing existing code](#reviewing-existing-code). |
+| `--max-cost USD` | With `--codebase`: stop before spending could pass `USD`, such as `2` or `0.50`. Without a terminal, a codebase review that costs money needs it. |
+| `--max-units N` | With `--codebase`: plan at most `N` units, from 1 to 1,000,000; the default is 200. |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
 default branch. An invalid file, or one that lists `checks`, stops the review
@@ -190,6 +192,50 @@ investigation or with retained memory is refused. It cannot be combined with
 `checks` stops it before anything is sent; `--ignore-config` runs it without
 them. It writes text, JSON or Markdown; `--format sarif` and `--format brief`
 are refused.
+
+Before anything is sent, it prints an estimate on standard error. For
+`yu review --codebase --path src --max-cost 1`:
+
+```
+src at 4c1d2e9a7b3f: 12 source files in 1 unit.
+Members: general review; 2 model requests, and up to 2 more if an answer is not usable and is asked for again.
+Expected about $0.08.
+At most $0.55. Stops before spending could pass $1.00 (--max-cost).
+Left out: 40 outside the folder, 3 test files (context only), 1 generated.
+Start? (y/N):
+```
+
+The expected cost counts the unit and half the context room the setup's
+models leave, at each route's own price and token ratio, and a quarter of the
+output allowance. "At most" counts every request, and one more of each if an
+answer is not usable, at what the gateway reserves for it: as many input
+tokens as the largest request a route accepts holds bytes, and the full output
+allowance, never more than the setup's per-request bound. A route with no
+declared price counts at that bound and is marked "price unknown". A model on
+this machine, the Ollama sign-in route and a ChatGPT plan cost nothing; when
+every request goes to one of them, the estimate says the review costs nothing
+and no cost cap applies.
+
+In a terminal it always asks `Start?`; the default is no, and no sends
+nothing. With `--max-cost USD`, a run is not started, and nothing is sent,
+when what it may cost, its requests at their reservation, could pass `USD`;
+the message names what was spent and the smallest `--max-cost` that lets the
+run start. Without it, no new run starts once spending passes 1.5 times the
+expected cost, and runs already started can add at most the reservation of
+the largest run. An answer sent again after one that was not usable is
+checked against the cap the same way.
+Without a terminal, or with `--stop-on-stdin-close`, a review that costs money
+prints the estimate and stops with exit `2` unless `--max-cost` is given; one
+that costs nothing starts.
+
+A [spending limit](#yu-usage) on the API key is strict here: the run is not
+started when the spend recorded for the key plus what the run may cost could
+reach the limit, or when a limit is set but cannot be read. A run that sends
+requests records its spend as any review does.
+
+`--max-units N` plans at most `N` units, 200 by default; files past them are
+left out and counted. For now only one unit is reviewed, so `--max-units 1`
+reviews the first unit of a larger folder.
 
 Each finding is marked as found in existing code: text prints
 `origin: found in existing code`, and JSON has `review_target` with the

@@ -73,6 +73,9 @@ const (
 
 var ErrInvalidInput = errors.New("invalid codebase plan input")
 
+// MaxUnitsBound is the largest Limits.MaxUnits a plan admits.
+const MaxUnitsBound = 1_000_000
+
 // Limits bound a plan.
 type Limits struct {
 	// UnitBytes is the most text one unit holds.
@@ -105,7 +108,7 @@ func DefaultLimits(unitBytes int) Limits {
 
 func (l Limits) valid() bool {
 	return l.UnitBytes > 0 && l.UnitBytes <= target.MaxUnitBytes && l.MaxUnitRanges > 0 && l.MaxUnitRanges <= review.MaxReviewTargetFiles &&
-		l.MaxUnits > 0 && l.MaxUnits <= 1_000_000 && l.MaxFileBytes > 0 && l.MaxEntries > 0 && l.MaxReadBytes > 0 && l.MaxReadFiles > 0 &&
+		l.MaxUnits > 0 && l.MaxUnits <= MaxUnitsBound && l.MaxFileBytes > 0 && l.MaxEntries > 0 && l.MaxReadBytes > 0 && l.MaxReadFiles > 0 &&
 		l.MaxRankedPackages >= 0 && l.MaxListedPaths >= 0
 }
 

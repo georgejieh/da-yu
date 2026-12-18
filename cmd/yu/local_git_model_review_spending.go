@@ -79,6 +79,12 @@ type reviewSpending struct {
 	warned bool
 	// retried is what the answer retries allowed so far reserve.
 	retried uint64
+	// strict is set for a codebase review: no run starts, and no answer
+	// retry is sent, when a limited key's recorded spend plus held and its
+	// own reservation could reach the limit, or a limit cannot be read.
+	// held is what the runs and answer retries in flight reserve.
+	strict bool
+	held   uint64
 	// turn words the lines for a discussion turn instead of a review.
 	turn bool
 }
@@ -97,29 +103,18 @@ func invocationRuns(options localModelReviewOptions) int {
 	return 1
 }
 
-// timesRuns multiplies a per-run bound by runs, saturating.
-func timesRuns(bound uint64, runs int) uint64 {
-	if runs <= 1 {
-		return bound
-	}
-	if bound > ^uint64(0)/uint64(runs) {
-		return ^uint64(0)
-	}
-	return bound * uint64(runs)
-}
-
 // newReviewSpending returns nil when no remote route uses an API key or a
 // ChatGPT plan: the Ollama sign-in route sends no key, and a model server on
 // this machine costs nothing per request, so there is nothing to record.
 // Plan routes count against no limit; their runs get plan entries.
 func newReviewSpending(inputs localModelReviewInputs, options localModelReviewOptions, stderr io.Writer) *reviewSpending {
 	providers := map[string]string{}
-	remote := map[string]bool{}
+	zones := map[string]provider.ProviderZone{}
 	var models, planModels []string
 	for _, candidate := range inputs.inventory.Candidates() {
 		route := candidate.ResolvedRecord().RouteRegistryRecord().RouteCandidateDeclaration().RouteCapabilityDeclaration().RouteReference()
 		providers[route.AdapterID()] = route.ProviderID()
-		remote[route.AdapterID()] = route.Zone() != provider.ProviderZoneLocal && route.Zone() != provider.ProviderZoneSubscriptionOAuth
+		zones[route.AdapterID()] = route.Zone()
 		if route.Zone() == provider.ProviderZoneSubscriptionOAuth {
 			if !slices.Contains(planModels, route.ModelID()) {
 				planModels = append(planModels, route.ModelID())
@@ -130,7 +125,8 @@ func newReviewSpending(inputs localModelReviewInputs, options localModelReviewOp
 	}
 	var scopes []spending.Scope
 	for _, connection := range inputs.policy.Connections() {
-		if connection.CredentialEnvironment() == "" || !remote[connection.AdapterID()] {
+		zone, routed := zones[connection.AdapterID()]
+		if !routed || !spending.ChargesKey(zone, connection.CredentialEnvironment() != "") {
 			continue
 		}
 		scope, err := spending.NewScope(providers[connection.AdapterID()], connection.CredentialEnvironment())
@@ -143,11 +139,11 @@ func newReviewSpending(inputs localModelReviewInputs, options localModelReviewOp
 		return nil
 	}
 	bound := inputs.policy.Budget().MaxCostMicroUSD()
-	worst, checks := timesRuns(bound, 2), uint64(0)
+	worst, checks := spending.Times(bound, 2), uint64(0)
 	if options.investigation != "" {
 		worst = inputs.investigationPolicy.MaxCostMicroUSD()
 	} else if options.modelChecks {
-		checks = timesRuns(bound, review.MaxAuthoredChecks)
+		checks = spending.Times(bound, review.MaxAuthoredChecks)
 	}
 	recheck := uint64(0)
 	if inputs.sinceLast && options.investigation == "" {
@@ -155,7 +151,7 @@ func newReviewSpending(inputs localModelReviewInputs, options localModelReviewOp
 	}
 	customChecks := uint64(0)
 	if len(inputs.customChecks) > 0 && answersCustomChecks(options) {
-		customChecks = timesRuns(bound, customCheckRequests(len(inputs.customChecks)))
+		customChecks = spending.Times(bound, customCheckRequests(len(inputs.customChecks)))
 	}
 	s := &reviewSpending{scopes: scopes, models: models, planModels: planModels, policy: inputs.policy.Identity(), worst: worst, checks: checks, customChecks: customChecks, recheck: recheck, runs: invocationRuns(options), text: options.format == "text", stderr: stderr, shown: map[spending.Scope]bool{}}
 	dir, err := spending.DefaultDirectory(os.Getenv)
@@ -183,9 +179,10 @@ func (s *reviewSpending) say(lines ...string) {
 // at or over its limit; the caller then returns the refusal result without
 // opening a session, reading a credential or sending a request. The first
 // check of an invocation also warns when its worst case, every run it may
-// start, could pass a limit; later checks of a review set only refuse.
+// start, could pass a limit; later checks of a review set only refuse. In
+// strict mode reserve checks instead.
 func (s *reviewSpending) refuse() bool {
-	if s == nil || s.store == nil {
+	if s == nil || s.store == nil || s.strict {
 		return false
 	}
 	s.mu.Lock()
@@ -248,6 +245,9 @@ func (s *reviewSpending) allowAnswerRetry(reserved uint64) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.strict {
+		return s.hold(reserved) == nil
+	}
 	worst := s.invocationWorst()
 	for _, add := range []uint64{s.retried, reserved} {
 		worst = min(worst, ^uint64(0)-add) + add
@@ -270,11 +270,70 @@ func (s *reviewSpending) allowAnswerRetry(reserved uint64) bool {
 	return true
 }
 
+// reserve holds amount, the reservation of a codebase review run, before
+// the run starts, or prints why not and reports false, holding nothing: a
+// limited key's recorded spend plus what is held and amount could reach its
+// limit, or a limit that is set cannot be read. Without a usage folder no
+// limit can be set.
+func (s *reviewSpending) reserve(amount uint64) bool {
+	if s == nil || s.store == nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lines := s.hold(amount); lines != nil {
+		s.say(lines...)
+		return false
+	}
+	return true
+}
+
+// hold adds amount to what strict mode holds, or returns why a limited key
+// refuses it. The caller holds s.mu.
+func (s *reviewSpending) hold(amount uint64) []string {
+	held := spending.Sum(s.held, amount)
+	now := spendingNow()
+	var lines []string
+	for _, scope := range s.scopes {
+		limit, found, err := s.store.Limit(scope)
+		if err == nil && !found {
+			continue
+		}
+		var status spending.Status
+		if err == nil {
+			status, err = s.store.CurrentStatus(limit, now)
+		}
+		switch {
+		case err != nil:
+			lines = append(lines, fmt.Sprintf("Spending limit not read for %s: %v. This review was not started and nothing was sent; run yu usage to check the limit.", scope.CredentialEnvironment, err))
+		case status.Reached():
+			lines = append(lines, status.ReachedLine())
+		case status.WouldCross(held):
+			lines = append(lines, status.WouldReachLine(held))
+		}
+	}
+	if lines == nil {
+		s.held = held
+	}
+	return lines
+}
+
+// release gives back amount that reserve or a strict answer retry held,
+// once the run's spend is in the ledger.
+func (s *reviewSpending) release(amount uint64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held -= min(amount, s.held)
+}
+
 // invocationWorst is the most the invocation may cost: every review run it
 // may start, its model-written check requests, its custom check requests and
 // its recheck, saturating.
 func (s *reviewSpending) invocationWorst() uint64 {
-	worst := timesRuns(s.worst, s.runs)
+	worst := spending.Times(s.worst, s.runs)
 	for _, add := range []uint64{s.checks, s.customChecks, s.recheck} {
 		worst = min(worst, ^uint64(0)-add) + add
 	}
@@ -327,11 +386,17 @@ func (s *reviewSpending) record(runID string, result localreview.Result, observe
 	if s == nil || s.store == nil {
 		return
 	}
-	cost, known := observed.UpperBoundMicroUSD, false
-	if report, err := result.Report(); err == nil && report.UsageKnown {
-		cost, known = report.ActualCostMicroUSD, true
-	}
+	cost, known := runCost(result, observed)
 	s.recordCost(runID, observed, cost, known)
+}
+
+// runCost is what a run cost: the settled cost when the result's usage is
+// known, otherwise the observed upper bound.
+func runCost(result localreview.Result, observed localreview.SpendObservation) (uint64, bool) {
+	if report, err := result.Report(); err == nil && report.UsageKnown {
+		return report.ActualCostMicroUSD, true
+	}
+	return observed.UpperBoundMicroUSD, false
 }
 
 // recordCost appends the ledger entries of a run: a plan entry for the
@@ -457,7 +522,7 @@ func (s *reviewSpending) batchWithinLimits(runs int) bool {
 			return false
 		}
 		status, err := s.store.CurrentStatus(limit, now)
-		if err != nil || status.Reached() || status.WouldCross(timesRuns(s.worst, runs)) {
+		if err != nil || status.Reached() || status.WouldCross(spending.Times(s.worst, runs)) {
 			return false
 		}
 	}

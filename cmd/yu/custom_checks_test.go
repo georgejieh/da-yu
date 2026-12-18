@@ -27,7 +27,7 @@ func TestCustomChecksCountInTheSpendingWorstCase(t *testing.T) {
 		}
 	}
 	const bound = 1_000_000
-	s := &reviewSpending{worst: timesRuns(bound, 2), customChecks: timesRuns(bound, customCheckRequests(9)), runs: 3}
+	s := &reviewSpending{worst: spending.Times(bound, 2), customChecks: spending.Times(bound, customCheckRequests(9)), runs: 3}
 	if got := s.invocationWorst(); got != 8_000_000 {
 		t.Fatalf("worst case %d, want three runs of two requests and two custom check requests", got)
 	}

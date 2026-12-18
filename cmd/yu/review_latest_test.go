@@ -55,13 +55,21 @@ func latestChangeSetup(t *testing.T, checkout string) string {
 // latestChangeSetupWith is latestChangeSetup with extra yu init flags.
 func latestChangeSetupWith(t *testing.T, checkout string, extra ...string) string {
 	t.Helper()
+	return latestChangeSetupPriced(t, checkout, "0", "0", "0", extra...)
+}
+
+// latestChangeSetupPriced is latestChangeSetupWith with routes priced at
+// input and output micro-USD a million tokens under a per-request bound of
+// bound micro-USD.
+func latestChangeSetupPriced(t *testing.T, checkout, input, output, bound string, extra ...string) string {
+	t.Helper()
 	keyStoreForTest(t)
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DA_YU_PROVIDER_REMOTE_TEST", remoteTestKey)
-	args := []string{"--no-input", "--provider", "ollama-cloud", "--generation-model", "gemma4:31b", "--verification-model", "qwen3.5:397b", "--context-tokens", "128000", "--output-tokens", "8192", "--input-micro-usd-per-million-tokens", "0", "--output-micro-usd-per-million-tokens", "0", "--max-cost-micro-usd", "0", "--credential-env", "DA_YU_PROVIDER_REMOTE_TEST", "--declare-remote-route"}
+	args := []string{"--no-input", "--provider", "ollama-cloud", "--generation-model", "gemma4:31b", "--verification-model", "qwen3.5:397b", "--context-tokens", "128000", "--output-tokens", "8192", "--input-micro-usd-per-million-tokens", input, "--output-micro-usd-per-million-tokens", output, "--max-cost-micro-usd", bound, "--credential-env", "DA_YU_PROVIDER_REMOTE_TEST", "--declare-remote-route"}
 	setup := runInitScriptAsIs(t, checkout, append(args, extra...))
 	if setup.code != initExitDone {
 		t.Fatalf("setup: exit=%d\n%s\n%s", setup.code, setup.stdout, setup.stderr)

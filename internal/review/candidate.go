@@ -32,6 +32,22 @@ const (
 	maxCandidateFixRunes = maxCandidateFixBytes / 4
 )
 
+// ExpectedCandidates is how many candidates a cost estimate expects one
+// finder answer to propose; MaxCandidates is the most it may.
+const (
+	ExpectedCandidates = 4
+	MaxCandidates      = maxCandidateFindings
+)
+
+// CandidateAllowanceBytes is what count candidates add to a verification
+// request besides the generation sources it carries: each with a title,
+// claim, source reference and evidence IDs at their limits, one byte a
+// character, and 256 bytes for its path, lines and keys.
+func CandidateAllowanceBytes(count int) uint64 {
+	per := maxCandidateTitleRunes + maxCandidateClaimRunes + (1+maxCandidateEvidence)*maxCandidateReferenceBytes + 256
+	return uint64(max(count, 0)) * uint64(per)
+}
+
 // CandidateCategory is the closed advisory defect category of a
 // model-candidate-batch-v2 or v3 proposal. It does not affect verification or final
 // severity. The zero value means a v1 candidate without a category.

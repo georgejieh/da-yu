@@ -105,6 +105,5 @@ func ModelRequestBudgetForTransport(request provider.Request, declared provider.
 		return provider.ModelCostBudget{}, err
 	}
 	payload, systemBytes := modelRequestEstimateParts(request)
-	estimated := max(uint64(declared.EstimatedInputTokens()), uint64(len(payload))+uint64(systemBytes)+uint64(ModelRequestResponseFormatBytes(request))+modelRequestFramingReserve)
-	return provider.NewModelCostBudget(estimated, uint64(declared.MaxOutputTokens()), declared.MaxCostMicroUSD())
+	return ModelRequestReservation(ModelRequestFramedBytes(uint64(len(payload))+uint64(ModelRequestResponseFormatBytes(request)), uint64(systemBytes)), declared)
 }

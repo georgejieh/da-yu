@@ -13,8 +13,14 @@ All notable changes to released versions of Da Yu will be documented in this fil
   the limit before anything is sent. A unit holds the source files of one module, or only
   repository configuration such as CI workflows, Dockerfiles and dependency manifests. Tests,
   generated, vendored and excluded files, and files `.da-yu/ignore` removes, are left out. It
-  needs no new setup and is not kept in the review history. See
-  [reviewing existing code](docs/commands.md#reviewing-existing-code).
+  needs no new setup and is not kept in the review history. Before anything is sent it prints
+  what the review may cost, expected and at most, and asks `Start?`, default no. With
+  `--max-cost USD` it stops before spending could pass that amount. Without it, no new run starts
+  once spending passes 1.5 times the expected cost, and runs already started can add at most the
+  reservation of the largest run. Without a terminal, a review that costs money needs
+  `--max-cost`. A spending limit on the API key is strict: the run does not start when it could
+  reach the limit or the limit cannot be read. `--max-units N` plans at most N units.
+  See [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the
   groups in the same answer as its findings, so no request is added. They are labelled as grouped
