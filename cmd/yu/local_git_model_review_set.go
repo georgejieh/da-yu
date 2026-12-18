@@ -1108,15 +1108,42 @@ func (s modelReviewSetWire) onlyIgnored() bool {
 // not ignored blocks and the checks found no regression, a blocked set with
 // findings becomes inconclusive.
 func (s *modelReviewSetWire) ignore(keys, reasons map[string]string) {
-	list := localreview.IgnoredFindings{Findings: []localreview.IgnoredFinding{}}
-	blocking := false
-	var reported []localreview.MergedFinding
+	list, reported := ignoreFindings(s.findingRefs(), keys, reasons)
+	if list == nil {
+		return
+	}
+	s.Ignored = list
+	if s.Walkthrough != nil {
+		walkthrough := *s.Walkthrough
+		walkthrough.Risk = walkthrough.Risk.ForReported(reported)
+		s.Walkthrough = &walkthrough
+	}
+	if s.Status == "findings" && s.CI == "blocked" && s.CheckRegressions == nil && !localreview.CustomChecksFailed(s.CustomChecks) && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking) {
+		s.CI = "inconclusive"
+	}
+}
+
+// findingRefs points at each of the set's findings.
+func (s *modelReviewSetWire) findingRefs() []*setFindingWire {
+	refs := make([]*setFindingWire, len(s.Findings))
 	for index := range s.Findings {
-		finding := &s.Findings[index]
+		refs[index] = &s.Findings[index]
+	}
+	return refs
+}
+
+// ignoreFindings marks each of findings that matches a finding you ignored:
+// reasons maps a finding identity to your reason and keys to its tracked
+// key. A finding without a key or a valid reason stays reported. It returns
+// the list of the ignored ones in order, nil when none is, and the merged
+// findings of the rest.
+func ignoreFindings(findings []*setFindingWire, keys, reasons map[string]string) (*localreview.IgnoredFindings, []localreview.MergedFinding) {
+	list := localreview.IgnoredFindings{Findings: []localreview.IgnoredFinding{}}
+	var reported []localreview.MergedFinding
+	for _, finding := range findings {
 		identity := finding.FindingIdentity
 		reason, err := reviewapp.IgnoreReason(reasons[identity])
 		if _, ok := reasons[identity]; !ok || err != nil || !reviewapp.ValidFindingKey(keys[identity]) {
-			blocking = blocking || finding.merged.Blocking()
 			reported = append(reported, finding.merged)
 			continue
 		}
@@ -1124,17 +1151,19 @@ func (s *modelReviewSetWire) ignore(keys, reasons map[string]string) {
 		list.Findings = append(list.Findings, localreview.IgnoredFinding{FindingIdentity: identity, Key: keys[identity], Reason: reason})
 	}
 	if len(list.Findings) == 0 {
-		return
+		return nil, reported
 	}
 	list.Count = len(list.Findings)
-	s.Ignored = &list
-	if s.Walkthrough != nil {
-		walkthrough := *s.Walkthrough
-		walkthrough.Risk = walkthrough.Risk.ForReported(reported)
-		s.Walkthrough = &walkthrough
-	}
-	if s.Status == "findings" && s.CI == "blocked" && s.CheckRegressions == nil && !localreview.CustomChecksFailed(s.CustomChecks) && !blocking {
-		s.CI = "inconclusive"
+	return &list, reported
+}
+
+// resembleFindings marks each of findings that is not ignored with the key
+// of the ignored finding resembles names for it.
+func resembleFindings(findings []*setFindingWire, resembles map[string]string) {
+	for _, finding := range findings {
+		if key := resembles[finding.FindingIdentity]; !finding.Ignored && reviewapp.ValidFindingKey(key) {
+			finding.ResemblesIgnored = key
+		}
 	}
 }
 
@@ -1178,12 +1207,7 @@ func (s modelReviewSetWire) fits() bool {
 // resemble marks each finding that is not ignored with the key of the
 // ignored finding resembles names for it.
 func (s *modelReviewSetWire) resemble(resembles map[string]string) {
-	for index := range s.Findings {
-		finding := &s.Findings[index]
-		if key := resembles[finding.FindingIdentity]; !finding.Ignored && reviewapp.ValidFindingKey(key) {
-			finding.ResemblesIgnored = key
-		}
-	}
+	resembleFindings(s.findingRefs(), resembles)
 }
 
 // ignoredReasons maps the identity of each ignored finding to your reason.

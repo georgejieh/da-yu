@@ -33,7 +33,8 @@ func newCodebaseTracker(repository evidence.RepositoryIdentity, checkout, setup 
 	return t
 }
 
-// assignCodebase gives the findings of r their keys and baseline states. A
+// assignCodebase gives the findings of r their keys and baseline states, and
+// finds the ones you ignored and those that resemble one (see ignores). A
 // tracked finding it did not report is closed only when its file is in a
 // unit whose every run finished and in no other unit, and the head descends
 // from where it was last seen.
@@ -66,9 +67,10 @@ func (t *findingTracker) assignCodebase(ctx context.Context, r *codebaseReview) 
 		},
 		LinesHash: source.linesHash,
 	}
-	keys, updated, _ := findingtrack.Track(stored, review)
+	keys, updated, resembles := findingtrack.Track(stored, review)
 	if err == nil {
-		t.updated = updated
+		t.updated, t.resembles = updated, resembles
+		t.ignores(stored, keys)
 	}
 	t.keys = keys
 	before := map[string]findingtrack.Tracked{}
@@ -127,7 +129,9 @@ func (r codebaseReview) record() *reviewapp.Review {
 		out.Unfinished = append(out.Unfinished, reviewViewText(run[0]+": "+run[1]))
 	}
 	for _, finding := range r.Findings {
-		out.Findings = append(out.Findings, appFinding(finding.merged, finding.Key, nil))
+		item := appFinding(finding.merged, finding.Key, nil)
+		item.Ignored, item.IgnoreReason, item.ResemblesIgnored = finding.Ignored, finding.IgnoreReason, finding.ResemblesIgnored
+		out.Findings = append(out.Findings, item)
 	}
 	scope := &reviewapp.CodebaseScope{Path: reviewViewText(r.Path), Units: len(r.Units), Files: r.Coverage.Files, PlannedFiles: r.Coverage.PlannedFiles}
 	for _, unit := range r.Units {

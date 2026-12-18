@@ -87,10 +87,12 @@ type codebaseReview struct {
 	// Stop is set when the review stopped before its last run.
 	Stop *codebaseStopWire `json:"stop,omitempty"`
 	// OutsideTargetOmitted counts the candidates the runs dropped as located
-	// outside their unit. Findings are in rank order.
-	OutsideTargetOmitted   int                   `json:"outside_target_candidates_omitted"`
-	Findings               []codebaseFindingWire `json:"findings"`
-	ComprehensiveClearance bool                  `json:"comprehensive_clearance"`
+	// outside their unit. Ignored lists the findings that match findings you
+	// ignored, when any does. Findings are in rank order.
+	OutsideTargetOmitted   int                          `json:"outside_target_candidates_omitted"`
+	Ignored                *localreview.IgnoredFindings `json:"ignored_findings,omitempty"`
+	Findings               []codebaseFindingWire        `json:"findings"`
+	ComprehensiveClearance bool                         `json:"comprehensive_clearance"`
 	// TrackedDropped counts the tracked codebase findings, closed ones
 	// first, that keeping this review's pushed out of the store's bound.
 	TrackedDropped int `json:"tracked_findings_dropped"`
@@ -387,11 +389,64 @@ func (r codebaseReview) exitCode(policy localreview.ExitPolicy) int {
 			return 0
 		}
 	case localreview.ExitPolicyStrict:
-		if r.Complete && r.Status == "no_candidates" {
+		if r.Complete && (r.Status == "no_candidates" || r.onlyIgnored()) {
 			return 0
 		}
 	}
 	return code
+}
+
+// onlyIgnored reports a review with findings that all match findings you
+// ignored.
+func (r codebaseReview) onlyIgnored() bool {
+	return r.Status == "findings" && len(r.Findings) > 0 && !r.reported()
+}
+
+// ignore marks the findings that match findings you ignored, and each other
+// finding with the key of an ignored finding it resembles, as a review set's
+// are marked: reasons maps a finding identity to your reason, keys to its
+// tracked key and resembles to the key it resembles. When no finding that
+// is not ignored blocks, a blocked review with findings becomes
+// inconclusive.
+func (r *codebaseReview) ignore(keys, reasons, resembles map[string]string) {
+	refs := make([]*setFindingWire, len(r.Findings))
+	for index := range r.Findings {
+		refs[index] = &r.Findings[index].setFindingWire
+	}
+	list, reported := ignoreFindings(refs, keys, reasons)
+	resembleFindings(refs, resembles)
+	if list == nil {
+		return
+	}
+	r.Ignored = list
+	if r.Status == "findings" && r.CI == "blocked" && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking) {
+		r.CI = "inconclusive"
+	}
+}
+
+// ignoredReasons maps the identity of each ignored finding to your reason.
+func (r codebaseReview) ignoredReasons() map[string]string {
+	reasons := map[string]string{}
+	for _, finding := range r.Findings {
+		if finding.Ignored {
+			reasons[finding.FindingIdentity] = finding.IgnoreReason
+		}
+	}
+	return reasons
+}
+
+// rankedGroups are the merged findings, in rank order, each on its own.
+func (r codebaseReview) rankedGroups() []localreview.MergedFinding {
+	groups := make([]localreview.MergedFinding, 0, len(r.Findings))
+	for _, finding := range r.Findings {
+		groups = append(groups, finding.merged)
+	}
+	return groups
+}
+
+// reported reports a review with a finding that is not ignored.
+func (r codebaseReview) reported() bool {
+	return slices.ContainsFunc(r.Findings, func(finding codebaseFindingWire) bool { return !finding.Ignored })
 }
 
 // writeCodebaseReview writes the report in format, json, sarif, text or
@@ -444,6 +499,9 @@ func encodeCodebaseReviewSARIF(r codebaseReview) ([]byte, error) {
 		Findings: []localreview.ReportFinding{}, Omissions: []localreview.ReportOmission{}}
 	if r.Stop != nil {
 		report.Failure = r.Stop.Reason
+	}
+	if r.Ignored != nil {
+		report.Ignored = append([]localreview.IgnoredFinding{}, r.Ignored.Findings...)
 	}
 	contributors, keys, findings := map[string][]string{}, map[string]string{}, map[string]codebaseFindingWire{}
 	for _, finding := range r.Findings {
@@ -583,13 +641,14 @@ type codebaseModule struct {
 	groups []localreview.MergedFinding
 }
 
-// modules returns the findings by module, the modules in the order of their
-// best-ranked finding, near-identical findings at several places shown once
-// (codebaseGroups).
+// modules returns the findings you did not ignore by module, the modules in
+// the order of their best-ranked finding, near-identical findings at several
+// places shown once (codebaseGroups).
 func (r codebaseReview) modules() []codebaseModule {
 	var sections []codebaseModule
 	index := map[string]int{}
-	for _, finding := range codebaseGroups(r.Findings) {
+	reported := slices.DeleteFunc(slices.Clone(r.Findings), func(finding codebaseFindingWire) bool { return finding.Ignored })
+	for _, finding := range codebaseGroups(reported) {
 		name := codebaseModuleText(finding.Module, finding.config)
 		i, ok := index[name]
 		if !ok {
@@ -667,13 +726,15 @@ func renderCodebaseReviewText(r codebaseReview, options localreview.RenderOption
 			fmt.Fprintf(&buffer, "hint: %s: %s\n", run[0], run[2])
 		}
 	}
-	if len(r.Findings) == 0 {
+	if !r.reported() {
 		buffer.WriteString("confirmed findings (ranked): 0\n")
 	}
+	options.Ignored = r.ignoredReasons()
 	for _, module := range r.modules() {
 		fmt.Fprintf(&buffer, "module: %s\n", module.name)
 		buffer.WriteString(localreview.FindingsText(module.groups, options, r.contributors()))
 	}
+	buffer.WriteString(localreview.IgnoredText(r.rankedGroups(), options, r.contributors()))
 	if !r.Complete {
 		buffer.WriteString("incomplete: not every unit was reviewed to the end; the findings come only from the runs that finished, so this is not a clean result\n")
 	}
@@ -694,13 +755,15 @@ func renderCodebaseReviewMarkdown(r codebaseReview, options localreview.RenderOp
 	for _, run := range r.unfinished() {
 		fmt.Fprintf(&buffer, "- %s did not finish: %s.\n", localreview.MarkdownCode(run[0]), localreview.MarkdownText(run[1]))
 	}
-	if len(r.Findings) == 0 {
+	if !r.reported() {
 		buffer.WriteString("\n### Confirmed findings\n\nNone listed.\n")
 	}
+	options.Ignored = r.ignoredReasons()
 	for _, module := range r.modules() {
 		fmt.Fprintf(&buffer, "\n### Module %s\n", localreview.MarkdownCode(module.name))
 		buffer.WriteString(localreview.FindingsMarkdown(module.groups, options, r.contributors()))
 	}
+	buffer.WriteString(localreview.IgnoredMarkdown(r.rankedGroups(), options, r.contributors()))
 	if !r.Complete {
 		buffer.WriteString("\nNot every unit was reviewed to the end; the findings come only from the runs that finished. This is not a clean result.\n")
 	}

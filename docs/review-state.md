@@ -205,8 +205,13 @@ finding in a covered file that the review does not report becomes
 the file's bound pushes out older findings, the report says how many in a
 `tracking:` line, and JSON has the count as `tracked_findings_dropped`.
 
-`yu findings` lists, ignores and reopens only a change review's findings, and
-a codebase review ignores none.
+`yu findings` lists the codebase findings after a change review's, under
+headings that start with `Codebase findings,`, and ignores or reopens one by
+its key as it does a change review's finding (see below). The ignore is kept
+with the finding in `codebase-findings.json`, and only a later codebase review
+applies it. A key is unique within its file only: when a key is in both files,
+`yu findings ignore` and `reopen` ask which one you mean with `--kind change`
+or `--kind codebase`.
 
 ## Ignoring a finding
 
@@ -223,7 +228,9 @@ yu findings
 one you ignored. In the [terminal app](terminal-app.md), `i` on the findings
 screen ignores the selected finding or reopens it; the [web UI](web-ui.md) has
 **Ignore** and **Reopen** on each finding, an **Ignored** filter, and the
-findings you ignore under **Settings**.
+findings you ignore under **Settings**. The terminal app and the web UI do
+this for a change review's findings only; ignore a
+[codebase finding](#codebase-findings) with `yu findings`.
 
 A finding on removed lines cannot be ignored: later reviews cannot follow
 removed lines, so such a finding gets a key for its review only and is
@@ -247,14 +254,14 @@ A later review that reports the finding you ignored:
   blocks and no check regression is found, the review is advisory
   (`ci_disposition` `inconclusive`), as when every finding is low severity;
 - marks it in the JSON result under `ignored_findings`, and in a review set
-  with `ignored` and `ignore_reason` on the finding;
+  or a codebase review with `ignored` and `ignore_reason` on the finding;
 - gives it a SARIF `suppressions` entry of kind `external` with your reason;
 - leaves it out of the [brief](brief.md) of the whole review, which says how
   many it left out. A brief of that one finding says that you ignored it.
 
-A result that the ignored findings would push past its size bound is written
-without them: they are reported and count as usual, and `yu review` says
-so in one line.
+A change review's result that the ignored findings would push past its size
+bound is written without them: they are reported and count as usual, and
+`yu review` says so in one line.
 
 An ignore holds up to the severity the finding had when you ignored it. When a
 later review reports it at a higher severity, the review reports it as usual,

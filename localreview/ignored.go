@@ -153,6 +153,29 @@ func IgnoredNote(count int, listed bool) string {
 	return fmt.Sprintf("Ignored by you: %d (add --all to list them; they never block CI)", count)
 }
 
+// IgnoredText renders only the ignored section that FindingsText ends with,
+// for output that lists the other findings in sections of its own.
+// contributorsOf is as FindingsText's.
+func IgnoredText(ranked []MergedFinding, options RenderOptions, contributorsOf func(MergedFinding) []string) string {
+	return ignoredText(ranked, options, contributorLabels(contributorsOf))
+}
+
+// IgnoredMarkdown is IgnoredText for Markdown, as FindingsMarkdown ends.
+func IgnoredMarkdown(ranked []MergedFinding, options RenderOptions, contributorsOf func(MergedFinding) []string) string {
+	return ignoredMarkdown(ranked, options, contributorLabels(contributorsOf))
+}
+
+// contributorLabels is contributorsOf, or none for each finding when it is
+// nil.
+func contributorLabels(contributorsOf func(MergedFinding) []string) func(MergedFinding) []string {
+	return func(group MergedFinding) []string {
+		if contributorsOf == nil {
+			return nil
+		}
+		return contributorsOf(group)
+	}
+}
+
 // ignoredText renders the ignored section of text output: the count, and
 // with --all each finding with your reason.
 func ignoredText(ranked []MergedFinding, options RenderOptions, labels func(MergedFinding) []string) string {

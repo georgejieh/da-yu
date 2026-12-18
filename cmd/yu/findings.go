@@ -17,17 +17,37 @@ import (
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 )
 
-// `yu findings` lists the tracked findings of the repository by state,
-// and ignores or reopens one. Ignores live in the review state folder, which
-// only this account reads; nothing in the checkout decides one. A reason is
-// masked by the secret scanner before it is kept, and never reaches a model.
+// `yu findings` lists the tracked findings of the repository by state, a
+// change review's and then a codebase review's, and ignores or reopens one.
+// Ignores live in the review state folder, which only this account reads;
+// nothing in the checkout decides one. A reason is masked by the secret
+// scanner before it is kept, and never reaches a model.
 
 func writeFindingsUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: yu findings")
-	fmt.Fprintln(w, "       yu findings ignore KEY --reason TEXT")
-	fmt.Fprintln(w, "       yu findings reopen KEY")
-	fmt.Fprintln(w, "       list this repository's tracked findings by state; ignore one in later reviews, up to the severity it has now, or reopen one you ignored; it sends nothing; see docs/review-state.md")
+	fmt.Fprintln(w, "       yu findings ignore KEY --reason TEXT [--kind change|codebase]")
+	fmt.Fprintln(w, "       yu findings reopen KEY [--kind change|codebase]")
+	fmt.Fprintln(w, "       list this repository's tracked findings of change and codebase reviews by state; ignore one in later reviews of its kind, up to the severity it has now, or reopen one you ignored; --kind is needed only for a key of both kinds; it sends nothing; see docs/review-state.md")
 }
+
+// The kinds of tracked finding: a change review's, in findings.json, and a
+// codebase review's, in codebase-findings.json. A key is unique within its
+// file only.
+const (
+	findingKindChange   = "change"
+	findingKindCodebase = "codebase"
+)
+
+// findingKinds are the kinds in the order `yu findings` lists them, with
+// their files and what their headings start with.
+var findingKinds = []struct{ kind, file, heading string }{
+	{findingKindChange, findingsFileName, ""},
+	{findingKindCodebase, codebaseFindingsFileName, "Codebase findings, "},
+}
+
+// errBothKinds is the error of a key that a finding of each kind has, when
+// no kind was given.
+var errBothKinds = errors.New("a finding of each kind has the key")
 
 // findingsStates are the states `yu findings` lists, in order, with
 // their headings.
@@ -45,7 +65,7 @@ func runFindings(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		writeFindingsUsage(stdout)
 		return 0
 	}
-	command, key, reason, ok := parseFindingsArgs(args, stderr)
+	command, key, reason, kind, ok := parseFindingsArgs(args, stderr)
 	if !ok {
 		writeFindingsUsage(stderr)
 		return 2
@@ -60,18 +80,20 @@ func runFindings(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	}
 	switch command {
 	case "ignore":
-		err = ignoreFinding(ctx, folder, key, reason, stderr)
+		err = ignoreFinding(ctx, folder, key, kind, reason, stderr)
 		if errors.Is(err, reviewapp.ErrUnknownFinding) && baseSideKey(ctx, checkout, key) {
 			err = reviewapp.ErrBaseSideFinding
 		}
 	case "reopen":
-		err = changeTrackedFindings(ctx, folder, func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
+		err = changeTrackedFinding(ctx, folder, key, kind, func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
 	default:
 		return listFindings(folder, stdout, stderr)
 	}
 	switch {
 	case errors.Is(err, reviewapp.ErrUnknownFinding):
 		return commandFail(stderr, 2, "findings", fmt.Sprintf("no tracked finding of this repository has the key %s.", key), "yu findings")
+	case errors.Is(err, errBothKinds):
+		return commandFail(stderr, 2, "findings", key+" is the key of a change review's finding and of a codebase review's finding. Say which one with --kind change or --kind codebase.", "yu findings")
 	case errors.Is(err, reviewapp.ErrNotIgnored):
 		return commandFail(stderr, 2, "findings", key+" is not ignored, so there is nothing to reopen.", "yu findings")
 	case errors.Is(err, reviewapp.ErrBaseSideFinding):
@@ -91,15 +113,16 @@ func runFindings(ctx context.Context, args []string, stdout, stderr io.Writer) i
 }
 
 // parseFindingsArgs reads `yu findings [ignore KEY --reason TEXT |
-// reopen KEY]`, with the flag before or after the key.
-func parseFindingsArgs(args []string, stderr io.Writer) (command, key, reason string, ok bool) {
+// reopen KEY] [--kind change|codebase]`, with the flags before or after the
+// key. kind is empty when --kind is not given.
+func parseFindingsArgs(args []string, stderr io.Writer) (command, key, reason, kind string, ok bool) {
 	if len(args) == 0 {
-		return "", "", "", true
+		return "", "", "", "", true
 	}
 	command = args[0]
 	flags := flag.NewFlagSet("yu findings", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	reasonSet := false
+	reasonSet, kindSet := false, false
 	if command == "ignore" {
 		flags.Func("reason", "reason", func(value string) error {
 			if reasonSet {
@@ -109,12 +132,24 @@ func parseFindingsArgs(args []string, stderr io.Writer) (command, key, reason st
 			return nil
 		})
 	}
+	if command == "ignore" || command == "reopen" {
+		flags.Func("kind", "kind", func(value string) error {
+			switch {
+			case kindSet:
+				return errors.New("--kind was given twice")
+			case value != findingKindChange && value != findingKindCodebase:
+				return errors.New("--kind must be change or codebase")
+			}
+			kind, kindSet = value, true
+			return nil
+		})
+	}
 	var keys []string
 	rest := args[1:]
 	for {
 		if err := flags.Parse(rest); err != nil {
 			fmt.Fprintln(stderr, "yu findings: "+err.Error())
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		if flags.NArg() == 0 {
 			break
@@ -125,21 +160,21 @@ func parseFindingsArgs(args []string, stderr io.Writer) (command, key, reason st
 	switch {
 	case command != "ignore" && command != "reopen":
 		fmt.Fprintf(stderr, "yu findings: %q is not ignore or reopen.\n", command)
-		return "", "", "", false
+		return "", "", "", "", false
 	case len(keys) != 1 || !reviewapp.ValidFindingKey(keys[0]):
 		fmt.Fprintln(stderr, "yu findings: give one finding key, F- and 12 hex digits, as yu findings lists them.")
-		return "", "", "", false
+		return "", "", "", "", false
 	case command == "ignore" && !reasonSet:
 		fmt.Fprintln(stderr, "yu findings: give the reason with --reason.")
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if command == "ignore" {
 		if _, err := reviewapp.IgnoreReason(reason); err != nil {
 			fmt.Fprintln(stderr, "yu findings: --reason: "+err.Error()+".")
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 	}
-	return command, keys[0], reason, true
+	return command, keys[0], reason, kind, true
 }
 
 // findingsFolder is the review state folder of the checkout's setup.
@@ -161,17 +196,33 @@ func findingsFolder(ctx context.Context, checkout string) (string, *setupProblem
 	return folder, nil
 }
 
-// listFindings prints the tracked findings by state.
+// listFindings prints the tracked findings by state, a change review's under
+// the state's heading and then a codebase review's under the heading of
+// their kind and state. A file that cannot be read is reported, and the
+// other is still listed.
 func listFindings(folder string, stdout, stderr io.Writer) int {
-	path := filepath.Join(folder, findingsFileName)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	code, listed := 0, false
+	for _, kind := range findingKinds {
+		path := filepath.Join(folder, kind.file)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		tracked, err := readTrackedFindings(path)
+		if err != nil {
+			code = commandFail(stderr, 1, "findings", fmt.Sprintf("%s cannot be read (%v). Reviews run without it until you fix or delete it.", initDisplayPath(path), err), "yu state")
+			continue
+		}
+		listed = listed || len(tracked) > 0
+		writeTrackedFindings(stdout, kind.heading, tracked)
+	}
+	if !listed && code == 0 {
 		fmt.Fprintln(stdout, "No tracked findings yet; yu review adds them.")
-		return 0
 	}
-	tracked, err := readTrackedFindings(path)
-	if err != nil {
-		return commandFail(stderr, 1, "findings", fmt.Sprintf("%s cannot be read (%v). Reviews run without it until you fix or delete it.", initDisplayPath(path), err), "yu state")
-	}
+	return code
+}
+
+// writeTrackedFindings prints tracked by state, each heading after prefix.
+func writeTrackedFindings(stdout io.Writer, prefix string, tracked []findingtrack.Tracked) {
 	for _, state := range findingsStates {
 		var lines []string
 		for _, value := range tracked {
@@ -187,14 +238,15 @@ func listFindings(folder string, stdout, stderr io.Writer) int {
 				lines = append(lines, fmt.Sprintf("                  ignored %s at %s: %s", value.Ignore.At.Format(time.DateOnly), value.Ignore.Severity, value.Ignore.Reason))
 			}
 		}
-		if len(lines) > 0 {
-			fmt.Fprintf(stdout, "%s:\n%s\n", state.heading, strings.Join(lines, "\n"))
+		if len(lines) == 0 {
+			continue
 		}
+		heading := state.heading
+		if prefix != "" {
+			heading = prefix + strings.ToLower(heading[:1]) + heading[1:]
+		}
+		fmt.Fprintf(stdout, "%s:\n%s\n", heading, strings.Join(lines, "\n"))
 	}
-	if len(tracked) == 0 {
-		fmt.Fprintln(stdout, "No tracked findings yet; yu review adds them.")
-	}
-	return 0
 }
 
 // errScannerMissing is the error of an ignore whose reason the secret
@@ -202,8 +254,8 @@ func listFindings(folder string, stdout, stderr io.Writer) int {
 var errScannerMissing = errors.New("the secret scanner is not installed")
 
 // ignoreFinding masks the reason with the secret scanner and ignores the
-// finding with key.
-func ignoreFinding(ctx context.Context, folder, key, reason string, stderr io.Writer) error {
+// finding with key, of kind when it is set (see changeTrackedFinding).
+func ignoreFinding(ctx context.Context, folder, key, kind, reason string, stderr io.Writer) error {
 	masker := briefMasker(stderr)
 	if masker == nil {
 		return errScannerMissing
@@ -213,14 +265,17 @@ func ignoreFinding(ctx context.Context, folder, key, reason string, stderr io.Wr
 		return errors.New("the secret scan of the reason did not complete")
 	}
 	at := spendingNow().UTC().Truncate(time.Second)
-	return changeTrackedFindings(ctx, folder, func(findings []findingtrack.Tracked) error {
+	return changeTrackedFinding(ctx, folder, key, kind, func(findings []findingtrack.Tracked) error {
 		return findingtrack.IgnoreFinding(findings, key, string(masked[0]), at)
 	})
 }
 
-// changeTrackedFindings changes the tracked findings in folder under the
-// store's lock and keeps them. A missing store has no finding to change.
-func changeTrackedFindings(ctx context.Context, folder string, change func([]findingtrack.Tracked) error) error {
+// changeTrackedFinding changes the tracked findings of the file that holds
+// key, under the store's lock, and keeps that file; the other is not
+// written. With kind set only that kind's file is read. Without it, a key
+// that both files hold is errBothKinds, and a file that cannot be read is an
+// error, as it might hold the key. A missing file has no finding to change.
+func changeTrackedFinding(ctx context.Context, folder, key, kind string, change func([]findingtrack.Tracked) error) error {
 	info, err := os.Lstat(folder)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -233,13 +288,30 @@ func changeTrackedFindings(ctx context.Context, folder string, change func([]fin
 		return err
 	}
 	defer lock.Close()
-	path := filepath.Join(folder, findingsFileName)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return reviewapp.ErrUnknownFinding
+	path := ""
+	var tracked []findingtrack.Tracked
+	for _, store := range findingKinds {
+		candidate := filepath.Join(folder, store.file)
+		if kind != "" && kind != store.kind {
+			continue
+		}
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		values, err := readTrackedFindings(candidate)
+		if err != nil {
+			return fmt.Errorf("%s cannot be read: %w", store.file, err)
+		}
+		if !slices.ContainsFunc(values, func(value findingtrack.Tracked) bool { return value.Key == key }) {
+			continue
+		}
+		if path != "" {
+			return errBothKinds
+		}
+		path, tracked = candidate, values
 	}
-	tracked, err := readTrackedFindings(path)
-	if err != nil {
-		return fmt.Errorf("%s cannot be read: %w", findingsFileName, err)
+	if path == "" {
+		return reviewapp.ErrUnknownFinding
 	}
 	if err := change(tracked); err != nil {
 		return err
@@ -251,8 +323,8 @@ func changeTrackedFindings(ctx context.Context, folder string, change func([]fin
 	return fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), path, encoded, findingtrack.MaxBytes, nil)
 }
 
-// serviceIgnore ignores a tracked finding for the terminal app and the web
-// UI, as `yu findings ignore` does.
+// serviceIgnore ignores a tracked finding of either kind for the terminal
+// app and the web UI, as `yu findings ignore` does.
 func serviceIgnore(ctx context.Context, checkout, key, reason string) error {
 	folder, err := serviceFindingsFolder(ctx, checkout, key)
 	if err != nil {
@@ -261,7 +333,7 @@ func serviceIgnore(ctx context.Context, checkout, key, reason string) error {
 	if _, err := reviewapp.IgnoreReason(reason); err != nil {
 		return err
 	}
-	err = ignoreFinding(ctx, folder, key, reason, io.Discard)
+	err = ignoreFinding(ctx, folder, key, "", reason, io.Discard)
 	if errors.Is(err, reviewapp.ErrUnknownFinding) && baseSideKey(ctx, checkout, key) {
 		return reviewapp.ErrBaseSideFinding
 	}
@@ -281,14 +353,14 @@ func baseSideKey(ctx context.Context, checkout, key string) bool {
 	return false
 }
 
-// serviceReopen reopens a finding you ignored for the terminal app and the
-// web UI, as `yu findings reopen` does.
+// serviceReopen reopens a finding of either kind that you ignored for the
+// terminal app and the web UI, as `yu findings reopen` does.
 func serviceReopen(ctx context.Context, checkout, key string) error {
 	folder, err := serviceFindingsFolder(ctx, checkout, key)
 	if err != nil {
 		return err
 	}
-	return changeTrackedFindings(ctx, folder, func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
+	return changeTrackedFinding(ctx, folder, key, "", func(findings []findingtrack.Tracked) error { return findingtrack.ReopenFinding(findings, key) })
 }
 
 func serviceFindingsFolder(ctx context.Context, checkout, key string) (string, error) {
@@ -305,14 +377,20 @@ func serviceFindingsFolder(ctx context.Context, checkout, key string) (string, e
 	return folder, nil
 }
 
-// storedTracked are the tracked findings of the setup's review state; a
-// store that cannot be read gives none.
+// storedTracked are the tracked change review findings of the setup's review
+// state; a store that cannot be read gives none.
 func storedTracked(ctx context.Context, checkout string) []findingtrack.Tracked {
+	return storedFindings(ctx, checkout, findingsFileName)
+}
+
+// storedFindings are the tracked findings in file of the setup's review
+// state; a file that cannot be read gives none.
+func storedFindings(ctx context.Context, checkout, file string) []findingtrack.Tracked {
 	folder, problem := findingsFolder(ctx, checkout)
 	if problem != nil {
 		return nil
 	}
-	tracked, err := readTrackedFindings(filepath.Join(folder, findingsFileName))
+	tracked, err := readTrackedFindings(filepath.Join(folder, file))
 	if err != nil {
 		return nil
 	}
@@ -320,9 +398,15 @@ func storedTracked(ctx context.Context, checkout string) []findingtrack.Tracked 
 }
 
 // storedIgnores are the findings you ignore now, by key, as the review state
-// of the setup says; a store that cannot be read gives none.
-func storedIgnores(ctx context.Context, checkout string) map[string]findingtrack.Ignore {
-	return ignoresOf(storedTracked(ctx, checkout))
+// of the setup says for a review of kind: a codebase review's in
+// codebase-findings.json, any other's in findings.json. A file that cannot
+// be read gives none.
+func storedIgnores(ctx context.Context, checkout, kind string) map[string]findingtrack.Ignore {
+	file := findingsFileName
+	if kind == reviewKindCodebase {
+		file = codebaseFindingsFileName
+	}
+	return ignoresOf(storedFindings(ctx, checkout, file))
 }
 
 func ignoresOf(tracked []findingtrack.Tracked) map[string]findingtrack.Ignore {

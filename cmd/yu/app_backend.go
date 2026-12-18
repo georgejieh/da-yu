@@ -38,8 +38,16 @@ func appHome(ctx context.Context) reviewapp.Home {
 		dir := discoverSetupDirectory(ctx, checkout)
 		home.History = readReviewHistory(dir)
 		tracked := storedTracked(ctx, checkout)
-		markIgnored(home.History, ignoresOf(tracked))
-		home.Ignores, home.IgnoresNotListed = appIgnores(tracked)
+		existing := storedFindings(ctx, checkout, codebaseFindingsFileName)
+		changes, codebase := ignoresOf(tracked), ignoresOf(existing)
+		for index, record := range home.History {
+			ignores := changes
+			if record.Review.Kind == reviewKindCodebase {
+				ignores = codebase
+			}
+			markIgnored(home.History[index:index+1], ignores)
+		}
+		home.Ignores, home.IgnoresNotListed = appIgnores(slices.Concat(tracked, existing))
 		if repo, err := loadRepositorySetup(ctx, checkout, dir); err == nil {
 			home.Spending = appSpending(repo.setup)
 		}

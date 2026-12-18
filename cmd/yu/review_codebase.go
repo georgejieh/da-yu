@@ -219,11 +219,13 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	}
 	inputs.spending.finish()
 	render := parsed.renderOptions()
-	render.Keys = keepCodebaseReview(ctx, w, repo, repository, options, config.strictness, result)
+	render.Keys, render.Resembles = keepCodebaseReview(ctx, w, repo, repository, options, config.strictness, result)
 	if briefed {
 		kept := result.record()
 		kept.Note, kept.Branch = options.note, reviewedBranch(ctx, w.checkout, "HEAD")
-		if err := writeBrief(ctx, w.checkout, repo, *kept, options.strictness, 0, false, stdout, stderr); err != nil {
+		var ignored int
+		kept.Findings, ignored = withoutIgnored(kept.Findings)
+		if err := writeBrief(ctx, w.checkout, repo, *kept, options.strictness, ignored, false, stdout, stderr); err != nil {
 			return commandFail(stderr, 1, "review", "the brief could not be written.")
 		}
 		return result.exitCode(parsed.exitPolicy)
@@ -231,13 +233,16 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	return writeCodebaseReview(parsed.format, parsed.exitPolicy, render, result, stdout, stderr)
 }
 
-// keepCodebaseReview gives the findings of r their keys, keeps r in the
-// review history, cut to the record's size bound, then keeps the keys, and
-// returns them by finding identity. It says on w what it could not keep.
-func keepCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup, repository evidence.RepositoryIdentity, options latestReviewOptions, level diagnostics.Strictness, r *codebaseReview) map[string]string {
+// keepCodebaseReview gives the findings of r their keys, marks the ones you
+// ignored and those that resemble one, keeps r in the review history, cut to
+// the record's size bound, then keeps the keys, and returns them and the
+// resembled keys by finding identity. It says on w what it could not keep
+// and each ignore the review lifted.
+func keepCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup, repository evidence.RepositoryIdentity, options latestReviewOptions, level diagnostics.Strictness, r *codebaseReview) (keys, resembles map[string]string) {
 	tracker := newCodebaseTracker(repository, w.checkout, repo.directory)
 	defer tracker.close()
 	tracker.assignCodebase(ctx, r)
+	r.ignore(tracker.keys, tracker.ignored, tracker.resembles)
 	kept := r.record()
 	kept.Note, kept.Branch, kept.Strictness = options.note, reviewedBranch(ctx, w.checkout, "HEAD"), keptStrictness(level)
 	fitCodebaseRecord(kept)
@@ -255,7 +260,10 @@ func keepCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup
 	if line := tracker.unusableLine(); line != "" {
 		w.say("  %s %s", w.wait, line)
 	}
-	return tracker.keys
+	for _, line := range tracker.lifted {
+		w.say("  %s %s", w.wait, line)
+	}
+	return tracker.keys, tracker.resembles
 }
 
 // codebaseUnstartedCode is the exit code of a review that could not start

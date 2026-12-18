@@ -108,7 +108,7 @@ func runBrief(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		record = history[0]
 	}
-	review, level, ignored, ok := briefReview(record, key, level, strictnessSet, all, storedIgnores(ctx, checkout))
+	review, level, ignored, ok := briefReview(record, key, level, strictnessSet, all, storedIgnores(ctx, checkout, record.Review.Kind))
 	if !ok {
 		return commandFail(stderr, 2, "brief", fmt.Sprintf("review %s has no finding with the key %q.", record.ID, key))
 	}
@@ -180,7 +180,7 @@ func serviceBrief(ctx context.Context, checkout, recordID, finding string) (stri
 	if !ok {
 		return "", fmt.Errorf("no saved review %q is in this repository's review history", recordID)
 	}
-	review, level, ignored, ok := briefReview(record, finding, diagnostics.StrictnessStandard, false, false, storedIgnores(ctx, checkout))
+	review, level, ignored, ok := briefReview(record, finding, diagnostics.StrictnessStandard, false, false, storedIgnores(ctx, checkout, record.Review.Kind))
 	if !ok {
 		return "", fmt.Errorf("review %s has no finding %q", record.ID, finding)
 	}

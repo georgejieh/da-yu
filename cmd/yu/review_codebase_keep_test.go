@@ -298,3 +298,110 @@ func TestSinceLastNeverStartsFromACodebaseReview(t *testing.T) {
 		t.Fatalf("choice %+v", choice)
 	}
 }
+
+// A codebase finding you ignore is reported as ignored by the next codebase
+// review, in every format as a change review reports one, never blocks, and
+// is left out of the brief and marked in the history; reopened, it blocks
+// again. Ignoring a codebase finding leaves findings.json as it was, and
+// ignoring a change review's finding leaves codebase-findings.json as it was.
+func TestAnIgnoredCodebaseFindingNeverBlocks(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	dir := latestChangeSetup(t, checkout)
+	transport := latestFixtureTransport(t)
+	fakeBriefMasker(t)
+	folder := reviewStateFolderFor(t, checkout)
+	code, stdout, stderr := runReviewCommand(t, checkout)
+	change := findingKeyLine.FindStringSubmatch(stdout)
+	if code != 4 || change == nil {
+		t.Fatalf("branch review: exit=%d\n%s\n%s", code, stdout, stderr)
+	}
+	// Each review is kept a minute after the one before, under a record ID of
+	// its own.
+	previous := spendingNow
+	t.Cleanup(func() { spendingNow = previous })
+	minutes := 0
+	reviewCodebase := func(args ...string) (int, string, string) {
+		t.Helper()
+		minutes++
+		spendingNow = func() time.Time { return spendingTestNow.Add(time.Duration(minutes) * time.Minute) }
+		return runReviewCommand(t, checkout, append([]string{"--codebase", "--max-cost", "1"}, args...)...)
+	}
+	transport.otherFiles = true
+	code, stdout, stderr = reviewCodebase("--format", "json")
+	first := codebaseTestResult(t, stdout)
+	if code != 4 || len(first.Findings) != 1 || first.Ignored != nil {
+		t.Fatalf("codebase review: exit=%d\n%s\n%s", code, stdout, stderr)
+	}
+	key := first.Findings[0].Key
+
+	changeFile := stateFileBytes(t, folder, findingsFileName)
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "ignore", key, "--reason", "test fixture"); code != 0 || !strings.Contains(stdout, "Ignored "+key) {
+		t.Fatalf("ignore: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	if !bytes.Equal(stateFileBytes(t, folder, findingsFileName), changeFile) {
+		t.Fatal("ignoring a codebase finding changed findings.json")
+	}
+	if code, stdout, _ := runFindingsCommand(t, checkout); code != 0 || !strings.Contains(stdout, "Open:\n  "+change[1]+"  ") || !strings.Contains(stdout, "\nCodebase findings, ignored by you:\n  "+key+"  ") || !strings.Contains(stdout, " at high: test fixture\n") {
+		t.Fatalf("list: exit=%d\n%s", code, stdout)
+	}
+
+	for policy, want := range map[string]int{"default": 3, "findings": 0, "strict": 0, "always-zero": 0} {
+		code, stdout, stderr := reviewCodebase("--exit-code-policy", policy)
+		if code != want || strings.Contains(stdout, "\nkey: "+key+"\n") || !strings.Contains(stdout, "\nci: inconclusive\n") || !strings.Contains(stdout, "\nconfirmed findings (ranked): 0\n") || !strings.Contains(stdout, "\nignored by you: 1 (add --all to list them; they never block CI)\n") {
+			t.Fatalf("text, %s: exit=%d, want %d\nstdout:\n%s\nstderr:\n%s", policy, code, want, stdout, stderr)
+		}
+	}
+	if code, stdout, _ := reviewCodebase("--all"); code != 3 || !strings.Contains(stdout, "\nignored by you: 1\nfinding: ") || !strings.Contains(stdout, "\nkey: "+key+"\n") || !strings.Contains(stdout, "\nignore reason: test fixture\n") {
+		t.Fatalf("text --all: exit=%d\n%s", code, stdout)
+	}
+	if code, stdout, _ := reviewCodebase("--format", "markdown"); code != 3 || strings.Contains(stdout, key) || !strings.Contains(stdout, "\n### Confirmed findings\n\nNone listed.\n") || !strings.Contains(stdout, "\n_Ignored by you: 1 ") {
+		t.Fatalf("Markdown: exit=%d\n%s", code, stdout)
+	}
+	if code, stdout, _ := reviewCodebase("--format", "markdown", "--all"); code != 3 || !strings.Contains(stdout, "\n### Ignored by you\n\nThey match findings you ignored; they never block CI.\n\n") || !strings.Contains(stdout, "   Ignored: test fixture\n") {
+		t.Fatalf("Markdown --all: exit=%d\n%s", code, stdout)
+	}
+	code, stdout, _ = reviewCodebase("--format", "json")
+	result := codebaseTestResult(t, stdout)
+	if code != 3 || result.CI != "inconclusive" || result.Ignored == nil || result.Ignored.Count != 1 || result.Ignored.Findings[0].Key != key || result.Ignored.Findings[0].Reason != "test fixture" ||
+		len(result.Findings) != 1 || !result.Findings[0].Ignored || result.Findings[0].IgnoreReason != "test fixture" || !strings.Contains(stdout, `"ignored_findings":{"count":1,`) {
+		t.Fatalf("JSON: exit=%d\n%s", code, stdout)
+	}
+	if code, stdout, _ := reviewCodebase("--format", "sarif"); code != 3 || !strings.Contains(stdout, `"suppressions":[{"kind":"external","justification":"test fixture"}]`) {
+		t.Fatalf("SARIF: exit=%d\n%s", code, stdout)
+	}
+	if code, stdout, _ := reviewCodebase("--format", "brief"); code != 3 || strings.Contains(stdout, key) || !strings.Contains(stdout, "\n1 finding you ignored is left out; `yu findings` lists it.\n") {
+		t.Fatalf("brief: exit=%d\n%s", code, stdout)
+	}
+	records := readReviewHistory(dir)
+	if len(records) == 0 {
+		t.Fatal("no history")
+	}
+	kept := records[0].Review
+	if kept.Kind != reviewKindCodebase || kept.CI != "inconclusive" || len(kept.Findings) != 1 || kept.Findings[0].Key != key || !kept.Findings[0].Ignored || kept.Findings[0].IgnoreReason != "test fixture" {
+		t.Fatalf("the history keeps %+v", kept)
+	}
+	if code, stdout, _ := runBriefCommand(t, checkout); code != 0 || strings.Contains(stdout, key) || !strings.Contains(stdout, "\n1 finding you ignored is left out; `yu findings` lists it.\n") {
+		t.Fatalf("yu brief: exit=%d\n%s", code, stdout)
+	}
+	if code, stdout, _ := runBriefCommand(t, checkout, "--finding", key); code != 0 || !strings.Contains(stdout, key) || !strings.Contains(stdout, "You ignored this finding") {
+		t.Fatalf("yu brief --finding: exit=%d\n%s", code, stdout)
+	}
+
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "reopen", key); code != 0 || !strings.Contains(stdout, "Reopened "+key) {
+		t.Fatalf("reopen: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	if !bytes.Equal(stateFileBytes(t, folder, findingsFileName), changeFile) {
+		t.Fatal("reopening a codebase finding changed findings.json")
+	}
+	if code, stdout, stderr := reviewCodebase(); code != 4 || !strings.Contains(stdout, "\nkey: "+key+"\n") || strings.Contains(stdout, "gnored by you") {
+		t.Fatalf("after the reopen: exit=%d\n%s\n%s", code, stdout, stderr)
+	}
+
+	codebaseFile := stateFileBytes(t, folder, codebaseFindingsFileName)
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "ignore", change[1], "--reason", "test fixture"); code != 0 || !strings.Contains(stdout, "Ignored "+change[1]) {
+		t.Fatalf("ignore the change finding: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	if !bytes.Equal(stateFileBytes(t, folder, codebaseFindingsFileName), codebaseFile) {
+		t.Fatal("ignoring a change review's finding changed codebase-findings.json")
+	}
+}

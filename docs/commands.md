@@ -275,6 +275,14 @@ closes or pushes out the other's findings. A tracked finding the review did
 not report is closed only when its file is in a unit whose every run finished.
 See [codebase findings](review-state.md#codebase-findings).
 
+`yu findings` lists codebase findings after a change review's, and
+`yu findings ignore KEY --reason TEXT` ignores one by its key. A later
+codebase review treats a finding you ignored as a change review does: it
+lists it apart under "Ignored by you", never blocks on it, marks it in JSON
+under `ignored_findings` and with `ignored` and `ignore_reason`, gives it a
+SARIF suppression, and leaves it out of the brief. See
+[ignoring a finding](review-state.md#ignoring-a-finding).
+
 `--format sarif` writes SARIF as a change review does, with the key as the
 partial fingerprint `daYuFindingKey/v1`, a `baselineState` of `new`,
 `unchanged` or `updated` against the findings tracked before, and
@@ -288,8 +296,8 @@ brief` prints it, and the terminal app and web UI list it as a codebase
 review. It is never your last review of a branch: `--since-last` and the
 automatic choice of a review ignore it.
 
-Not yet: `yu discuss` and `yu findings ignore` do not work on a codebase
-finding, and a later review reviews every unit again.
+Not yet: `yu discuss` does not work on a codebase finding, and a later
+review reviews every unit again.
 
 #### Uncommitted changes
 
@@ -421,15 +429,20 @@ checkout, `3` without a setup and `4` with a setup that cannot be used.
 
 ```text
 yu findings
-yu findings ignore KEY --reason TEXT
-yu findings reopen KEY
+yu findings ignore KEY --reason TEXT [--kind change|codebase]
+yu findings reopen KEY [--kind change|codebase]
 ```
 
 Without a subcommand, lists this repository's tracked findings by state (open,
 ignored by you, gone, not reported again, and no longer found): key,
 severity, last location and title, and for each one you ignored, when, at what
-severity and why. `ignore` ignores the finding with that key in later reviews,
-up to the severity it has now; `reopen` ends the ignore. See
+severity and why. A change review's findings come first; then a
+[codebase review's](#reviewing-existing-code), under headings that start with
+`Codebase findings,`. `ignore` ignores the finding with that key in later
+reviews of its kind, up to the severity it has now; `reopen` ends the ignore.
+Each changes only the file that holds the key. Keys are unique within each
+kind only, so when a change review's finding and a codebase review's finding
+have the same key, give `--kind`. See
 [ignoring a finding](review-state.md#ignoring-a-finding). It reads and writes
 local files only and sends nothing; the secret scanner masks the reason before
 it is kept.
@@ -440,13 +453,17 @@ Open:
 Ignored by you:
   F-9c41d07e5a22  medium  testdata/seed.go:10-14  Hard-coded password in a fixture
                   ignored 2026-11-30 at medium: test fixture, never deployed
+Codebase findings, open:
+  F-51be09a7c3f2  high    internal/auth/token.go:88-95  Token compared with a non-constant-time check
 ```
 
-It exits `0`; `1` when `findings.json` cannot be read or written, or the secret
-scanner is not installed; `2` for a usage error, a key no tracked finding has, a
-finding on removed lines, a finding whose last review did not record its lines,
-or reopening a finding that is not ignored; `3` without a setup; and `4` with a
-setup that cannot be used.
+It exits `0`; `1` when `findings.json` or `codebase-findings.json` cannot be
+read or written, or the secret scanner is not installed; `2` for a usage error,
+a key no tracked finding has, a key of both kinds without `--kind`, a finding
+on removed lines, a finding whose last review did not record its lines, or
+reopening a finding that is not ignored; `3` without a setup; and `4` with a
+setup that cannot be used. A file that cannot be read does not stop the list
+of the other.
 
 ### `yu learn`
 

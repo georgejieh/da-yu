@@ -26,7 +26,10 @@ All notable changes to released versions of Da Yu will be documented in this fil
   findings of every unit ranked together and grouped by module, and exits as a review set does.
   `--max-units N` plans at most N units. Each finding gets a key that later codebase reviews keep,
   tracked apart from a change review's findings in `codebase-findings.json`; a finding is closed
-  only in a file of a unit whose every run finished. `--format sarif` carries the key as
+  only in a file of a unit whose every run finished. `yu findings` lists codebase findings after a
+  change review's, under `Codebase findings,` headings, and ignores or reopens one by its key;
+  `--kind change|codebase` picks one when both kinds have the key. A later codebase review lists a
+  finding you ignored apart and never blocks on it, as a change review does. `--format sarif` carries the key as
   `daYuFindingKey/v1` with a `baselineState` of `new`, `unchanged` or `updated`, and
   `--format brief` prints a brief for a coding agent. Every codebase review, also one that
   stopped early, is kept in the review history as kind `codebase`, which `yu brief`, the terminal

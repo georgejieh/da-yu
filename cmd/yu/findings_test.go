@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/georgejieh/da-yu/internal/fileauthority"
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 )
 
 func runFindingsCommand(t *testing.T, checkout string, args ...string) (int, string, string) {
@@ -31,6 +34,9 @@ func TestFindingsUsageErrors(t *testing.T) {
 		{"ignore", "F-3f9a2c71b0d4", "--reason", "bell\a"},
 		{"reopen"},
 		{"reopen", "F-3f9a2c71b0d4", "--reason", "fixture"},
+		{"reopen", "F-3f9a2c71b0d4", "--kind", "branch"},
+		{"reopen", "F-3f9a2c71b0d4", "--kind", "change", "--kind", "codebase"},
+		{"--kind", "change"},
 		{"--all"},
 	} {
 		code, stdout, stderr := runFindingsCommand(t, folder, args...)
@@ -104,5 +110,182 @@ func TestAnIgnoredFindingStaysIgnoredAndNeverBlocks(t *testing.T) {
 	}
 	if code, stdout, stderr := runReviewCommand(t, checkout, "--branch"); code != 4 || !strings.Contains(stdout, "\nkey: "+key[1]+"\n") {
 		t.Fatalf("after the reopen: exit=%d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+}
+
+// writeTrackedFile writes findings as the tracked findings file of folder.
+func writeTrackedFile(t *testing.T, folder, file string, findings []findingtrack.Tracked) {
+	t.Helper()
+	encoded, err := findingtrack.Encode(findings, spendingTestNow)
+	if err == nil {
+		err = fileauthority.MkdirAllPrivate(folder)
+	}
+	if err == nil {
+		err = fileauthority.ReplaceProtectedFile(t.Context(), filepath.Join(folder, file), encoded, findingtrack.MaxBytes, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// trackedFixture is an open tracked finding last seen at spendingTestNow.
+func trackedFixture(key, severity, path string, start, end uint32, title string) findingtrack.Tracked {
+	seen := findingtrack.Seen{At: spendingTestNow, Commit: strings.Repeat("1", 40)}
+	return findingtrack.Tracked{Key: key, State: findingtrack.StateOpen, Severity: severity, Category: "correctness", Title: title, Path: path, Side: findingtrack.SideHead,
+		StartLine: start, EndLine: end, LinesHash: strings.Repeat("a", 64), FirstSeen: seen, LastSeen: seen}
+}
+
+// ignoredFixture is trackedFixture ignored at spendingTestNow for reason.
+func ignoredFixture(key, severity, path string, start, end uint32, title, reason string) findingtrack.Tracked {
+	value := trackedFixture(key, severity, path, start, end, title)
+	value.State, value.Ignore = findingtrack.StateIgnored, &findingtrack.Ignore{At: spendingTestNow, Reason: reason, Severity: severity, LinesHash: value.LinesHash}
+	return value
+}
+
+// stateFileBytes reads a file of the review state folder.
+func stateFileBytes(t *testing.T, folder, file string) []byte {
+	t.Helper()
+	content, err := readProtectedFile(filepath.Join(folder, file), findingtrack.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+// trackedState is the state of the finding with key in a file of the review
+// state folder, or empty.
+func stateInFile(t *testing.T, folder, file, key string) string {
+	t.Helper()
+	tracked, err := readTrackedFindings(filepath.Join(folder, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range tracked {
+		if value.Key == key {
+			return value.State
+		}
+	}
+	return ""
+}
+
+// yu findings prints a change review's findings as it always has, then a
+// codebase review's under headings of their kind, and yu state counts each
+// kind as the list shows it. A codebase file that cannot be read does not
+// stop the list of the other.
+func TestFindingsListsBothKinds(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetup(t, checkout)
+	folder := reviewStateFolderFor(t, checkout)
+	if code, stdout, stderr := runFindingsCommand(t, checkout); code != 0 || stdout != "No tracked findings yet; yu review adds them.\n" {
+		t.Fatalf("no files: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	writeTrackedFile(t, folder, findingsFileName, []findingtrack.Tracked{
+		trackedFixture("F-000000000001", "high", "a.go", 1, 2, "An open finding"),
+		ignoredFixture("F-000000000002", "medium", "a.go", 3, 3, "An ignored finding", "fixture"),
+	})
+	change := "Open:\n" +
+		"  F-000000000001  high    a.go:1-2  An open finding\n" +
+		"Ignored by you:\n" +
+		"  F-000000000002  medium  a.go:3-3  An ignored finding\n" +
+		"                  ignored 2026-11-13 at medium: fixture\n"
+	if code, stdout, stderr := runFindingsCommand(t, checkout); code != 0 || stdout != change || stderr != "" {
+		t.Fatalf("change findings only: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	writeTrackedFile(t, folder, codebaseFindingsFileName, []findingtrack.Tracked{
+		trackedFixture("F-000000000003", "low", "src/b.go", 5, 9, "A codebase finding"),
+		ignoredFixture("F-000000000004", "high", "src/b.go", 12, 12, "Another codebase finding", "codebase fixture"),
+	})
+	both := change +
+		"Codebase findings, open:\n" +
+		"  F-000000000003  low     src/b.go:5-9  A codebase finding\n" +
+		"Codebase findings, ignored by you:\n" +
+		"  F-000000000004  high    src/b.go:12-12  Another codebase finding\n" +
+		"                  ignored 2026-11-13 at high: codebase fixture\n"
+	if code, stdout, stderr := runFindingsCommand(t, checkout); code != 0 || stdout != both || stderr != "" {
+		t.Fatalf("both kinds: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	code, stdout, _ := runStateCommand(t, checkout)
+	for _, want := range []string{"\nTracked findings: 1 open, 1 ignored, 0 gone, 0 not reported, 0 no longer found (2 in all)\n", "\nCodebase findings: 1 open, 1 ignored, 0 gone, 0 not reported, 0 no longer found (2 in all)\n"} {
+		if code != 0 || !strings.Contains(stdout, want) {
+			t.Fatalf("yu state lacks %q: exit=%d\n%s", want, code, stdout)
+		}
+	}
+	if err := fileauthority.ReplaceProtectedFile(t.Context(), filepath.Join(folder, codebaseFindingsFileName), []byte("{"), findingtrack.MaxBytes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runFindingsCommand(t, checkout); code != 1 || stdout != change || !strings.Contains(stderr, initDisplayPath(filepath.Join(folder, codebaseFindingsFileName))+" cannot be read") {
+		t.Fatalf("an unreadable codebase file: exit=%d\n%s%s", code, stdout, stderr)
+	}
+}
+
+// A key is looked up in both files and only the file that holds it is
+// written. A key of both kinds needs --kind, which then changes that kind's
+// finding alone.
+func TestFindingsIgnoresAndReopensEitherKind(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetup(t, checkout)
+	fakeBriefMasker(t)
+	folder := reviewStateFolderFor(t, checkout)
+	writeTrackedFile(t, folder, findingsFileName, []findingtrack.Tracked{trackedFixture("F-000000000001", "high", "a.go", 1, 2, "A change finding")})
+	writeTrackedFile(t, folder, codebaseFindingsFileName, []findingtrack.Tracked{
+		trackedFixture("F-000000000001", "high", "src/b.go", 5, 9, "A codebase finding with the same key"),
+		trackedFixture("F-000000000003", "medium", "src/b.go", 12, 12, "A codebase finding"),
+	})
+	change, codebase := stateFileBytes(t, folder, findingsFileName), stateFileBytes(t, folder, codebaseFindingsFileName)
+	unchanged := func(step, file string, want []byte) {
+		t.Helper()
+		if !bytes.Equal(stateFileBytes(t, folder, file), want) {
+			t.Fatalf("%s changed %s", step, file)
+		}
+	}
+
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "ignore", "F-000000000003", "--reason", "fixture"); code != 0 || !strings.Contains(stdout, "Ignored F-000000000003") {
+		t.Fatalf("ignore a codebase finding: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	unchanged("ignoring a codebase finding", findingsFileName, change)
+	if state := stateInFile(t, folder, codebaseFindingsFileName, "F-000000000003"); state != findingtrack.StateIgnored {
+		t.Fatalf("the codebase finding is %s", state)
+	}
+	codebase = stateFileBytes(t, folder, codebaseFindingsFileName)
+
+	for _, args := range [][]string{{"ignore", "F-000000000001", "--reason", "fixture"}, {"reopen", "F-000000000001"}} {
+		if code, _, stderr := runFindingsCommand(t, checkout, args...); code != 2 || !strings.Contains(stderr, "F-000000000001 is the key of a change review's finding and of a codebase review's finding. Say which one with --kind change or --kind codebase.") {
+			t.Fatalf("%q of both kinds: exit=%d\n%s", args, code, stderr)
+		}
+		unchanged("a key of both kinds", findingsFileName, change)
+		unchanged("a key of both kinds", codebaseFindingsFileName, codebase)
+	}
+	if code, _, stderr := runFindingsCommand(t, checkout, "ignore", "F-0000000000ff", "--reason", "fixture"); code != 2 || !strings.Contains(stderr, "no tracked finding of this repository has the key F-0000000000ff.") {
+		t.Fatalf("a key of neither kind: exit=%d\n%s", code, stderr)
+	}
+	if code, _, stderr := runFindingsCommand(t, checkout, "ignore", "F-000000000003", "--reason", "fixture", "--kind", "change"); code != 2 || !strings.Contains(stderr, "no tracked finding of this repository has the key F-000000000003.") {
+		t.Fatalf("a codebase key given as a change one: exit=%d\n%s", code, stderr)
+	}
+
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "ignore", "--kind", "codebase", "F-000000000001", "--reason", "fixture"); code != 0 || !strings.Contains(stdout, "Ignored F-000000000001") {
+		t.Fatalf("ignore --kind codebase: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	unchanged("ignore --kind codebase", findingsFileName, change)
+	if state := stateInFile(t, folder, codebaseFindingsFileName, "F-000000000001"); state != findingtrack.StateIgnored {
+		t.Fatalf("the codebase finding is %s", state)
+	}
+	if code, _, stderr := runFindingsCommand(t, checkout, "reopen", "F-000000000001", "--kind", "change"); code != 2 || !strings.Contains(stderr, "F-000000000001 is not ignored") {
+		t.Fatalf("reopen --kind change: exit=%d\n%s", code, stderr)
+	}
+	codebase = stateFileBytes(t, folder, codebaseFindingsFileName)
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "ignore", "F-000000000001", "--kind", "change", "--reason", "fixture"); code != 0 || !strings.Contains(stdout, "Ignored F-000000000001") {
+		t.Fatalf("ignore --kind change: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	unchanged("ignore --kind change", codebaseFindingsFileName, codebase)
+	if state := stateInFile(t, folder, findingsFileName, "F-000000000001"); state != findingtrack.StateIgnored {
+		t.Fatalf("the change finding is %s", state)
+	}
+	change = stateFileBytes(t, folder, findingsFileName)
+	if code, stdout, stderr := runFindingsCommand(t, checkout, "reopen", "F-000000000001", "--kind", "codebase"); code != 0 || !strings.Contains(stdout, "Reopened F-000000000001") {
+		t.Fatalf("reopen --kind codebase: exit=%d\n%s%s", code, stdout, stderr)
+	}
+	unchanged("reopen --kind codebase", findingsFileName, change)
+	if state := stateInFile(t, folder, codebaseFindingsFileName, "F-000000000001"); state != findingtrack.StateOpen {
+		t.Fatalf("the reopened codebase finding is %s", state)
 	}
 }
