@@ -186,7 +186,11 @@ func (j *FileRunJournal) inspectStartupInventory(ctx context.Context, historical
 		}
 		total += size
 	}
-	return walkInventoryPlans(ctx, historical, plans, streams, readPlanFromJournal(j), streamFromJournal(j))
+	factLimit := 0
+	if historical {
+		factLimit = j.historicalFactCap()
+	}
+	return walkInventoryPlans(ctx, factLimit, plans, streams, readPlanFromJournal(j), streamFromJournal(j))
 }
 
 func readPlanFromJournal(j *FileRunJournal) func(string) (ReviewRunPlan, error) {
@@ -197,11 +201,11 @@ func streamFromJournal(j *FileRunJournal) func(ReviewRunPlan) ([]RunEvent, error
 }
 
 // walkInventoryPlans walks every scope in sorted order without collecting receipts.
-func walkInventoryPlans(ctx context.Context, historical bool, plans, streams map[string]struct{}, readPlan func(string) (ReviewRunPlan, error), loadStream func(ReviewRunPlan) ([]RunEvent, error)) (startupInventoryWalkResult, error) {
-	return walkInventoryPlansWithReceipts(ctx, historical, false, plans, streams, readPlan, loadStream)
+func walkInventoryPlans(ctx context.Context, factLimit int, plans, streams map[string]struct{}, readPlan func(string) (ReviewRunPlan, error), loadStream func(ReviewRunPlan) ([]RunEvent, error)) (startupInventoryWalkResult, error) {
+	return walkInventoryPlansWithReceipts(ctx, factLimit, false, plans, streams, readPlan, loadStream)
 }
 
-func walkInventoryPlansWithReceipts(ctx context.Context, historical, collectReceipts bool, plans, streams map[string]struct{}, readPlan func(string) (ReviewRunPlan, error), loadStream func(ReviewRunPlan) ([]RunEvent, error)) (startupInventoryWalkResult, error) {
+func walkInventoryPlansWithReceipts(ctx context.Context, factLimit int, collectReceipts bool, plans, streams map[string]struct{}, readPlan func(string) (ReviewRunPlan, error), loadStream func(ReviewRunPlan) ([]RunEvent, error)) (startupInventoryWalkResult, error) {
 	zero := startupInventoryWalkResult{}
 	for base := range streams {
 		if _, ok := plans[base]; !ok {
@@ -264,8 +268,8 @@ func walkInventoryPlansWithReceipts(ctx context.Context, historical, collectRece
 				hasPacket = true
 			}
 		}
-		if historical && !zero.overflow {
-			streamFacts, overflow, err := historicalFactsForStream(plan, events, state, maxStartupHistoricalPacketFacts-len(zero.facts))
+		if factLimit > 0 && !zero.overflow {
+			streamFacts, overflow, err := historicalFactsForStream(plan, events, state, factLimit-len(zero.facts))
 			if err != nil {
 				return startupInventoryWalkResult{}, err
 			}
@@ -336,4 +340,11 @@ func inventoryDigest(value string) bool {
 		}
 	}
 	return true
+}
+
+func (j *FileRunJournal) historicalFactCap() int {
+	if j.historicalFactLimit > 0 {
+		return j.historicalFactLimit
+	}
+	return maxStartupHistoricalPacketFacts
 }
