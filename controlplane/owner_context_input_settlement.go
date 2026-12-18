@@ -515,7 +515,7 @@ func sameOwnerInputPreparationMarker(path string, a, b os.FileInfo) bool {
 }
 
 func readOwnerInputPreparationMarker(path string) ([]byte, os.FileInfo, error) {
-	before, err := os.Lstat(path)
+	before, err := fileauthority.Lstat(path)
 	if err != nil || !ownerInputPreparationMarkerInfo(path, before) {
 		return nil, nil, errors.Join(ErrScopeIntentUnresolved, err)
 	}
@@ -531,7 +531,7 @@ func readOwnerInputPreparationMarker(path string) ([]byte, os.FileInfo, error) {
 	encoded, readErr := io.ReadAll(io.LimitReader(file, 1025))
 	post, statErr := file.Stat()
 	closeErr := file.Close()
-	after, lstatErr := os.Lstat(path)
+	after, lstatErr := fileauthority.Lstat(path)
 	if int64(len(encoded)) != before.Size() || readErr != nil || statErr != nil || closeErr != nil || lstatErr != nil ||
 		!sameOwnerInputPreparationMarker(path, before, post) || !sameOwnerInputPreparationMarker(path, before, after) {
 		return nil, nil, errors.Join(ErrScopeIntentUnresolved, readErr, statErr, closeErr, lstatErr)

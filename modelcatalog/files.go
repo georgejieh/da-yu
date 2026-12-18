@@ -79,7 +79,7 @@ func readProtected(path string, allowAbsent bool) ([]byte, error) {
 		data, readErr := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
 		after, afterErr := file.Stat()
 		closeErr := file.Close()
-		again, pathErr := os.Lstat(path)
+		again, pathErr := fileauthority.Lstat(path)
 		if readErr != nil || afterErr != nil || closeErr != nil || pathErr != nil || len(data) > maxFileBytes || !stableInfo(before, after) || !stableInfo(before, again) || pin.Recheck() != nil {
 			return nil, ErrProtected
 		}
@@ -151,7 +151,7 @@ func writeAtomic(ctx context.Context, path string, data []byte, expected string,
 		if pin.Recheck() != nil || checkLockPath(absolute+".lock", false) != nil {
 			return ErrProtected
 		}
-		info, err := os.Lstat(absolute + ".lock")
+		info, err := fileauthority.Lstat(absolute + ".lock")
 		if err != nil || !lock.SameFile(info) {
 			return ErrProtected
 		}
@@ -193,7 +193,7 @@ func writeAtomic(ctx context.Context, path string, data []byte, expected string,
 	if err = temp.Close(); err != nil {
 		return ErrPersistence
 	}
-	staged, err := os.Lstat(temporary)
+	staged, err := fileauthority.Lstat(temporary)
 	if err != nil || !os.SameFile(opened, staged) || !fileauthority.PrivateFile(temporary, staged) {
 		return ErrProtected
 	}

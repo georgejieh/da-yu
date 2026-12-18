@@ -283,7 +283,7 @@ func (j *FileRunJournal) rootedJournalValid(opened *os.Root) error {
 	if e != nil {
 		return fmt.Errorf("%w: %v", ErrRunJournalPersistence, e)
 	}
-	leaf, e := os.Lstat(j.root)
+	leaf, e := fileauthority.Lstat(j.root)
 	if e != nil {
 		return fmt.Errorf("%w: %v", ErrRunJournalPersistence, e)
 	}
