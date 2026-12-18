@@ -418,6 +418,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- When a file sits where a parent of the setup folder should be, `yu init` and the web setup name
+  that file and say it is not a folder. Before, Windows said to make the parent folder writable,
+  and Linux named the setup folder itself.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.

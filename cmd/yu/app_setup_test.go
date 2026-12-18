@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -921,11 +920,7 @@ func TestWebSetupSaveRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	page.do("save", nil)
-	refusal := "is not a folder. Move it away and check again"
-	if runtime.GOOS == "windows" {
-		refusal = "Make its parent folder writable and save again"
-	}
-	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, refusal) {
+	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, ".local exists but is not a folder. Move it away and check again") {
 		t.Fatalf("state %+v", page.state)
 	}
 	if err := os.Remove(blocked); err != nil {
