@@ -1106,7 +1106,9 @@ func (s modelReviewSetWire) onlyIgnored() bool {
 // finding identity to your reason and keys to its tracked key. A finding
 // without a key or a valid reason stays reported. When no finding that is
 // not ignored blocks and the checks found no regression, a blocked set with
-// findings becomes inconclusive.
+// findings becomes inconclusive, and a set that did not finish goes back to
+// what its status gives: an error after a failure, blocked after a refusal,
+// inconclusive otherwise.
 func (s *modelReviewSetWire) ignore(keys, reasons map[string]string) {
 	list := localreview.IgnoredFindings{Findings: []localreview.IgnoredFinding{}}
 	blocking := false
@@ -1133,8 +1135,17 @@ func (s *modelReviewSetWire) ignore(keys, reasons map[string]string) {
 		walkthrough.Risk = walkthrough.Risk.ForReported(reported)
 		s.Walkthrough = &walkthrough
 	}
-	if s.Status == "findings" && s.CI == "blocked" && s.CheckRegressions == nil && !localreview.CustomChecksFailed(s.CustomChecks) && !blocking {
+	switch {
+	case s.CI != "blocked" || s.CheckRegressions != nil || localreview.CustomChecksFailed(s.CustomChecks):
+	case s.Status == "findings":
+		if !blocking {
+			s.CI = "inconclusive"
+		}
+	case s.Status != "refused" && !hasErrorSeverityFinding(s.Findings):
 		s.CI = "inconclusive"
+		if s.Status == "failed" {
+			s.CI = "error"
+		}
 	}
 }
 
