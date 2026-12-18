@@ -20,6 +20,15 @@ import (
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
 )
 
+// v18PacketPayloadAtV19 and v18ZeroHitPacketPayloadAtV19 are the SHA-256
+// digests of the packet payloads of the version 18 fixtures with
+// schema_version set to 19: generation context version 19 adds the codebase
+// review and leaves a change review's packet bytes as they were.
+const (
+	v18PacketPayloadAtV19        = "bfcffc0dae200bed4307e063462c510ffc8a68038c023585d108800625b10333"
+	v18ZeroHitPacketPayloadAtV19 = "8ff5ed8046dfaedb5a11038c5c47b0e2165fb7aa75cd24c95554b58c6c4ab295"
+)
+
 func TestOldCodePacketCandidateGoldenWithIndexedMemory(t *testing.T) {
 	authority, request, coordinator, store, _, closeFixture, journal := newPacketWriterFixtureVariant(t, false, false, false, false, false, true, false)
 	defer closeFixture()
@@ -155,17 +164,20 @@ func TestOldCodePacketCandidateGoldenWithIndexedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if candidate.Artifact().PayloadDigest() != v18PacketPayloadAtV19 {
+		t.Fatal("the change review packet differs from version 18 in more than schema_version")
+	}
 	// The fixtures are rewritten only from this producer's own output.
 	if *updateIndexGolden {
-		if os.WriteFile("testdata/v18_packet_candidate_envelope.json", encoded, 0o644) != nil || os.WriteFile("testdata/v18_packet_candidate_descriptor.json", append(descriptor, '\n'), 0o644) != nil {
+		if os.WriteFile("testdata/v19_packet_candidate_envelope.json", encoded, 0o644) != nil || os.WriteFile("testdata/v19_packet_candidate_descriptor.json", append(descriptor, '\n'), 0o644) != nil {
 			t.Fatal("could not rewrite the packet candidate fixtures")
 		}
 	}
-	golden, err := os.ReadFile("testdata/v18_packet_candidate_envelope.json")
+	golden, err := os.ReadFile("testdata/v19_packet_candidate_envelope.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedDescriptor, err := os.ReadFile("testdata/v18_packet_candidate_descriptor.json")
+	expectedDescriptor, err := os.ReadFile("testdata/v19_packet_candidate_descriptor.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +258,7 @@ func TestOldCodePacketCandidateGoldenWithZeroHitMemory(t *testing.T) {
 	if err := json.Unmarshal(value.Payload(), &packet); err != nil {
 		t.Fatal(err)
 	}
-	if packet.SchemaVersion != 18 || len(packet.Memory.Items) != 0 || bytes.Contains(value.Payload(), []byte("<redacted>")) {
+	if packet.SchemaVersion != 19 || len(packet.Memory.Items) != 0 || bytes.Contains(value.Payload(), []byte("<redacted>")) {
 		t.Fatal("wrong v16 or memory/redaction branch")
 	}
 	for _, retrieval := range packet.AdditionalMemory {
@@ -350,7 +362,10 @@ func TestOldCodePacketCandidateGoldenWithZeroHitMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, actual := range map[string][]byte{"testdata/v18_packet_candidate_zero_hit_envelope.json": encoded, "testdata/v18_packet_candidate_zero_hit_descriptor.json": append(descriptor, '\n')} {
+	if value.PayloadDigest() != v18ZeroHitPacketPayloadAtV19 {
+		t.Fatal("the change review packet differs from version 18 in more than schema_version")
+	}
+	for path, actual := range map[string][]byte{"testdata/v19_packet_candidate_zero_hit_envelope.json": encoded, "testdata/v19_packet_candidate_zero_hit_descriptor.json": append(descriptor, '\n')} {
 		// The fixtures are rewritten only from this producer's own output.
 		if *updateIndexGolden && os.WriteFile(path, actual, 0o644) != nil {
 			t.Fatalf("could not rewrite %s", path)

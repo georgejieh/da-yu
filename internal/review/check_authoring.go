@@ -261,7 +261,7 @@ func validCheckAuthoringWire(wire checkAuthoringContextWire, reviewScopeIdentity
 	}
 	sources := make(map[string]bool, len(wire.Sources))
 	for _, source := range wire.Sources {
-		if sources[source.SourceID] || !validContextStageToken(source.Stage) || !validContextTaintToken(source.Taint) {
+		if sources[source.SourceID] || !validContextStageToken(source.Stage) || source.Stage == ContextStageReviewTarget.String() || !validContextTaintToken(source.Taint) {
 			return false
 		}
 		sources[source.SourceID] = true
@@ -290,10 +290,11 @@ type CheckAuthoringRequestContext struct {
 // order: at most MaxAuthoredChecks findings, which the caller chose. A named
 // finding whose language has no framework in frameworks, the test frameworks
 // whose checks ran on head, is returned as unwritten. It fails when an
-// identity names no verified finding of findings, or names one twice.
+// identity names no verified finding of findings, or names one twice, and
+// for a codebase review, which has no check authoring.
 func CheckAuthoringRequests(verification VerificationRequestContext, findings VerifiedFindingSet, frameworks, identities []string) ([]CheckAuthoringRequestContext, []UnwrittenCheck, error) {
 	offered, err := CheckFrameworks(frameworks)
-	if err != nil || len(identities) == 0 || len(identities) > MaxAuthoredChecks || verification.Validate() != nil || verification.discussed || findings.Validate() != nil {
+	if err != nil || len(identities) == 0 || len(identities) > MaxAuthoredChecks || verification.Validate() != nil || verification.discussed || verification.target || findings.Validate() != nil {
 		return nil, nil, ErrInvalidCheckAuthoring
 	}
 	wire, err := decodeVerificationContextWire(verification.Payload())

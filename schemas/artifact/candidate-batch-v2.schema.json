@@ -52,6 +52,12 @@
       "minimum": 1,
       "maximum": 16
     },
+    "outside_target_anchor_omitted": {
+      "description": "Proposals of a codebase review dropped at admission because their source_range named a source other than a review_target source. Absent when zero.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
     "findings": {
       "type": "array",
       "maxItems": 16,

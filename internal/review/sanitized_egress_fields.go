@@ -30,11 +30,15 @@ import (
 // and import, and feature path and name is repository text, scanned as
 // codebase_text; its IDs, commit ID, levels, languages, counts, rules,
 // kinds, feature changes, frameworks, methods, flags, reasons and lines are
-// host-derived. Each path_instructions glob and text is repository text,
-// scanned as path_instruction_text; path_instructions_not_listed is a
-// host-derived count. Each learnings item text is the user's own text,
-// scanned as learning_text; its authority, IDs, risk flags and not_listed
-// count are host-derived. A discussion's message and each
+// host-derived. Each review_target module root, owner name, package, file
+// path, feature path and name, and breach path and import is repository
+// text, scanned as codebase_text; its authority, text taint, unit ID, commit
+// ID, module ID and level, lines, parts, counts, rules, kinds, frameworks,
+// methods and flags are host-derived. Each path_instructions glob and text
+// is repository text, scanned as path_instruction_text;
+// path_instructions_not_listed is a host-derived count. Each learnings item
+// text is the user's own text, scanned as learning_text; its authority, IDs,
+// risk flags and not_listed count are host-derived. A discussion's message and each
 // earlier message and answer are scanned as discussion_text; its authority,
 // request, verdicts, risk flags and count are host-derived. A check
 // authoring request's sources are scanned as the context's sources are, and
@@ -49,8 +53,8 @@ import (
 // overlaps. Every other request's sources are scanned the same way with the
 // files they are read from (see SanitizationFiles).
 const (
-	generationSanitizableWireShapeIdentity     = "d78a1ffe3157a8b4ca8be13a19a7344be59c5f30223cd36b1d879204ebd1379a"
-	verificationSanitizableWireShapeIdentity   = "79e3d22ac9712d2a5439e1852d50d4b78bcdf7dde60f9d63799f75c1736c797b"
+	generationSanitizableWireShapeIdentity     = "955ea40041cf76d03f795ced79acc0de9195c75ae83ea5c3c0067181f9a29f64"
+	verificationSanitizableWireShapeIdentity   = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
 	checkAuthoringSanitizableWireShapeIdentity = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
 	customChecksSanitizableWireShapeIdentity   = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
 )
@@ -143,7 +147,7 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 		// projection unchanged. That exemption holds only for a block that
 		// re-derives exactly from the embedded catalog, so any other block is
 		// refused before egress.
-		if err != nil || wire.Contract != header.Contract || wire.SchemaVersion != header.SchemaVersion || wire.Task != ContextTaskCandidateGeneration.String() || !validGenerationContextSpecialist(wire) {
+		if err != nil || wire.Contract != header.Contract || wire.SchemaVersion != header.SchemaVersion || !validGenerationContract(wire) || !validGenerationContextSpecialist(wire) {
 			return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
 		}
 		document := sanitizedRequestDocument{generation: &wire}
@@ -153,6 +157,7 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 		document.fields = appendLearningFieldReferences(document.fields, wire.Learnings)
 		document.fields = appendCheckRunsFieldReferences(document.fields, wire.CheckRuns)
 		document.fields = appendCodebaseFieldReferences(document.fields, wire.Codebase)
+		document.fields = appendReviewTargetFieldReferences(document.fields, wire.ReviewTarget)
 		return document, nil
 	case "da-yu/verification-context-packet":
 		if checkAuthoringPayload(request.Payload()) {
@@ -217,6 +222,7 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 		document.fields = appendPathInstructionFieldReferences(document.fields, wire.PathInstructions)
 		document.fields = appendCheckRunsFieldReferences(document.fields, wire.CheckRuns)
 		document.fields = appendCodebaseFieldReferences(document.fields, wire.Codebase)
+		document.fields = appendReviewTargetFieldReferences(document.fields, wire.ReviewTarget)
 		for index := range wire.Candidates {
 			candidate := &wire.Candidates[index]
 			document.fields = append(document.fields,
