@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
 
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/runtimeconfig"
@@ -48,7 +47,7 @@ func observeRecoveryAssets(ctx context.Context, assets []localRecoveryAsset) ([]
 		size, readErr := io.Copy(hash, io.LimitReader(file, before.Size()+1))
 		after, statErr := file.Stat()
 		closeErr := file.Close()
-		linked, linkErr := os.Lstat(asset.Path)
+		linked, linkErr := fileauthority.Lstat(asset.Path)
 		if readErr != nil || statErr != nil || closeErr != nil || linkErr != nil {
 			return nil, errors.Join(readErr, statErr, closeErr, linkErr)
 		}

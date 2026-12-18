@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/runtimecatalog"
@@ -318,7 +319,7 @@ func readProtectedConfigurationOnce(path string, limit int) ([]byte, runtimePoli
 	chain := []pinned{}
 	current := path
 	for {
-		info, err := os.Lstat(current)
+		info, err := fileauthority.Lstat(current)
 		if err != nil {
 			return nil, runtimePolicyLoadUnavailable
 		}
@@ -362,7 +363,7 @@ func readProtectedConfigurationOnce(path string, limit int) ([]byte, runtimePoli
 		return nil, runtimePolicyLoadBlocked
 	}
 	for i, value := range chain {
-		again, err := os.Lstat(value.path)
+		again, err := fileauthority.Lstat(value.path)
 		if err != nil || !os.SameFile(again, value.info) {
 			return nil, runtimePolicyLoadBlocked
 		}

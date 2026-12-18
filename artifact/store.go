@@ -157,7 +157,7 @@ func OpenPendingFileStore(root string) (*PendingFileStore, error) {
 	if err := os.Chmod(absolute, 0o700); err != nil {
 		return nil, ErrStorePersistence
 	}
-	information, err := os.Lstat(absolute)
+	information, err := fileauthority.Lstat(absolute)
 	if err != nil || !fileauthority.PrivateDirectory(absolute, information) {
 		return nil, ErrInvalidStoreRoot
 	}
@@ -252,7 +252,7 @@ func (p *PendingFileStore) WithOwnedRoot(use func(*os.Root) error) (err error) {
 }
 
 func validatePendingRootLeaf(path string, captured os.FileInfo) error {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil || captured == nil || !fileauthority.ExactPrivateDirectory(path, info) || !os.SameFile(info, captured) {
 		return errors.Join(ErrInvalidStoreRoot, err)
 	}
@@ -429,14 +429,14 @@ func (s *FileStore) ensureOpen() error {
 	if s.closed || s.lock == nil {
 		return ErrStoreClosed
 	}
-	information, err := os.Lstat(s.root)
+	information, err := fileauthority.Lstat(s.root)
 	if err != nil || !fileauthority.PrivateDirectory(s.root, information) || !os.SameFile(information, s.rootInfo) {
 		return ErrInvalidStoreRoot
 	}
 	return nil
 }
 func (s *FileStore) load(filePath string, scope audit.ReviewScope, identity string) (Artifact, bool, error) {
-	information, err := os.Lstat(filePath)
+	information, err := fileauthority.Lstat(filePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return Artifact{}, false, nil
 	}

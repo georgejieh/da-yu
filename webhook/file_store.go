@@ -72,7 +72,7 @@ func NewFileStore(root string) (*FileStore, error) {
 	if err := os.Chmod(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("%w: protect root", ErrInboxStorePersistence)
 	}
-	information, err := os.Lstat(absolute)
+	information, err := fileauthority.Lstat(absolute)
 	if err != nil || !fileauthority.PrivateDirectory(absolute, information) {
 		return nil, ErrInvalidInboxStoreRoot
 	}
@@ -300,11 +300,11 @@ func (s *FileStore) ensureOpen() error {
 	if s.closed || s.lockFile == nil {
 		return ErrInboxStoreClosed
 	}
-	information, err := os.Lstat(s.root)
+	information, err := fileauthority.Lstat(s.root)
 	if err != nil || !fileauthority.PrivateDirectory(s.root, information) || !os.SameFile(information, s.rootInfo) {
 		return ErrInvalidInboxStoreRoot
 	}
-	lockInformation, err := os.Lstat(s.lockPath)
+	lockInformation, err := fileauthority.Lstat(s.lockPath)
 	if err != nil || !lockInformation.Mode().IsRegular() || !fileauthority.Unshared(s.lockPath, lockInformation) {
 		return ErrInboxStoreLocked
 	}
@@ -323,7 +323,7 @@ func (s *FileStore) loadExpected(path string, scope RepositoryScope, source Sour
 }
 
 func (s *FileStore) loadPath(path string) (StoredDelivery, bool, error) {
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return StoredDelivery{}, false, nil
 	}
