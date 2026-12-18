@@ -195,18 +195,17 @@ name, files `.da-yu/ignore` removes, and files a `paths.exclude` glob of the
 `.da-yu/ignore` is too large to read, or has more rules or needs more matching
 work than its bounds allow, nothing is planned or sent; it says which bound it
 passed and exits `2`. Left-out files and the rest of the repository can reach
-the finder only as context, and a
-candidate it locates outside its unit is dropped and counted.
-`--max-units N` plans at most `N` units, 200 by default; files past them are
-left out and counted.
+the finder only as context, and a candidate it locates outside its unit is
+dropped and counted. `--max-units N` plans at most `N` units, 200 by
+default; files past them are left out and counted.
 
 It uses the setup's routes, with no new setup, and reads the review config
 at `HEAD` on the default branch, and on another branch at its merge base
-with the default branch, so a branch does not steer its own review. It names that commit when it is not `HEAD`. A setup
-whose review runs as an investigation or with retained memory is refused. It
-cannot be combined with `--branch`, `--since-last`, `--last-commit`,
-`--base`, `--head`, `--uncommitted`, `--staged`, `--checks`,
-`--model-checks` or `--issue`. A review config that lists custom `checks`
+with the default branch, so a branch does not steer its own review. It names
+that commit when it is not `HEAD`. A setup whose review runs as an
+investigation or with retained memory is refused. It cannot be combined with
+`--branch`, `--since-last`, `--last-commit`, `--base`, `--head`,
+`--uncommitted`, `--staged`, `--checks`, `--model-checks` or `--issue`. A review config that lists custom `checks`
 stops it before anything is sent; `--ignore-config` runs it without them.
 
 Before anything is sent, it prints an estimate on standard error. For
@@ -230,19 +229,19 @@ sign-in route and a ChatGPT plan cost nothing; when every request goes to one
 of them, there is no cost cap unless `--max-cost` gives one.
 
 In a terminal it always asks; the default is no, and no sends nothing.
-`--max-cost` takes US dollars with at most two decimals. With it, a run is not started when what it may cost,
-its requests at their reservation, could pass that amount with what was spent.
-Without it, no new run starts once spending passes 1.5 times the expected
+`--max-cost` takes US dollars with at most two decimals. With it, a run is
+not started when what it may cost, its requests at their reservation, could
+pass that amount with what was spent. Without it, no new run starts once spending passes 1.5 times the expected
 cost, and runs already started can add at most the reservation of the
 largest run. An answer sent again after one that was not usable is checked
 against the cap the same way. When the first run does not fit, nothing is
 sent and it exits `2`, naming the smallest `--max-cost` that lets it start.
 When a later run does not fit, the review stops there, says
 `Stopped at the cost cap after N of M units ($X spent).`, names the
-`--max-cost` to continue with, and reports what it reviewed. Without a terminal,
-or with `--stop-on-stdin-close`, a review that costs money prints the
-estimate and stops with exit `2` unless `--max-cost` is given; one that costs
-nothing starts.
+`--max-cost` to continue with, and reports what it reviewed. Without a
+terminal, or with `--stop-on-stdin-close`, a review that costs money prints
+the estimate and stops with exit `2` unless `--max-cost` is given; one that
+costs nothing starts.
 
 A [spending limit](#yu-usage) on the API key is strict here: a run is not
 started when the spend recorded for the key plus what the run may cost could
@@ -294,7 +293,7 @@ See [codebase findings](review-state.md#codebase-findings).
 `yu findings` lists codebase findings after a change review's, and
 `yu findings ignore KEY --reason TEXT` ignores one by its key. A later
 codebase review treats a finding you ignored as a change review does: it
-lists it apart under "Ignored by you", never blocks on it, marks it in JSON
+lists it apart under "Ignored by you", does not block on it, marks it in JSON
 under `ignored_findings` and with `ignored` and `ignore_reason`, gives it a
 SARIF suppression, and leaves it out of the brief. See
 [ignoring a finding](review-state.md#ignoring-a-finding).
@@ -307,9 +306,9 @@ results and counts the rest in a notification. `--format brief` prints a
 [brief](brief.md) for a coding agent.
 
 Every codebase review that got past `Start?`, also one that stopped early,
-is kept in the review history as one record of kind `codebase`, with its head and no base. A record
-that would pass 4 MiB keeps the top-ranked findings and counts the rest. `yu
-brief` prints it, and the terminal app and web UI list it as a codebase
+is kept in the review history as one record of kind `codebase`, with its
+head and no base. A record that would pass 4 MiB keeps the top-ranked
+findings and counts the rest. `yu brief` prints it, and the terminal app and web UI list it as a codebase
 review. It is never your last review of a branch: `--since-last` and the
 automatic choice of a review ignore it, and so does `yu discuss` without
 `--review`.
