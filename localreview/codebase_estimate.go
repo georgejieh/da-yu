@@ -41,9 +41,10 @@ type CodebaseEstimate struct {
 // Expected counts half of that context room as filled; a checker request
 // carries the same plus review.ExpectedCandidates candidates. The most a
 // request carries is the most the gateway's context ceiling lets any of its
-// routes take, at the route's own ratio, and expected is never more. Generation may take any route of
-// the inventory; verification the policy's verification route when it names
-// one.
+// routes take, at the route's own ratio, and expected is never more.
+// Generation takes the route the policy pins, or any route of the inventory
+// when it pins none; verification the policy's verification route when it
+// names one.
 func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist, inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) (CodebaseEstimate, error) {
 	if tokens == nil {
 		tokens = gateway.NewTokenEstimator()
@@ -85,8 +86,8 @@ type EstimatedRoutes struct {
 	Least, Most uint64
 }
 
-// EstimateFinderRoutes returns the routes a finder request may take: any
-// route of the inventory.
+// EstimateFinderRoutes returns the routes a finder request may take: the
+// route the policy pins, or any route of the inventory when it pins none.
 func EstimateFinderRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) EstimatedRoutes {
 	if tokens == nil {
 		tokens = gateway.NewTokenEstimator()
@@ -95,9 +96,9 @@ func EstimateFinderRoutes(inventory runtimeconfig.RouteInventory, policy runtime
 	return finder
 }
 
-// estimateRoutes returns the routes of a finder request, any route of the
-// inventory, and of a checker request, the policy's verification route when
-// it names one.
+// estimateRoutes returns the routes of a finder request, the route the
+// policy pins or else any route of the inventory, and of a checker request,
+// the policy's verification route when it names one.
 func estimateRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) (finder, checker EstimatedRoutes) {
 	declared := policy.Budget()
 	keyed := map[string]bool{}
@@ -111,6 +112,7 @@ func estimateRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig
 		routes.Routes, routes.Most = append(routes.Routes, route), max(routes.Most, bytes)
 	}
 	verifier := policy.VerificationRouteRecordIdentity()
+	pin, pinned := policy.Ranking().PinnedRoute()
 	for _, candidate := range inventory.Candidates() {
 		record := candidate.ResolvedRecord().RouteRegistryRecord()
 		declaration := record.RouteCandidateDeclaration()
@@ -119,7 +121,9 @@ func estimateRoutes(inventory runtimeconfig.RouteInventory, policy runtimeconfig
 		ratio := tokens.Ratio(reference)
 		route := spending.RequestRoute{Pricing: declaration.RoutePricing(), Ratio: ratio, Free: !spending.ChargesKey(reference.Zone(), keyed[reference.AdapterID()])}
 		most := ratio.BytesFor(uint64(gateway.ContextCeiling(capability.ModelCapabilities().MaxContextTokens(), declared.MaxOutputTokens())))
-		add(&finder, route, most)
+		if !pinned || reference == pin {
+			add(&finder, route, most)
+		}
 		if verifier == "" || record.Identity() == verifier {
 			add(&checker, route, most)
 		}
