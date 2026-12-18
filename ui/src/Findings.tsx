@@ -29,6 +29,7 @@ import {
   origin,
   plural,
   proofBase,
+  reviewedCommits,
   severityName,
   shortCommit,
 } from "./format";
@@ -657,9 +658,7 @@ export function Findings({
             {heading1}
           </h1>
           <p className="muted findings-meta" data-align="findings">
-            <span className="mono-small">
-              {shortCommit(review.base)} → {shortCommit(review.head)}
-            </span>
+            <span className="mono-small">{reviewedCommits(review)}</span>
             {meta.length > 0 && <span> · {meta.join(" · ")}</span>}
           </p>
         </div>

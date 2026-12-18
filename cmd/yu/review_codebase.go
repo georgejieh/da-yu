@@ -15,6 +15,7 @@ import (
 
 	"github.com/georgejieh/da-yu/agentprofile"
 	"github.com/georgejieh/da-yu/codebaseplan"
+	"github.com/georgejieh/da-yu/diagnostics"
 	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -73,10 +74,6 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 		fmt.Fprintln(stderr, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue.")
 		return 2, true
 	}
-	if options.format == "sarif" || options.format == "brief" {
-		fmt.Fprintf(stderr, "yu review: --codebase writes text, json or markdown; --format %s cannot show its findings yet.\n", options.format)
-		return 2, true
-	}
 	return 0, false
 }
 
@@ -84,8 +81,9 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 // HEAD, under DIR when given, reviewed as existing code unit by unit. It
 // builds the index of HEAD, plans the units with it, prints the estimate and
 // starts only with consent (startConsent) and when the first run fits the
-// cost cap. It writes one report of every unit. The review is not kept in
-// the review history.
+// cost cap. It writes one report of every unit, or a brief of it. It keeps
+// the findings' keys and one record in the review history, also for a
+// review that stopped early (see review_codebase_keep.go).
 func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup, options latestReviewOptions, stdout, stderr io.Writer) int {
 	w.say("%s", w.style.paint(initToneHeading, "Da Yu · review the codebase"))
 	refuse := func(code int, text string) int {
@@ -121,6 +119,11 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if sayMissingReviewKeys(w, repo.setup) {
 		return 3
 	}
+	// A brief is written from the review in place of its report.
+	briefed := options.format == "brief"
+	if briefed {
+		options.format = "json"
+	}
 	command := latestReviewCommand(repo.template, "HEAD", "HEAD", options)
 	parsed, repository, _, _, err := parseLocalModelReview(command[3:])
 	if err != nil {
@@ -132,9 +135,6 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	}
 	if parsed.investigation != "" || parsed.retainedMemory != "" {
 		return refuse(2, "This setup's review runs as an investigation or with retained memory, which a codebase review does not support. Nothing was sent.")
-	}
-	if parsed.format == "sarif" {
-		return refuse(2, "This setup's review writes SARIF, which cannot show a codebase review's findings yet. Nothing was sent. Pass --format text, json or markdown.")
 	}
 	parsed.codebase = true
 	members, err := codebaseMembers(parsed)
@@ -218,7 +218,44 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 		fmt.Fprintln(stderr, partialCheckoutHint)
 	}
 	inputs.spending.finish()
-	return writeCodebaseReview(parsed.format, parsed.exitPolicy, parsed.renderOptions(), result, stdout, stderr)
+	render := parsed.renderOptions()
+	render.Keys = keepCodebaseReview(ctx, w, repo, repository, options, config.strictness, result)
+	if briefed {
+		kept := result.record()
+		kept.Note, kept.Branch = options.note, reviewedBranch(ctx, w.checkout, "HEAD")
+		if err := writeBrief(ctx, w.checkout, repo, *kept, options.strictness, 0, false, stdout, stderr); err != nil {
+			return commandFail(stderr, 1, "review", "the brief could not be written.")
+		}
+		return result.exitCode(parsed.exitPolicy)
+	}
+	return writeCodebaseReview(parsed.format, parsed.exitPolicy, render, result, stdout, stderr)
+}
+
+// keepCodebaseReview gives the findings of r their keys, keeps r in the
+// review history, cut to the record's size bound, then keeps the keys, and
+// returns them by finding identity. It says on w what it could not keep.
+func keepCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup, repository evidence.RepositoryIdentity, options latestReviewOptions, level diagnostics.Strictness, r *codebaseReview) map[string]string {
+	tracker := newCodebaseTracker(repository, w.checkout, repo.directory)
+	defer tracker.close()
+	tracker.assignCodebase(ctx, r)
+	kept := r.record()
+	kept.Note, kept.Branch, kept.Strictness = options.note, reviewedBranch(ctx, w.checkout, "HEAD"), keptStrictness(level)
+	fitCodebaseRecord(kept)
+	id, err := recordReviewHistory(ctx, repo.directory, kept)
+	switch {
+	case err != nil:
+		w.say("  %s The review could not be kept in this repository's review history (%v).", w.wait, err)
+	case kept.Codebase.FindingsNotKept > 0:
+		w.say("  %s The review history keeps the %d top-ranked of the review's %d findings; the rest do not fit a record.", w.wait, len(kept.Findings), len(kept.Findings)+kept.Codebase.FindingsNotKept)
+	}
+	if err := tracker.save(ctx, id); err != nil {
+		w.say("  %s The finding keys could not be kept for later codebase reviews (%v).", w.wait, err)
+	}
+	r.TrackedDropped = tracker.dropped
+	if line := tracker.unusableLine(); line != "" {
+		w.say("  %s %s", w.wait, line)
+	}
+	return tracker.keys
 }
 
 // codebaseUnstartedCode is the exit code of a review that could not start

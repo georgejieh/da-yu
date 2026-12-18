@@ -39,6 +39,7 @@ export function findReviews(
     matches(
       [
         review.branch ?? "",
+        review.review_kind === "codebase" ? "codebase" : "",
         review.base,
         review.head,
         recordedWhen(at),

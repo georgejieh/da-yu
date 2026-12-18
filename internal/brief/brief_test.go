@@ -488,3 +488,26 @@ func TestRenderLeavesOutFindingsNoLongerFound(t *testing.T) {
 		t.Fatalf("the brief lists a finding no longer found:\n%s", got)
 	}
 }
+
+// A codebase review has no base: the brief names the commit, and the folder
+// when it is not the top, reviewed as existing code, asks for a review of the
+// agent's uncommitted changes, and counts the findings its record left out.
+func TestRenderNamesACodebaseReview(t *testing.T) {
+	review := testReview(tokenFinding())
+	review.Base, review.Kind = "", reviewapp.KindCodebase
+	review.Codebase = &reviewapp.CodebaseScope{Path: "internal/api", FindingsNotKept: 2}
+	got := string(Render(t.Context(), review, testOptions()))
+	for _, want := range []string{
+		"Repository app, branch feature/login, commit 3f2a9c1, folder internal/api, reviewed as existing code.\n",
+		"- Afterwards, run `yu review --uncommitted --format brief` to confirm.\n",
+		"\n2 more findings of this review are not listed: the review history keeps only the findings that fit a record.\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the brief lacks %q:\n%s", want, got)
+		}
+	}
+	review.Codebase = &reviewapp.CodebaseScope{Path: "."}
+	if got := string(Render(t.Context(), review, testOptions())); !strings.Contains(got, ", commit 3f2a9c1 reviewed as existing code.\n") || strings.Contains(got, "not listed") {
+		t.Fatalf("a brief of the whole codebase:\n%s", got)
+	}
+}

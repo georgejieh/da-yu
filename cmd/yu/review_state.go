@@ -31,13 +31,17 @@ import (
 // that later reviews keep: each finding's title, claim, severity, category,
 // location and innermost declaration, as the review history keeps them,
 // never source, prompts, model replies or keys. branches.json beside it
-// keeps the last review of each branch (see review_since_last.go). One review
-// writes them at a time, under .lock. A store that cannot be used never stops
-// a review: the review gives its findings keys of its own and says so.
+// keeps the last review of each branch (see review_since_last.go).
+// codebase-findings.json tracks the findings of `yu review --codebase` the
+// same way, apart from a change review's: neither kind closes, carries or
+// pushes out the other's findings. One review writes them at a time, under
+// .lock. A store that cannot be used never stops a review: the review gives
+// its findings keys of its own and says so.
 
 const (
-	findingsFileName    = "findings.json"
-	reviewStateLockName = ".lock"
+	findingsFileName         = "findings.json"
+	codebaseFindingsFileName = "codebase-findings.json"
+	reviewStateLockName      = ".lock"
 	// maxTrackedTrees bounds the commit trees, the head's included, that one
 	// review reads to map tracked lines.
 	maxTrackedTrees = 4
@@ -82,6 +86,8 @@ func reviewStateDirectory(repository evidence.RepositoryIdentity, checkout strin
 type findingTracker struct {
 	folder, id      string
 	checkout, setup string
+	// file is the store's file name in folder.
+	file string
 	// unusable says why the store is not used for this review.
 	unusable error
 	lock     *filelock.Lock
@@ -117,11 +123,14 @@ type findingTracker struct {
 	// wholeBranch is set for a review of the branch against its merge base
 	// with the default branch.
 	wholeBranch bool
+	// dropped counts the findings save pushed out of the store to keep it
+	// within its bounds.
+	dropped int
 }
 
 func newFindingTracker(repository evidence.RepositoryIdentity, checkout, setup string) *findingTracker {
 	folder, id, err := reviewStateDirectory(repository, checkout)
-	return &findingTracker{folder: folder, id: id, checkout: checkout, setup: setup, unusable: err}
+	return &findingTracker{folder: folder, id: id, checkout: checkout, setup: setup, file: findingsFileName, unusable: err}
 }
 
 // assign gives the view's findings their keys by identity, and finds the
@@ -206,7 +215,7 @@ func (t *findingTracker) load(ctx context.Context) ([]findingtrack.Tracked, erro
 		return nil, err
 	}
 	t.lock = lock
-	path := filepath.Join(t.folder, findingsFileName)
+	path := filepath.Join(t.folder, t.file)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -234,7 +243,7 @@ func (t *findingTracker) save(ctx context.Context, record string) error {
 			}
 		}
 		var err error
-		if encoded, err = findingtrack.Encode(t.updated, t.at); err != nil {
+		if encoded, t.dropped, err = findingtrack.EncodeCounting(t.updated, t.at); err != nil {
 			return err
 		}
 	}
@@ -246,7 +255,7 @@ func (t *findingTracker) save(ctx context.Context, record string) error {
 	if encoded == nil {
 		return nil
 	}
-	return writeStateFile(context.WithoutCancel(ctx), filepath.Join(t.folder, findingsFileName), encoded, findingtrack.MaxBytes, nil)
+	return writeStateFile(context.WithoutCancel(ctx), filepath.Join(t.folder, t.file), encoded, findingtrack.MaxBytes, nil)
 }
 
 func (t *findingTracker) close() {
@@ -261,9 +270,9 @@ func (t *findingTracker) unusableLine() string {
 	if t.unusable == nil || t.at.IsZero() {
 		return ""
 	}
-	where := findingsFileName
+	where := t.file
 	if t.folder != "" {
-		where = initDisplayPath(filepath.Join(t.folder, findingsFileName))
+		where = initDisplayPath(filepath.Join(t.folder, t.file))
 	}
 	return fmt.Sprintf("The tracked findings in %s could not be used (%v), so this review's finding keys are its own and none of its findings is ignored; yu state shows the file.", where, t.unusable)
 }
@@ -579,20 +588,31 @@ func runState(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return commandFail(stderr, 1, "state", err.Error()+".")
 	}
 	fmt.Fprintf(stdout, "Review state: %s\n", folder)
-	path := filepath.Join(folder, findingsFileName)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	code := 0
+	if _, err := os.Lstat(filepath.Join(folder, findingsFileName)); errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(stdout, "Tracked findings: none yet; yu review adds them.")
-		return 0
+	} else if !writeStoreCounts(stdout, "Tracked findings", folder, findingsFileName) {
+		code = 1
 	}
-	tracked, err := readTrackedFindings(path)
+	// The codebase findings are listed once a codebase review kept some.
+	if _, err := os.Lstat(filepath.Join(folder, codebaseFindingsFileName)); err == nil && !writeStoreCounts(stdout, "Codebase findings", folder, codebaseFindingsFileName) {
+		code = 1
+	}
+	return code
+}
+
+// writeStoreCounts writes the line of label that counts the findings of the
+// store file in folder by state, and reports whether the file could be read.
+func writeStoreCounts(stdout io.Writer, label, folder, file string) bool {
+	tracked, err := readTrackedFindings(filepath.Join(folder, file))
 	if err != nil {
-		fmt.Fprintf(stdout, "Tracked findings: %s cannot be read (%v). Reviews run without it until you fix or delete it.\n", findingsFileName, err)
-		return 1
+		fmt.Fprintf(stdout, "%s: %s cannot be read (%v). Reviews run without it until you fix or delete it.\n", label, file, err)
+		return false
 	}
 	counts := map[string]int{}
 	for _, value := range tracked {
 		counts[value.State]++
 	}
-	fmt.Fprintf(stdout, "Tracked findings: %d open, %d ignored, %d gone, %d not reported, %d no longer found (%d in all)\n", counts[findingtrack.StateOpen], counts[findingtrack.StateIgnored], counts[findingtrack.StateGone], counts[findingtrack.StateNotReported], counts[findingtrack.StateFixed], len(tracked))
-	return 0
+	fmt.Fprintf(stdout, "%s: %d open, %d ignored, %d gone, %d not reported, %d no longer found (%d in all)\n", label, counts[findingtrack.StateOpen], counts[findingtrack.StateIgnored], counts[findingtrack.StateGone], counts[findingtrack.StateNotReported], counts[findingtrack.StateFixed], len(tracked))
+	return true
 }

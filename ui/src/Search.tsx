@@ -3,7 +3,7 @@ import {
   location,
   modifierName,
   recordedWhen,
-  shortCommit,
+  reviewedCommits,
   verdict,
   verdictLine,
 } from "./format";
@@ -112,7 +112,7 @@ export function SearchDialog({
           id: record.id,
           icon: <span className={`dot tone-${result.tone}`} />,
           title: record.review.branch || recordedWhen(record.recorded_at),
-          detail: `${verdictLine(result)} · ${shortCommit(record.review.base)} → ${shortCommit(record.review.head)}`,
+          detail: `${verdictLine(result)} · ${reviewedCommits(record.review)}`,
           aside: record.review.branch && recordedWhen(record.recorded_at),
           run: () => onOpen(record),
         };

@@ -6,6 +6,7 @@ import {
   duration,
   homeHeading,
   recordedWhen,
+  reviewedCommits,
   severityName,
   verdict,
 } from "./format";
@@ -150,6 +151,17 @@ describe("cost", () => {
     expect(cost(review({ cost_known: false, cost_micro_usd: 3_940_000 }))).toBe(
       "",
     );
+  });
+});
+
+describe("reviewedCommits", () => {
+  it("names the two commits, or the head of a codebase review", () => {
+    expect(
+      reviewedCommits(review({ base: "1111111aaaa", head: "2222222bbbb" })),
+    ).toBe("1111111 → 2222222");
+    expect(
+      reviewedCommits(review({ head: "2222222bbbb", review_kind: "codebase" })),
+    ).toBe("Codebase at 2222222");
   });
 });
 

@@ -85,6 +85,8 @@ func reviewKindOptions(request reviewapp.ReviewRequest) (latestReviewOptions, st
 			return options, "A review of two commits needs a base commit. Nothing was sent."
 		}
 		return options, ""
+	case reviewKindCodebase:
+		return options, "A codebase review starts only from the command line: yu review --codebase. Nothing was sent."
 	default:
 		return options, "There is no kind of review named " + strconv.Quote(appText(request.Kind)) + ". Nothing was sent."
 	}
@@ -112,20 +114,10 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 	}
 	for _, group := range view.ranked {
 		finding := group.Finding
-		item := reviewapp.Finding{
-			Rank: group.Rank, Identity: finding.Identity, Key: view.keys[finding.Identity], Severity: appSeverity(finding),
-			Title: reviewViewText(finding.Title), Claim: appText(finding.Claim), Category: finding.Category, Fix: appText(finding.Fix),
-			Path: reviewViewText(finding.Path), Side: finding.Side.String(), StartLine: finding.StartLine, EndLine: finding.EndLine, HeadLine: finding.HeadLine,
-			PreExisting: group.PreExisting(), UnprovenOrigin: group.UnprovenOrigin(), Blocking: group.Blocking(), Reviewers: group.OriginLabels(),
-			Finders: view.finders(group), Evidence: finding.EvidenceIDs,
-			SeverityNote: localreview.SeverityNoteText(finding.SeverityNote), ProposedSeverity: finding.ProposedSeverity, SeverityReason: appText(finding.SeverityReason),
-		}
+		item := appFinding(group, view.keys[finding.Identity], view.finders(group))
 		item.IgnoreReason, item.Ignored = view.ignored[finding.Identity]
 		if !item.Ignored {
 			item.ResemblesIgnored = view.resembles[finding.Identity]
-		}
-		for _, other := range group.AlsoReportedAs() {
-			item.AlsoReportedAs = append(item.AlsoReportedAs, reviewViewText(other.Title))
 		}
 		out.Findings = append(out.Findings, item)
 	}
@@ -175,6 +167,24 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 		}
 	}
 	return out
+}
+
+// appFinding is a ranked finding in the shared model, with its tracked key
+// and the routes of the models that proposed it.
+func appFinding(group localreview.MergedFinding, key string, finders []reviewapp.Route) reviewapp.Finding {
+	finding := group.Finding
+	item := reviewapp.Finding{
+		Rank: group.Rank, Identity: finding.Identity, Key: key, Severity: appSeverity(finding),
+		Title: reviewViewText(finding.Title), Claim: appText(finding.Claim), Category: finding.Category, Fix: appText(finding.Fix),
+		Path: reviewViewText(finding.Path), Side: finding.Side.String(), StartLine: finding.StartLine, EndLine: finding.EndLine, HeadLine: finding.HeadLine,
+		PreExisting: group.PreExisting(), UnprovenOrigin: group.UnprovenOrigin(), Blocking: group.Blocking(), Reviewers: group.OriginLabels(),
+		Finders: finders, Evidence: finding.EvidenceIDs,
+		SeverityNote: localreview.SeverityNoteText(finding.SeverityNote), ProposedSeverity: finding.ProposedSeverity, SeverityReason: appText(finding.SeverityReason),
+	}
+	for _, other := range group.AlsoReportedAs() {
+		item.AlsoReportedAs = append(item.AlsoReportedAs, reviewViewText(other.Title))
+	}
+	return item
 }
 
 // appText makes model and repository text safe to show, as reviewViewText

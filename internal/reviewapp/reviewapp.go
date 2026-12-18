@@ -150,9 +150,10 @@ type Review struct {
 	// to show. It is empty for a review of no branch, and in older records.
 	Branch string `json:"branch,omitempty"`
 	// Kind is the kind of review: branch, since_last, last_commit, commits,
-	// uncommitted or staged. It is empty in older records. For uncommitted and staged,
-	// Head is the commit built from the changes, which exists only while a
-	// step reads it.
+	// uncommitted, staged or codebase. It is empty in older records. For
+	// uncommitted and staged, Head is the commit built from the changes,
+	// which exists only while a step reads it. A codebase review has no
+	// Base, and Codebase says what it covered.
 	Kind      string   `json:"review_kind,omitempty"`
 	Reviewers []string `json:"reviewers,omitempty"`
 	// Unfinished names reviewers that did not finish, with why.
@@ -203,6 +204,20 @@ type Review struct {
 	Carried          []CarriedFinding `json:"carried,omitempty"`
 	CarriedNotListed int              `json:"carried_not_listed,omitempty"`
 	Recheck          string           `json:"recheck,omitempty"`
+	// Codebase is set for a review of kind codebase.
+	Codebase *CodebaseScope `json:"codebase,omitempty"`
+}
+
+// CodebaseScope is what a codebase review covered: the folder, its units
+// and how many it reviewed to the end, the files of those units and of the
+// whole plan, and the findings the record left out to fit its size bound.
+type CodebaseScope struct {
+	Path            string `json:"path"`
+	Units           int    `json:"units"`
+	UnitsFinished   int    `json:"units_finished"`
+	Files           int    `json:"files"`
+	PlannedFiles    int    `json:"planned_files"`
+	FindingsNotKept int    `json:"findings_not_kept,omitempty"`
 }
 
 // LinkedIssue is a GitHub issue a review read: its repository (OWNER/NAME),
@@ -536,6 +551,10 @@ const (
 	// the staged changes only.
 	KindUncommitted = "uncommitted"
 	KindStaged      = "staged"
+	// KindCodebase is the code at Head reviewed as existing code, with no
+	// Base. Only `yu review --codebase` starts one; it is kept in the
+	// history but is never a branch's last review.
+	KindCodebase = "codebase"
 )
 
 // ReviewRequest is what a front end asks for. Kind is the kind of review,

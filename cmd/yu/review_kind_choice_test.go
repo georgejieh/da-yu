@@ -30,6 +30,7 @@ func TestReviewKindOptionsMapTheRequest(t *testing.T) {
 		"base with no kind": {request: reviewapp.ReviewRequest{Base: "main"}, problem: "only for a review of two commits"},
 		"head with branch":  {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, Head: "feature"}, problem: "only for a review of two commits"},
 		"unknown kind":      {request: reviewapp.ReviewRequest{Kind: "everything"}, problem: `no kind of review named "everything"`},
+		"codebase":          {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase}, problem: "starts only from the command line: yu review --codebase"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, problem := reviewKindOptions(test.request)

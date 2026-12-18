@@ -96,19 +96,27 @@ func Decode(content []byte) ([]Tracked, error) {
 // closed findings last reported more than 90 days ago and the oldest beyond
 // the bounds. Open and ignored findings are not closed.
 func Encode(findings []Tracked, now time.Time) ([]byte, error) {
+	encoded, _, err := EncodeCounting(findings, now)
+	return encoded, err
+}
+
+// EncodeCounting is Encode that also returns how many findings it dropped
+// for the bounds, not counting the closed ones past 90 days.
+func EncodeCounting(findings []Tracked, now time.Time) ([]byte, int, error) {
 	kept := slices.DeleteFunc(append([]Tracked{}, findings...), func(value Tracked) bool {
 		return closed(value) && now.Sub(value.LastSeen.At) > closedKept
 	})
+	current := len(kept)
 	if len(kept) > MaxFindings {
 		kept = dropOldest(kept, len(kept)-MaxFindings)
 	}
 	for {
 		encoded, err := json.MarshalIndent(storeFile{Contract: Contract, Version: schemaVersion, Findings: kept}, "", "  ")
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if len(encoded)+1 <= MaxBytes {
-			return append(encoded, '\n'), nil
+			return append(encoded, '\n'), current - len(kept), nil
 		}
 		kept = dropOldest(kept, max(1, len(kept)/16))
 	}

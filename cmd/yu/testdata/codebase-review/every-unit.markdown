@@ -10,7 +10,7 @@
 
 ### Confirmed findings
 
-1. **High: Zero-valued caller now panics** (`a.go:2-2`, correctness)
+1. **High: Zero-valued caller now panics** (`a.go:2-2`, `F-<hex>`, correctness)
    Also at: `.da-yu/config.yaml:1-1`, `src/keep.go:1-1`
    Consume passes zero to Changed after removal of the division guard.
    Origin: found in existing code

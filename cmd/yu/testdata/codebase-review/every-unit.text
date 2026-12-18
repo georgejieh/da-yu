@@ -8,6 +8,7 @@ confirmed findings (ranked): 1
 finding: high Zero-valued caller now panics
 rank: 1
 source: a.go:2-2
+key: F-<hex>
 also at: .da-yu/config.yaml:1-1, src/keep.go:1-1
 message: Consume passes zero to Changed after removal of the division guard.
 evidence: <hex>, <hex>

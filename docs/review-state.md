@@ -30,6 +30,8 @@ Review state: /home/you/.local/state/da-yu/repositories/app-0123456789abcdef
 Tracked findings: 3 open, 1 ignored, 1 gone, 2 not reported, 0 no longer found (7 in all)
 ```
 
+After a codebase review it adds a `Codebase findings:` line.
+
 ## What is kept
 
 The folder is private (`0700`) and holds `findings.json` (`0600`),
@@ -187,6 +189,25 @@ left out. The JSON result carries them under `incremental` (see
 closes a finding it did not report only when the checker no longer found it,
 or when it is one you ignored whose lines were all deleted, which is `gone`.
 
+## Codebase findings
+
+A [codebase review](commands.md#reviewing-existing-code) keys its findings the
+same way, but keeps them in `codebase-findings.json` (`0600`), beside
+`findings.json`, with the same contents and bounds. So a codebase review never
+closes, pushes out or reuses the key of a change review's finding, and a
+change review never touches a codebase finding; the same defect can have a
+key in each.
+
+A codebase review covers a file when a unit holds it and every run of that
+unit finished, and no unit left unfinished holds part of it. A tracked
+finding in a covered file that the review does not report becomes
+`not_reported`; one in a file the review did not cover stays as it was. When
+the file's bound pushes out older findings, the report says how many in a
+`tracking:` line, and JSON has the count as `tracked_findings_dropped`.
+
+`yu findings` lists, ignores and reopens only a change review's findings, and
+a codebase review ignores none.
+
 ## Ignoring a finding
 
 When a finding does not apply, such as a test fixture that is never deployed,
@@ -257,7 +278,8 @@ names what is wrong.
 
 ## Deleting it
 
-Delete the repository's folder, or just `findings.json` or `branches.json`,
+Delete the repository's folder, or just `findings.json`,
+`codebase-findings.json` or `branches.json`,
 while no review runs:
 
 ```sh

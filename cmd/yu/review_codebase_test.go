@@ -21,6 +21,7 @@ import (
 
 	"github.com/georgejieh/da-yu/codebaseplan"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/internal/secretscan"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/runtimeconfig"
@@ -168,7 +169,6 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--model-checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --model-checks."},
 		{[]string{"--codebase", "--path", "src", "--checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
 		{[]string{"--codebase", "--path", "src", "--issue", "7"}, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue."},
-		{[]string{"--codebase", "--path", "src", "--format", "sarif"}, "yu review: --codebase writes text, json or markdown; --format sarif cannot show its findings yet."},
 		{[]string{"--codebase", "--path", "src", "--checks", "--note-file", filepath.Join(t.TempDir(), "missing.txt")}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
 		{[]string{"--max-cost", "1"}, "yu review: --max-cost limits a codebase review; give it with --codebase."},
 		{[]string{"--max-units", "3"}, "yu review: --max-units limits a codebase review; give it with --codebase."},
@@ -186,6 +186,8 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--max-cost", "$2.50", "--max-units", "1000000"}, ""},
 		{[]string{"--codebase", "--path", "src", "--max-cost", "0"}, ""},
 		{[]string{"--codebase", "--path", "src", "--format", "json", "--profile", "security"}, ""},
+		{[]string{"--codebase", "--format", "sarif"}, ""},
+		{[]string{"--codebase", "--format", "brief"}, ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		_, code, done := parseLatestReviewFlags(test.args, &stdout, &stderr)
@@ -681,7 +683,9 @@ func codebaseUnitsCheckout(t *testing.T) string {
 // plan order, one run each, and writes one report: every finding is found
 // in existing code, the findings of the units are ranked together, and
 // near-identical findings at several places are shown once in text and
-// Markdown and kept apart in JSON. Off a terminal it prints no progress.
+// Markdown and kept apart in JSON and SARIF. Each finding has its key; the
+// later runs report them unchanged. The brief names the commit reviewed as
+// existing code. Off a terminal it prints no progress.
 func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -689,14 +693,22 @@ func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
 	}
 	checkout := codebaseUnitsCheckout(t)
 	latestChangeSetup(t, checkout)
-	for _, format := range []string{"json", "text", "markdown"} {
+	fakeBriefMasker(t)
+	head := checkoutGit(t, checkout, "rev-parse", "HEAD")
+	var keys []string
+	for _, format := range []string{"json", "text", "markdown", "sarif", "brief"} {
 		transport := latestFixtureTransport(t)
 		transport.otherFiles = true
 		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", format, "--max-cost", "1")
 		if code != 4 || !slices.Equal(codebaseTestUnitsSent(t, transport), []string{"u1", "u2", "u3"}) || codebaseTestRequests(transport, "target_candidate_verification") != 3 || initHas(stderr, "Unit 1 of 3") {
 			t.Fatalf("%s: exit=%d requests=%v\nstdout:\n%s\nstderr:\n%s", format, code, transport.requests, stdout, stderr)
 		}
-		codebaseCheckGolden(t, filepath.Join(wd, "testdata", "codebase-review", "every-unit."+format), stdout)
+		report := stdout
+		if format == "brief" {
+			// The brief names the head by its first seven digits.
+			report = strings.ReplaceAll(report, head[:7], "<head>")
+		}
+		codebaseCheckGolden(t, filepath.Join(wd, "testdata", "codebase-review", "every-unit."+format), report)
 		switch format {
 		case "json":
 			result := codebaseTestResult(t, stdout)
@@ -705,10 +717,11 @@ func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
 			}
 			units := map[string]bool{}
 			for i, finding := range result.Findings {
-				if finding.Rank != i+1 || finding.Origin != localreview.FindingOriginExisting || units[finding.Unit] {
+				if finding.Rank != i+1 || finding.Origin != localreview.FindingOriginExisting || units[finding.Unit] || !reviewapp.ValidFindingKey(finding.Key) || slices.Contains(keys, finding.Key) {
 					t.Fatalf("finding %d: %+v", i, finding)
 				}
 				units[finding.Unit] = true
+				keys = append(keys, finding.Key)
 			}
 			for _, unit := range result.Units {
 				if unit.State != codebaseUnitReviewed || len(unit.Members) != 1 || unit.Members[0].RunStatus != "succeeded" || !units[unit.ID] {
@@ -720,6 +733,61 @@ func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
 			if strings.Count(stdout, "\nfinding: ") != 1 || len(also) != 1 || len(strings.Split(also[0][1], ", ")) != 2 {
 				t.Fatalf("near-identical findings not shown once:\n%s", stdout)
 			}
+			if key := findingKeyLine.FindStringSubmatch(stdout); key == nil || !slices.Contains(keys, key[1]) {
+				t.Fatalf("the text names no key of the review:\n%s", stdout)
+			}
+		case "sarif":
+			assertCodebaseSARIF(t, stdout, keys, baselineUnchanged)
+		case "brief":
+			for _, want := range []string{"# Da Yu review: 3 findings to address\n", ", commit " + head[:7] + " reviewed as existing code.\n", "- Afterwards, run `yu review --uncommitted --format brief` to confirm.\n"} {
+				if !strings.Contains(stdout, want) {
+					t.Fatalf("the brief lacks %q:\n%s", want, stdout)
+				}
+			}
+		}
+	}
+}
+
+// assertCodebaseSARIF checks that output is one SARIF 2.1.0 log of one run
+// whose results carry, each, one of keys as daYuFindingKey/v1, the baseline
+// state and origin existing, and that discloses no source secret or key.
+func assertCodebaseSARIF(t *testing.T, output string, keys []string, baseline string) {
+	t.Helper()
+	if !strings.HasSuffix(output, "}\n") || strings.Count(output, "\n") != 1 || strings.Contains(output, localModelSecret) || strings.Contains(output, remoteTestKey) {
+		t.Fatalf("SARIF is not one newline-terminated document, or discloses a secret:\n%s", output)
+	}
+	var log struct {
+		Schema  string `json:"$schema"`
+		Version string `json:"version"`
+		Runs    []struct {
+			Tool struct {
+				Driver struct {
+					Name string `json:"name"`
+				} `json:"driver"`
+			} `json:"tool"`
+			Invocations []struct {
+				ExecutionSuccessful bool `json:"executionSuccessful"`
+			} `json:"invocations"`
+			Results []struct {
+				BaselineState       string            `json:"baselineState"`
+				Fingerprints        map[string]string `json:"fingerprints"`
+				PartialFingerprints map[string]string `json:"partialFingerprints"`
+				Properties          map[string]any    `json:"properties"`
+			} `json:"results"`
+			Properties map[string]any `json:"properties"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(output), &log); err != nil || log.Schema != sarifSchemaURI || log.Version != "2.1.0" || len(log.Runs) != 1 || log.Runs[0].Tool.Driver.Name != "Da Yu" || len(log.Runs[0].Invocations) != 1 {
+		t.Fatalf("not a SARIF 2.1.0 log of one run (%v):\n%s", err, output)
+	}
+	got := log.Runs[0]
+	if clearance, ok := got.Properties["yuComprehensiveClearance"].(bool); !ok || clearance || len(got.Results) != len(keys) {
+		t.Fatalf("run properties %v, %d results for %d keys", got.Properties, len(got.Results), len(keys))
+	}
+	for i, result := range got.Results {
+		key := result.PartialFingerprints["daYuFindingKey/v1"]
+		if !slices.Contains(keys, key) || result.BaselineState != baseline || result.Properties["yuOrigin"] != localreview.FindingOriginExisting || len(result.Fingerprints["daYuVerifiedFindingId/v1"]) != 64 {
+			t.Fatalf("result %d: key %q baseline %q properties %v", i, key, result.BaselineState, result.Properties)
 		}
 	}
 }
@@ -766,10 +834,11 @@ func TestCodebaseReviewRunsEachSpecialistWithTheTargetNote(t *testing.T) {
 
 // A run that could pass the cost cap is not started: the review stops,
 // sends nothing more, leaves the later units out and says after how many
-// units it stopped and how to go on. Only the run that started is recorded.
+// units it stopped and how to go on. Only the run that started is recorded,
+// and the review history keeps the review as one that stopped.
 func TestCodebaseReviewStopsAtTheCostCapBetweenUnits(t *testing.T) {
 	checkout := codebaseUnitsCheckout(t)
-	_, store := codebasePricedSetup(t, checkout)
+	dir, store := codebasePricedSetup(t, checkout)
 	transport := latestFixtureTransport(t)
 	_, _, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "0.01")
 	match := regexp.MustCompile(`give --max-cost (\d+\.\d\d) or more`).FindStringSubmatch(strings.Join(strings.Fields(stderr), " "))
@@ -795,6 +864,14 @@ func TestCodebaseReviewStopsAtTheCostCapBetweenUnits(t *testing.T) {
 	}
 	if entries := spendingMonthEntries(t, store); len(entries) != 1 || entries[0].RequestsSent != 2 {
 		t.Fatalf("ledger %+v", entries)
+	}
+	records := readReviewHistory(dir)
+	if len(records) != 1 {
+		t.Fatalf("history %+v", records)
+	}
+	kept := records[0].Review
+	if kept.Kind != reviewKindCodebase || kept.Finished || !initHas(kept.Failure, "Stopped at the cost cap after 1 of 3 units") || kept.Status != "refused" || kept.Codebase == nil || kept.Codebase.Units != 3 || kept.Codebase.UnitsFinished != 1 || len(kept.Findings) != 1 || kept.Findings[0].Key != result.Findings[0].Key {
+		t.Fatalf("kept %+v", kept)
 	}
 }
 

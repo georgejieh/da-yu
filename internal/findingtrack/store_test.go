@@ -78,9 +78,9 @@ func TestStoreBoundsAndPruning(t *testing.T) {
 	recentClosed.Key, recentClosed.State, recentClosed.LastSeen.At = "F-c00000000001", StateNotReported, now.Add(-24*time.Hour)
 	oldClosed.Key, oldClosed.State, oldClosed.LastSeen.At = "F-c00000000002", StateGone, now.Add(-91*24*time.Hour)
 	many = append(many, recentClosed, oldClosed)
-	encoded, err := Encode(many, now)
-	if err != nil {
-		t.Fatal(err)
+	encoded, dropped, err := EncodeCounting(many, now)
+	if err != nil || dropped != 2 {
+		t.Fatalf("dropped %d for the bounds, %v", dropped, err)
 	}
 	kept, err := Decode(encoded)
 	if err != nil || len(kept) != MaxFindings {

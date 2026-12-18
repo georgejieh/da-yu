@@ -44,7 +44,7 @@ type reviewRecordFile struct {
 	Record   reviewapp.Record `json:"record"`
 }
 
-// recordReviewHistory saves a finished review and drops the oldest beyond
+// recordReviewHistory saves a review and drops the oldest beyond
 // maxReviewHistory. It returns the record's ID.
 func recordReviewHistory(ctx context.Context, dir string, review *reviewapp.Review) (string, error) {
 	if review == nil || !lastReviewCommit.MatchString(review.Head) {
@@ -55,19 +55,33 @@ func recordReviewHistory(ctx context.Context, dir string, review *reviewapp.Revi
 		return "", err
 	}
 	at := spendingNow().UTC().Truncate(time.Second)
-	id := at.Format("20060102T150405Z") + "-" + review.Head[:12]
-	encoded, err := json.Marshal(reviewRecordFile{Contract: reviewRecordContract, Version: reviewRecordVersion, Record: reviewapp.Record{ID: id, RecordedAt: at, Review: *review}})
+	id := reviewRecordID(at, review.Head)
+	encoded, err := encodeReviewRecord(id, at, *review)
 	if err != nil {
 		return "", err
 	}
-	if len(encoded)+1 > maxReviewRecordBytes {
+	if len(encoded) > maxReviewRecordBytes {
 		return "", errors.New("the review is too large to keep")
 	}
-	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, id+".json"), append(encoded, '\n'), maxReviewRecordBytes, nil); err != nil {
+	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, id+".json"), encoded, maxReviewRecordBytes, nil); err != nil {
 		return "", err
 	}
 	pruneReviewHistory(context.WithoutCancel(ctx), dir)
 	return id, nil
+}
+
+// reviewRecordID is the ID of a record of a review of head kept at at.
+func reviewRecordID(at time.Time, head string) string {
+	return at.Format("20060102T150405Z") + "-" + head[:12]
+}
+
+// encodeReviewRecord is the record file of a review, newline-terminated.
+func encodeReviewRecord(id string, at time.Time, review reviewapp.Review) ([]byte, error) {
+	encoded, err := json.Marshal(reviewRecordFile{Contract: reviewRecordContract, Version: reviewRecordVersion, Record: reviewapp.Record{ID: id, RecordedAt: at, Review: review}})
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
 }
 
 // pruneReviewHistory prunes under the discussion lock, so it never removes a

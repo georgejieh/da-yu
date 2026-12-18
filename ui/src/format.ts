@@ -161,6 +161,15 @@ export function shortCommit(commit: string): string {
   return commit.length > 7 ? commit.slice(0, 7) : commit;
 }
 
+// reviewedCommits names what a review compared: base → head, or the head
+// of a codebase review.
+export function reviewedCommits(review: Review): string {
+  if (review.review_kind === "codebase") {
+    return `Codebase at ${shortCommit(review.head)}`;
+  }
+  return `${shortCommit(review.base)} → ${shortCommit(review.head)}`;
+}
+
 const months = [
   "Jan",
   "Feb",

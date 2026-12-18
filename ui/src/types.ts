@@ -91,6 +91,9 @@ export interface Review {
   base: string;
   head: string;
   branch?: string;
+  // review_kind is the kind of review, such as branch or codebase; absent
+  // in reviews kept before it. A codebase review has no base.
+  review_kind?: string;
   reviewers?: string[];
   unfinished?: string[];
   findings: Finding[];

@@ -296,6 +296,21 @@ func TestFindingsOpenTheEditorOnlyForLinesOfTheChange(t *testing.T) {
 	}
 }
 
+// A codebase review has no base: the home and its findings name the commit
+// it reviewed as the codebase.
+func TestACodebaseReviewIsLabeled(t *testing.T) {
+	home := readyHome()
+	home.History[0].Review.Kind, home.History[0].Review.Base = reviewapp.KindCodebase, ""
+	a := newTestApp(t, &fakeBackend{home: home})
+	if screen := view(a); !strings.Contains(screen, "codebase 2222222") || strings.Contains(screen, "→ 2222222") {
+		t.Fatalf("home:\n%s", screen)
+	}
+	a.Update(press("f"))
+	if screen := view(a); a.current != screenFindings || !strings.Contains(screen, "codebase 2222222") {
+		t.Fatalf("findings:\n%s", screen)
+	}
+}
+
 // b copies the selected finding's brief and B the whole review's, both from
 // the saved review.
 func TestFindingsCopyTheirBrief(t *testing.T) {

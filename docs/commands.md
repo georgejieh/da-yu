@@ -113,8 +113,8 @@ when nothing but the commits changed (see [reviewing the commits since your
 last review](review-state.md#reviewing-the-commits-since-your-last-review)).
 Otherwise it reviews the branch when `HEAD` has commits since its merge base
 with the default branch, and otherwise the last commit. When `HEAD` is the first commit
-in the repository there is nothing to compare it with, so nothing is sent and
-it exits `3`. It never picks your uncommitted changes; when you have some, it
+in the repository there is nothing to compare it with, so nothing is sent, it
+exits `3` and suggests `yu review --codebase`. It never picks your uncommitted changes; when you have some, it
 says `You also have uncommitted changes; add --uncommitted to review them.`
 
 It shows [progress](local-model-review.md#progress) on standard error and ends a finished review with `Review took 2m 14s.`.
@@ -157,7 +157,7 @@ You cannot combine `--branch`, `--last-commit`, `--base`, `--uncommitted` and
 `--staged`, any of `--last-commit`, `--uncommitted` and `--staged` with
 `--head`, `--profile` and `--specialists`, or `--note` and `--note-file`.
 The review history keeps the kind of each review as `review_kind`: `branch`,
-`last_commit`, `commits`, `uncommitted` or `staged`. `yu review PATH`
+`last_commit`, `commits`, `uncommitted`, `staged` or `codebase`. `yu review PATH`
 reviews a local fixture file instead.
 
 #### Reviewing existing code
@@ -267,9 +267,29 @@ incomplete: it never exits `0` under `--exit-code-policy findings` or
 `strict`, and under `always-zero` only when a run finished. See
 [exit codes](exit-codes.md#reviews).
 
-Not yet: `--format sarif` and `--format brief` are refused. The review is not
-kept in the review history, so `yu discuss`, `yu brief` and `--since-last`
-do not see it, and a later review reviews every unit again.
+Each finding gets a key, such as `F-3f9a2c71b0d4`, that later codebase
+reviews keep for the same defect. Text and Markdown print it after the
+location, and JSON has it as `key`. Codebase findings are tracked apart from
+a change review's, in `codebase-findings.json`, so neither kind of review
+closes or pushes out the other's findings. A tracked finding the review did
+not report is closed only when its file is in a unit whose every run finished.
+See [codebase findings](review-state.md#codebase-findings).
+
+`--format sarif` writes SARIF as a change review does, with the key as the
+partial fingerprint `daYuFindingKey/v1`, a `baselineState` of `new`,
+`unchanged` or `updated` against the findings tracked before, and
+`yuOrigin: existing`. `--format brief` prints a [brief](brief.md) for a
+coding agent.
+
+Every codebase review, also one that stopped early, is kept in the review
+history as one record of kind `codebase`, with its head and no base. A record
+that would pass 4 MiB keeps the top-ranked findings and counts the rest. `yu
+brief` prints it, and the terminal app and web UI list it as a codebase
+review. It is never your last review of a branch: `--since-last` and the
+automatic choice of a review ignore it.
+
+Not yet: `yu discuss` and `yu findings ignore` do not work on a codebase
+finding, and a later review reviews every unit again.
 
 #### Uncommitted changes
 
@@ -391,7 +411,10 @@ Review state: /home/you/.local/state/da-yu/repositories/app-0123456789abcdef
 Tracked findings: 3 open, 1 ignored, 1 gone, 2 not reported, 0 no longer found (7 in all)
 ```
 
-It exits `0`, or `1` when `findings.json` cannot be read, `2` outside a Git
+Once a codebase review has kept its findings, a `Codebase findings:` line
+counts them the same way.
+
+It exits `0`, or `1` when `findings.json` or `codebase-findings.json` cannot be read, `2` outside a Git
 checkout, `3` without a setup and `4` with a setup that cannot be used.
 
 ### `yu findings`

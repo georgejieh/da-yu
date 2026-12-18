@@ -4,7 +4,7 @@ import {
   plural,
   problemCount,
   recordedWhen,
-  shortCommit,
+  reviewedCommits,
   verdict,
 } from "./format";
 import { MarkOutline, RunningIcon, StateIcon } from "./Icons";
@@ -161,8 +161,7 @@ export function HomeScreen(props: Props) {
                           )}
                         </span>
                         <span className="mono-small history-change">
-                          {shortCommit(record.review.base)} →{" "}
-                          {shortCommit(record.review.head)}
+                          {reviewedCommits(record.review)}
                         </span>
                         <span className="muted history-when">
                           {recordedWhen(record.recorded_at)}

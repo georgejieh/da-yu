@@ -243,6 +243,9 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	if !ok {
 		return refuse(2, missing)
 	}
+	if record.Review.Kind == reviewKindCodebase {
+		return refuse(3, fmt.Sprintf("review %s is a codebase review, whose findings cannot be discussed yet. Nothing was sent.", record.ID))
+	}
 	index := slices.IndexFunc(record.Review.Findings, func(finding reviewapp.Finding) bool { return finding.Identity == request.Finding })
 	if index < 0 {
 		return refuse(2, fmt.Sprintf("review %s has no finding %q. Nothing was sent.", record.ID, request.Finding))

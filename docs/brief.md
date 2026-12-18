@@ -15,7 +15,8 @@ yu brief [RECORD_ID] [--finding KEY] [--strictness serious|standard|all | --all]
 
 `yu review --format brief` runs a review and prints the brief in place of
 the result. It exits with the same code as the text output, and the review is
-kept in the review history as usual.
+kept in the review history as usual. `yu review --codebase --format brief`
+does the same for a [codebase review](commands.md#reviewing-existing-code).
 
 `yu brief` prints a review from the review history. It reads local files
 only.
@@ -90,6 +91,12 @@ result does. It also appears when there are no findings.
 The brief lists the same findings as the text output: at the `standard` level,
 the critical, high and medium ones, or up to 10 lower-severity ones when there
 are none of those. A last line counts the rest; `--all` lists them.
+
+A brief of a codebase review names the commit, and the folder when it is not
+the whole repository, as `reviewed as existing code`, and asks the agent to
+confirm with `yu review --uncommitted --format brief`, since its changes are
+not committed. When the record could not hold every finding, a last line
+counts the ones it left out.
 
 Each finding has:
 

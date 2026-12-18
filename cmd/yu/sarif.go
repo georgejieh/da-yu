@@ -75,8 +75,11 @@ type sarifResult struct {
 	// this property); omitted for results that do not define any.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
 	// Suppressions mark a finding you ignored, with your reason.
-	Suppressions []sarifSuppression    `json:"suppressions,omitempty"`
-	Properties   sarifResultProperties `json:"properties"`
+	Suppressions []sarifSuppression `json:"suppressions,omitempty"`
+	// BaselineState is set by a codebase review: new, unchanged or updated
+	// against the findings it tracked before.
+	BaselineState string                `json:"baselineState,omitempty"`
+	Properties    sarifResultProperties `json:"properties"`
 }
 
 // sarifSuppression is a SARIF suppression; kind external says it is kept
@@ -235,6 +238,8 @@ type sarifResultProperties struct {
 	// SeverityNote is set when the host changed the checker's level: from
 	// what, to what and why. ReviewSeverity is then the host's level.
 	SeverityNote *localreview.SeverityNote `json:"yuSeverityNote,omitempty"`
+	// Origin is existing for a finding of a codebase review.
+	Origin string `json:"yuOrigin,omitempty"`
 }
 
 // placeVerifiedFinding places one verified finding for SARIF, whose regions

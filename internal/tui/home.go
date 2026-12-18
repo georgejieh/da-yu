@@ -355,7 +355,7 @@ func (a *app) historyBox(width, height int) string {
 		text, color := reviewOutcome(review, a.theme)
 		spans := []span{{pad(a.recordedWhen(history[index].RecordedAt), whenWidth), a.theme.muted, false}}
 		if room >= historyWidth {
-			spans = append(spans, span{pad(short(review.Base)+" → "+short(review.Head), changeWidth), a.theme.text, false})
+			spans = append(spans, span{pad(reviewedCommits(review), changeWidth), a.theme.text, false})
 		}
 		spans = append(spans, span{pad(text, outcomeWidth), color, false}, span{fmt.Sprintf("%*s", costWidth, cost(review)), a.theme.muted, false})
 		lines = append(lines, a.row(index == a.homeCursor, room, spans...))
@@ -413,6 +413,15 @@ func (a *app) recordedWhen(at time.Time) string {
 		return local.Format("Jan 2 2006")
 	}
 	return local.Format("Jan 2 15:04")
+}
+
+// reviewedCommits names what a review compared: base → head, or the head
+// of a codebase review.
+func reviewedCommits(review reviewapp.Review) string {
+	if review.Kind == reviewapp.KindCodebase {
+		return "codebase " + short(review.Head)
+	}
+	return short(review.Base) + " → " + short(review.Head)
 }
 
 func short(commit string) string {

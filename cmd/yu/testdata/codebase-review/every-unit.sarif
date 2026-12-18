@@ -1,0 +1,166 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Da Yu",
+          "rules": [
+            {
+              "id": "da-yu/correctness",
+              "shortDescription": {
+                "text": "Independently verified correctness finding"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "note",
+              "message": {
+                "text": "The review completed. The listed findings were independently verified; the review is still bounded and is not a clearance of the rest of the change."
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "da-yu/correctness",
+          "level": "error",
+          "message": {
+            "text": "Zero-valued caller now panics: Consume passes zero to Changed after removal of the division guard."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "a.go"
+                },
+                "region": {
+                  "startLine": 2,
+                  "endLine": 2
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "daYuVerifiedFindingId/v1": "<hex>"
+          },
+          "partialFingerprints": {
+            "daYuContentHash/v1": "<hex>",
+            "daYuFindingFingerprint/v1": "<hex>",
+            "daYuFindingKey/v1": "F-<hex>"
+          },
+          "baselineState": "unchanged",
+          "properties": {
+            "yuEvidenceIds": [
+              "<hex>",
+              "<hex>"
+            ],
+            "yuCategory": "correctness",
+            "yuSeverity": "error",
+            "yuReviewSeverity": "high",
+            "yuRank": 1,
+            "yuOrigin": "existing"
+          }
+        },
+        {
+          "ruleId": "da-yu/correctness",
+          "level": "error",
+          "message": {
+            "text": "Zero-valued caller now panics: Consume passes zero to Changed after removal of the division guard."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".da-yu/config.yaml"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "daYuVerifiedFindingId/v1": "<hex>"
+          },
+          "partialFingerprints": {
+            "daYuContentHash/v1": "<hex>",
+            "daYuFindingFingerprint/v1": "<hex>",
+            "daYuFindingKey/v1": "F-<hex>"
+          },
+          "baselineState": "unchanged",
+          "properties": {
+            "yuEvidenceIds": [
+              "<hex>"
+            ],
+            "yuCategory": "correctness",
+            "yuSeverity": "error",
+            "yuReviewSeverity": "high",
+            "yuRank": 2,
+            "yuOrigin": "existing"
+          }
+        },
+        {
+          "ruleId": "da-yu/correctness",
+          "level": "error",
+          "message": {
+            "text": "Zero-valued caller now panics: Consume passes zero to Changed after removal of the division guard."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/keep.go"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ],
+          "fingerprints": {
+            "daYuVerifiedFindingId/v1": "<hex>"
+          },
+          "partialFingerprints": {
+            "daYuContentHash/v1": "<hex>",
+            "daYuFindingFingerprint/v1": "<hex>",
+            "daYuFindingKey/v1": "F-<hex>"
+          },
+          "baselineState": "unchanged",
+          "properties": {
+            "yuEvidenceIds": [
+              "<hex>"
+            ],
+            "yuCategory": "correctness",
+            "yuSeverity": "error",
+            "yuReviewSeverity": "high",
+            "yuRank": 3,
+            "yuOrigin": "existing"
+          }
+        }
+      ],
+      "properties": {
+        "yuStatus": "verified",
+        "yuReason": "model review findings; SARIF status is advisory; no approval asserted",
+        "yuRevision": "<hex>",
+        "yuModelReviewStatus": "findings",
+        "yuCiDisposition": "blocked",
+        "yuRunStatus": "succeeded",
+        "yuComprehensiveClearance": false
+      }
+    }
+  ]
+}

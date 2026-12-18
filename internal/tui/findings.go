@@ -375,7 +375,7 @@ func (a *app) findingsView() string {
 	if review.Branch != "" {
 		title += " · " + review.Branch
 	}
-	header := a.header(title, a.theme.fg(color).Render(verdict)+a.muted(strings.TrimRight("  "+short(review.Base)+" → "+short(review.Head)+"  "+cost(*review), " ")))
+	header := a.header(title, a.theme.fg(color).Render(verdict)+a.muted(strings.TrimRight("  "+reviewedCommits(*review)+"  "+cost(*review), " ")))
 	keys := []key{{"↑↓", "finding"}, {"a", "discuss"}, {"o", "open"}, {"c", "copy fix"}, {"t", "test"}, {"v", "level"}, {"b/B", "brief"}, {"i", "ignore"}, {"pgdn", "scroll"}, {"/", "commands"}, {"?", "help"}, {"esc", "back"}}
 	if len(review.Findings) == 0 {
 		keys = []key{{"pgdn", "scroll"}, {"?", "help"}, {"esc", "back"}}

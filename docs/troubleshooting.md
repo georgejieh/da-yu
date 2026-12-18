@@ -60,7 +60,8 @@ export the variable. Never put a key on a command line.
 `yu review` reviews the branch when `HEAD` has commits since its merge
 base with the default branch, and otherwise the last commit. It exits `3` and
 says why when `HEAD` is the first commit in the repository, so there is no
-earlier commit to compare with. With `--branch` it also exits `3` when `HEAD`
+earlier commit to compare with; `yu review --codebase` reviews its code as it
+is. With `--branch` it also exits `3` when `HEAD`
 has nothing since its merge base, or when neither `main` nor `master` exists;
 run `yu review --last-commit`, or pass `--base REF`, for example
 `--base main`. Uncommitted changes are not reviewed.

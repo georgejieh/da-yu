@@ -591,7 +591,8 @@ it sends anything.
   lists what it returns. For example, a review blocked by a confirmed medium,
   high or critical finding exits `4`.
 - Nothing is sent when the repository has no setup (run `yu init`), when
-  `HEAD` is the first commit and has nothing to compare with, or when no API
+  `HEAD` is the first commit and has nothing to compare with (`yu review
+  --codebase` reviews it as it is), or when no API
   key is found
   (`yu keys set NAME`). In each case, `yu review` says so and exits
   `3`.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/georgejieh/da-yu/codebaseplan"
 	"github.com/georgejieh/da-yu/internal/evidence"
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/spending"
@@ -90,6 +91,9 @@ type codebaseReview struct {
 	OutsideTargetOmitted   int                   `json:"outside_target_candidates_omitted"`
 	Findings               []codebaseFindingWire `json:"findings"`
 	ComprehensiveClearance bool                  `json:"comprehensive_clearance"`
+	// TrackedDropped counts the tracked codebase findings, closed ones
+	// first, that keeping this review's pushed out of the store's bound.
+	TrackedDropped int `json:"tracked_findings_dropped"`
 	// partialCheckout is set when a run could not read the whole source of
 	// a partial clone.
 	partialCheckout bool
@@ -159,6 +163,10 @@ type codebaseFindingWire struct {
 	Module string `json:"module"`
 	// Origin is existing: found in the code at HEAD.
 	Origin string `json:"origin"`
+	// Key is the tracked key, which later codebase reviews keep for the same
+	// defect, and baseline its SARIF baseline state.
+	Key      string `json:"key"`
+	baseline string
 	// The fields of a review set's finding.
 	setFindingWire
 	// config marks a finding of a unit of repository configuration.
@@ -255,7 +263,7 @@ func (r *codebaseReview) finish(estimate spending.Estimate, costCap *spending.Ca
 	r.CapGiven = given
 	paths := map[string]bool{}
 	for _, unit := range r.Units {
-		if unit.State != codebaseUnitReviewed || slices.ContainsFunc(unit.Members, func(m codebaseMemberWire) bool { return m.RunStatus != "succeeded" }) {
+		if !unit.finished() {
 			continue
 		}
 		r.Coverage.Bytes += unit.Bytes
@@ -386,9 +394,9 @@ func (r codebaseReview) exitCode(policy localreview.ExitPolicy) int {
 	return code
 }
 
-// writeCodebaseReview writes the report in format, json, text or markdown,
-// with options for text and Markdown, and returns its exit code under
-// policy.
+// writeCodebaseReview writes the report in format, json, sarif, text or
+// markdown, with options for text and Markdown, and returns its exit code
+// under policy.
 func writeCodebaseReview(format string, policy localreview.ExitPolicy, options localreview.RenderOptions, r *codebaseReview, stdout, stderr io.Writer) int {
 	var encoded []byte
 	var err error
@@ -397,6 +405,8 @@ func writeCodebaseReview(format string, policy localreview.ExitPolicy, options l
 		encoded = renderCodebaseReviewText(*r, options)
 	case "markdown":
 		encoded = renderCodebaseReviewMarkdown(*r, options)
+	case "sarif":
+		encoded, err = encodeCodebaseReviewSARIF(*r)
 	default:
 		encoded, err = json.Marshal(r)
 		encoded = append(encoded, '\n')
@@ -413,6 +423,58 @@ func writeCodebaseReview(format string, policy localreview.ExitPolicy, options l
 		return 1
 	}
 	return r.exitCode(policy)
+}
+
+// encodeCodebaseReviewSARIF writes the report as one SARIF run, as a review
+// set's is written: each finding a result with its tracked key as a partial
+// fingerprint, its baseline state and its origin. A review that did not
+// finish says so in an error notification.
+func encodeCodebaseReviewSARIF(r codebaseReview) ([]byte, error) {
+	runStatus := "succeeded"
+	if !r.Complete {
+		runStatus = codebaseNotRun
+		for _, unit := range r.Units {
+			if index := slices.IndexFunc(unit.Members, func(m codebaseMemberWire) bool { return m.RunStatus != "" && m.RunStatus != "succeeded" }); index >= 0 {
+				runStatus = unit.Members[index].RunStatus
+				break
+			}
+		}
+	}
+	report := localreview.Report{Status: r.Status, CIDisposition: r.CI, RunStatus: runStatus, Limitations: append([]string{}, r.Incomplete...), HeadRevision: r.HeadDigest,
+		Findings: []localreview.ReportFinding{}, Omissions: []localreview.ReportOmission{}}
+	if r.Stop != nil {
+		report.Failure = r.Stop.Reason
+	}
+	contributors, keys, findings := map[string][]string{}, map[string]string{}, map[string]codebaseFindingWire{}
+	for _, finding := range r.Findings {
+		value := finding.report
+		value.Rank, value.DuplicateOf, value.PreExisting, value.UnprovenOrigin = finding.Rank, "", finding.PreExisting, finding.UnprovenOrigin
+		report.Findings = append(report.Findings, value)
+		if len(r.Members) > 1 {
+			contributors[finding.FindingIdentity] = finding.contributorLabels()
+		}
+		keys[finding.FindingIdentity], findings[finding.FindingIdentity] = finding.Key, finding
+	}
+	log, err := buildModelReviewSARIFWithContributors(report, contributors, keys)
+	if err != nil {
+		return nil, err
+	}
+	results := log.Runs[0].Results
+	for index := range results {
+		finding := findings[results[index].Fingerprints["daYuVerifiedFindingId/v1"]]
+		results[index].BaselineState, results[index].Properties.Origin = finding.baseline, finding.Origin
+	}
+	if !r.Complete {
+		log.Runs[0].Invocations[0].ToolExecutionNotifications = []sarifNotification{{Level: "error", Message: sarifMessage{Text: "Not every unit of the codebase review was reviewed to the end (status=" + r.Status + "); the results list only verified findings of the runs that finished. This is not a clean result."}}}
+	}
+	encoded, err := json.Marshal(log)
+	if err != nil {
+		return nil, fmt.Errorf("encode codebase review SARIF: %w", err)
+	}
+	if len(encoded)+1 > maxDiagnosticSARIFBytes {
+		return nil, fmt.Errorf("codebase review SARIF exceeds %d-byte limit", maxDiagnosticSARIFBytes)
+	}
+	return append(encoded, '\n'), nil
 }
 
 // codebaseSummaryItem is one line of a report's summary.
@@ -456,6 +518,9 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 	}
 	if r.OutsideTargetOmitted > 0 {
 		items = append(items, codebaseSummaryItem{"candidates omitted", fmt.Sprintf("%d located outside the reviewed files", r.OutsideTargetOmitted)})
+	}
+	if r.TrackedDropped > 0 {
+		items = append(items, codebaseSummaryItem{"tracking", fmt.Sprintf("%d older tracked finding%s, closed ones first, no longer kept: at most %d are tracked", r.TrackedDropped, initPlural(r.TrackedDropped), findingtrack.MaxFindings)})
 	}
 	if !r.RankingComplete {
 		text := strings.Join(r.Incomplete, ", ")

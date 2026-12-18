@@ -214,7 +214,7 @@ func TestReviewExplainsWhatIsMissingBeforeSendingAnything(t *testing.T) {
 		transport := latestFixtureTransport(t)
 		checkoutGit(t, checkout, "checkout", "-q", "main")
 		code, stdout, stderr := runReviewCommand(t, checkout)
-		if code != 3 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "is the first commit in this repository, so there is no earlier commit to compare it with. Nothing was sent.") {
+		if code != 3 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, "is the first commit in this repository, so there is no earlier commit to compare it with. Nothing was sent. To review its code as it is, run yu review --codebase.") {
 			t.Fatalf("exit=%d requests=%v\n%s", code, transport.requests, stderr)
 		}
 	})

@@ -14,7 +14,7 @@ All notable changes to released versions of Da Yu will be documented in this fil
   configuration such as CI workflows, Dockerfiles and dependency manifests, at most 16 files and
   64 KiB; a larger file is split at the end of a definition. Tests, generated, vendored and
   excluded files, and files `.da-yu/ignore` removes, are left out and counted. It needs no new
-  setup and is not kept in the review history. Before anything is sent it prints what the review
+  setup. Before anything is sent it prints what the review
   may cost, expected and at most, and asks `Start?`, default no. With `--max-cost USD` no run
   starts that could pass that amount; the review stops there and says after how many units.
   Without it, no new run starts once spending passes 1.5 times the expected cost, and runs
@@ -24,7 +24,14 @@ All notable changes to released versions of Da Yu will be documented in this fil
   is reported and the review goes on, except after Ctrl-C or a failure every later run would
   meet. It writes one report in text, Markdown or JSON (`da-yu/codebase-review-result`), with the
   findings of every unit ranked together and grouped by module, and exits as a review set does.
-  `--max-units N` plans at most N units. SARIF and `--format brief` are not supported yet.
+  `--max-units N` plans at most N units. Each finding gets a key that later codebase reviews keep,
+  tracked apart from a change review's findings in `codebase-findings.json`; a finding is closed
+  only in a file of a unit whose every run finished. `--format sarif` carries the key as
+  `daYuFindingKey/v1` with a `baselineState` of `new`, `unchanged` or `updated`, and
+  `--format brief` prints a brief for a coding agent. Every codebase review, also one that
+  stopped early, is kept in the review history as kind `codebase`, which `yu brief`, the terminal
+  app and the web UI show, and which `--since-last` never starts from. When `HEAD` is the first
+  commit, `yu review` now suggests `yu review --codebase`.
   See [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the
