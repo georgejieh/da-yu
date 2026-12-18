@@ -418,6 +418,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- A high or critical finding you ignored no longer blocks a review whose specialists did not all
+  finish: such a review is inconclusive, or an error when a reviewer failed.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
