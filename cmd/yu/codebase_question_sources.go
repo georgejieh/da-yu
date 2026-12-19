@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/georgejieh/da-yu/internal/repoconfig"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/repoindex"
 )
@@ -176,7 +177,7 @@ func questionSources(ctx context.Context, f *summaryFiles, question string) ([]r
 	}
 	if len(seeds) == 0 {
 		for _, entry := range f.graph.Files() {
-			if entry.Role == repoindex.RoleSource && entry.Status == repoindex.StatusIndexed && f.sendable(entry.Path) {
+			if entry.Role == repoindex.RoleSource && entry.Status == repoindex.StatusIndexed && questionSendable(f, entry.Path) {
 				seeds = append(seeds, entry.Path)
 			}
 		}
@@ -230,7 +231,7 @@ func questionSources(ctx context.Context, f *summaryFiles, question string) ([]r
 		if len(ranges) >= 4*review.MaxQuestionSources {
 			break
 		}
-		if s.Score <= 0 || !f.sendable(s.Path) {
+		if s.Score <= 0 || !questionSendable(f, s.Path) {
 			continue
 		}
 		start, end := s.Lines()
@@ -240,6 +241,18 @@ func questionSources(ctx context.Context, f *summaryFiles, question string) ([]r
 		add(p, 1, review.MaxQuestionSourceLines)
 	}
 	return questionExcerpts(f, mergeQuestionRanges(ranges)), cut
+}
+
+// questionSendable reports a file a question may send: one f may send
+// whose index role is source, test or docs, that is not a binary file, a
+// symbolic link, a submodule or a blob that could not be read, and that is
+// not a key, certificate or .env file. The host picks a question's files,
+// so it never picks configuration or credential files.
+func questionSendable(f *summaryFiles, p string) bool {
+	entry, ok := f.entries[p]
+	return ok && f.sendable(p) && slices.Contains([]repoindex.Role{repoindex.RoleSource, repoindex.RoleTest, repoindex.RoleDocs}, entry.Role) &&
+		!slices.Contains([]repoindex.Status{repoindex.StatusBinary, repoindex.StatusSymlink, repoindex.StatusSubmodule, repoindex.StatusUnavailable}, entry.Status) &&
+		!repoconfig.SecurityFile(p)
 }
 
 // compareTrue orders true before false.
@@ -275,7 +288,7 @@ func questionHits(ctx context.Context, f *summaryFiles, terms questionTerms) ([]
 		if !visit() {
 			return false
 		}
-		if !f.sendable(s.Path) || s.Name.Empty() {
+		if !questionSendable(f, s.Path) || s.Name.Empty() {
 			return true
 		}
 		if score, exact, ok := questionMatch(s.Name.Untrusted(), terms); ok {
@@ -289,7 +302,7 @@ func questionHits(ctx context.Context, f *summaryFiles, terms questionTerms) ([]
 			if !visit() {
 				break
 			}
-			if !f.sendable(entry.Path) {
+			if !questionSendable(f, entry.Path) {
 				continue
 			}
 			best := questionHit{path: entry.Path}
@@ -310,38 +323,49 @@ func questionHits(ctx context.Context, f *summaryFiles, terms questionTerms) ([]
 	return hits, cut
 }
 
-// mergeQuestionRanges merges the overlapping ranges of each file while the
-// merged range stays within review.MaxQuestionSourceLines, and otherwise
-// starts the later range after the earlier one ends. A merged range takes
-// the lowest priority of its parts. It returns the ranges by priority.
+// mergeQuestionRanges takes the ranges by priority and keeps each one
+// whole against those of lower priority. A range that overlaps one kept
+// range of its file joins it when the two fit review.MaxQuestionSourceLines
+// and touch no other kept range; otherwise it loses the lines a kept range
+// holds, and each part left is taken in turn. A joined range keeps the
+// priority of the kept one. It returns the ranges by priority.
 func mergeQuestionRanges(ranges []questionRange) []questionRange {
-	sorted := slices.Clone(ranges)
-	slices.SortFunc(sorted, func(a, b questionRange) int {
-		return cmp.Or(strings.Compare(a.path, b.path), cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end), cmp.Compare(a.priority, b.priority))
-	})
-	var out []questionRange
-	for _, r := range sorted {
+	ordered := slices.Clone(ranges)
+	slices.SortStableFunc(ordered, func(a, b questionRange) int { return cmp.Compare(a.priority, b.priority) })
+	overlap := func(a, b questionRange) bool { return a.path == b.path && a.start <= b.end && b.start <= a.end }
+	var kept []questionRange
+	for _, r := range ordered {
 		if r.start < 1 || r.end < r.start {
 			continue
 		}
-		if n := len(out); n > 0 && out[n-1].path == r.path && r.start <= out[n-1].end {
-			last := &out[n-1]
-			if max(last.end, r.end)-last.start < review.MaxQuestionSourceLines {
-				last.end, last.priority = max(last.end, r.end), min(last.priority, r.priority)
+		pending := []questionRange{r}
+		for len(pending) > 0 {
+			p := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			at := slices.IndexFunc(kept, func(k questionRange) bool { return overlap(k, p) })
+			if at < 0 {
+				kept = append(kept, p)
 				continue
 			}
-			if r.end <= last.end {
-				last.priority = min(last.priority, r.priority)
+			k := kept[at]
+			joined := questionRange{path: k.path, start: min(k.start, p.start), end: max(k.end, p.end), priority: k.priority}
+			alone := !slices.ContainsFunc(kept, func(other questionRange) bool { return other != k && overlap(other, joined) })
+			if joined.end-joined.start < review.MaxQuestionSourceLines && alone {
+				kept[at] = joined
 				continue
 			}
-			r.start = last.end + 1
+			if p.end > k.end {
+				pending = append(pending, questionRange{path: p.path, start: k.end + 1, end: p.end, priority: p.priority})
+			}
+			if p.start < k.start {
+				pending = append(pending, questionRange{path: p.path, start: p.start, end: k.start - 1, priority: p.priority})
+			}
 		}
-		out = append(out, r)
 	}
-	slices.SortFunc(out, func(a, b questionRange) int {
+	slices.SortFunc(kept, func(a, b questionRange) int {
 		return cmp.Or(cmp.Compare(a.priority, b.priority), strings.Compare(a.path, b.path), cmp.Compare(a.start, b.start))
 	})
-	return out
+	return kept
 }
 
 // questionExcerpts reads ranges, in order, as excerpts of whole lines

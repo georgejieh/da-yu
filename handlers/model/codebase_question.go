@@ -56,18 +56,25 @@ func (w *CodebaseQuestionWriter) WithAnswerRetry(gate AnswerRetryGate) *Codebase
 // answered. A request whose facts, kept summary or sources hold a secret is
 // neither stored nor sent, and its error names the kinds of input that held
 // one (see review.CodebaseQuestionSecretKinds). An answer that is not valid
-// is sent once more with an answer retry gate.
+// is sent once more with an answer retry gate. The answer holds the
+// question as it was sent, each secret masked.
 func (w *CodebaseQuestionWriter) Write(ctx context.Context, scope audit.ReviewScope, retryDelayMilliseconds uint32, request review.CodebaseQuestionRequest, files review.SanitizationFiles) (review.CodebaseAnswer, gateway.RecordedRoute, error) {
 	if w == nil || nilInterface(ctx) || scope.Validate() != nil || request.Validate() != nil || request.ReviewScopeIdentity() != scope.Identity() {
 		return review.CodebaseAnswer{}, gateway.RecordedRoute{}, ErrInvalidCodebaseQuestionWriter
 	}
-	secrets := func(receipt review.SanitizedEgressReceipt) error {
+	var sent string
+	secrets := func(sanitized review.SanitizedModelRequest, receipt review.SanitizedEgressReceipt) error {
 		kinds := slices.DeleteFunc(request.SecretFieldKinds(receipt), func(kind string) bool {
 			return kind == review.QuestionInputQuestion || kind == review.QuestionInputTurns
 		})
 		if len(kinds) > 0 {
 			return review.NewCodebaseQuestionSecretError(kinds)
 		}
+		question, ok := review.SentCodebaseQuestion(sanitized)
+		if !ok {
+			return ErrCodebaseQuestionRefused
+		}
+		sent = question
 		return nil
 	}
 	parse := func(response provider.Response) (review.CodebaseAnswer, error) {
@@ -77,5 +84,9 @@ func (w *CodebaseQuestionWriter) Write(ctx context.Context, scope audit.ReviewSc
 		return review.DropSecretAnswerStatements(ctx, w.answers, answer)
 	}
 	errs := codebaseErrors{invalid: ErrInvalidCodebaseQuestionWriter, refused: ErrCodebaseQuestionRefused, notAnswered: ErrCodebaseQuestionNotAnswered, unchecked: ErrCodebaseQuestionAnswerUnchecked}
-	return writeCodebase(ctx, w.codebaseWriter, scope, retryDelayMilliseconds, request, files, errs, secrets, parse, check)
+	answer, route, err := writeCodebase(ctx, w.codebaseWriter, scope, retryDelayMilliseconds, request, files, errs, secrets, parse, check)
+	if err == nil {
+		answer.Question = sent
+	}
+	return answer, route, err
 }

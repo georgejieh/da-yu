@@ -10,7 +10,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"time"
+	"sync/atomic"
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/codebaseplan"
@@ -26,10 +26,11 @@ import (
 	"github.com/georgejieh/da-yu/reviewcontext"
 )
 
-// yu ask answers a question about the repository at one commit in one
+// yu ask answers a question about the repository at one commit with one
 // request on the finder's route, from the codebase facts, the kept codebase
 // summary when one is usable, and source excerpts the host picks for the
-// question. It spends as a discussion turn does: no estimate and no consent
+// question. The request may be sent again for an unusable answer or after a
+// rate limit. It spends as a discussion turn does: no estimate and no consent
 // question, refused at a key's spending limit or the ChatGPT plan's.
 
 // questionResultDocument is the JSON output of yu ask.
@@ -38,6 +39,7 @@ type questionResultDocument struct {
 	Version      int                    `json:"schema_version"`
 	Conversation string                 `json:"conversation"`
 	Head         bool                   `json:"head"`
+	Kept         bool                   `json:"kept"`
 	Turn         reviewapp.QuestionTurn `json:"turn"`
 }
 
@@ -78,27 +80,30 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	}
 	defer lock.Close()
 
-	identity := questionCheckoutIdentity(checkout)
+	home, err := filepath.Abs(checkout)
+	if err != nil {
+		return refuse(1, fmt.Sprintf("the checkout path cannot be used (%v). Nothing was sent.", err))
+	}
 	id, size := request.Conversation, 0
 	if request.Continue {
-		entries := conversationEntries(folder, identity)
+		entries := conversationEntries(folder, home)
 		if len(entries) == 0 {
 			return refuse(2, "this checkout has no conversation to continue. Nothing was sent.", "yu ask QUESTION")
 		}
 		id = entries[0].ID
 	}
-	conversation := reviewapp.Conversation{ID: id, Checkout: identity, Turns: []reviewapp.QuestionTurn{}}
+	conversation := reviewapp.Conversation{ID: id, Checkout: home, Turns: []reviewapp.QuestionTurn{}}
 	if id != "" {
 		if conversation, size, err = readConversation(folder, id); err != nil {
 			return refuse(2, fmt.Sprintf("conversation %s cannot be read (%s). Nothing was sent.", id, terminalText(err.Error(), 200)), "yu ask QUESTION")
 		}
-		if conversation.Checkout != identity {
+		if !sameCheckout(conversation.Checkout, home) {
 			return refuse(2, fmt.Sprintf("conversation %s belongs to another checkout of this repository. Nothing was sent.", id), "yu ask QUESTION")
 		}
 	} else if conversation.ID, err = newConversationID(); err != nil {
 		return refuse(1, fmt.Sprintf("a conversation ID could not be made (%v). Nothing was sent.", err))
 	}
-	if size+maxDiscussionTurnBytes > fileauthority.MaxProtectedWriteBytes {
+	if size+maxQuestionTurnBytes > fileauthority.MaxProtectedWriteBytes {
 		return refuse(3, fmt.Sprintf("conversation %s has no room for another question. Nothing was sent; ask it in a new conversation.", conversation.ID), "yu ask QUESTION")
 	}
 
@@ -155,8 +160,11 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 
 	command := latestReviewCommand(repo.template, "HEAD", "HEAD", latestReviewOptions{})
 	options, repository, _, _, err := parseLocalModelReview(command[3:])
-	if err != nil || options.investigation != "" || options.retainedMemory != "" {
-		return refuse(3, "this setup's review cannot answer questions: it does not run as a direct review. Nothing was sent.", "yu doctor")
+	if err != nil {
+		return refuse(2, "this setup's review settings cannot be used for a question (for example a --timeout over 15m). Nothing was sent.", "yu doctor")
+	}
+	if options.investigation != "" || options.retainedMemory != "" {
+		return refuse(2, "this setup's review runs as an investigation or with retained memory, which a question does not support. Nothing was sent.")
 	}
 	options.codebase, options.summary, options.repositoryChecks, options.modelChecks = true, true, false, false
 	fmt.Fprintf(notices, "A question sends your question, the earlier turns of its conversation, the codebase facts, the kept codebase summary and source excerpts to %s.\n", repo.setup.destination())
@@ -199,6 +207,12 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	if inputs.chatGPT.refuse(execution) {
 		return refuse(3, "the ChatGPT plan's usage limit is reached. Nothing was sent.", "yu doctor")
 	}
+	var retryRefused atomic.Bool
+	inputs.answerRetry = func(reserved uint64) bool {
+		allowed := inputs.spending.allowAnswerRetry(reserved)
+		retryRefused.Store(!allowed)
+		return allowed
+	}
 	result, sendErr := sendQuestion(execution, options, inputs, scope, questionRequest, files)
 	spent, spentKnown := result.Spend.UpperBoundMicroUSD, result.Spend.AllKnown
 	if result.Spend.RequestsSent == 0 {
@@ -208,6 +222,9 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	inputs.chatGPT.finish(execution)
 	if sendErr != nil {
 		code, why := questionFailure(ctx, sendErr)
+		if retryRefused.Load() && errors.Is(sendErr, review.ErrInvalidCodebaseAnswer) {
+			code, why = 3, "the model's answer was not a usable answer, and it was not asked again because that could pass a key's spending limit."
+		}
 		if result.Spend.RequestsSent == 0 && result.Spend.Plan.RequestsSent == 0 && !errors.Is(sendErr, review.ErrCodebaseQuestionSecret) {
 			why += " Nothing was sent."
 		}
@@ -222,7 +239,7 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	}
 	route := result.Route.Route
 	turn := reviewapp.QuestionTurn{
-		At: spendingNow().UTC().Truncate(time.Second), Commit: commit, Question: question, Statements: []reviewapp.QuestionStatement{},
+		At: questionTime(folder, spendingNow()), Commit: commit, Question: result.Answer.Question, Statements: []reviewapp.QuestionStatement{},
 		DroppedCitations: result.Answer.DroppedCitations, SecretStatements: result.Answer.SecretStatements,
 		Sent: reviewapp.QuestionSent{Sources: sent.Sources, SourceBytes: sent.SourceBytes, SourcesCut: cut.sources, FactsCut: sent.FactsNotListed, SearchCut: searchCut,
 			Summary: reviewapp.QuestionSummary(*selection), EarlierTurns: sent.Turns, EarlierTurnsDropped: sent.TurnsDropped},
@@ -242,10 +259,11 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	if result.Tokens.EstimatedInputTokens != nil {
 		turn.EstimatedInputTokens = *result.Tokens.EstimatedInputTokens
 	}
-	answered := reviewapp.QuestionResult{Conversation: conversation.ID, Head: isHead, Turn: &turn}
+	answered := reviewapp.QuestionResult{Conversation: conversation.ID, Head: isHead, Turn: &turn, Kept: true}
 	conversation.Turns = append(conversation.Turns, turn)
 	if err := keepConversation(ctx, folder, conversation); err != nil {
-		answered.Code, answered.Problem = 1, fmt.Sprintf("the model answered, but the answer could not be saved in conversation %s (%v), so it is not part of the conversation. Its cost still counts toward spending.", conversation.ID, err)
+		answered.Kept, answered.Code = false, 1
+		answered.Problem = fmt.Sprintf("the answer was not saved (%v): it is not part of conversation %s, and a follow-up will not see it. Its cost still counts toward spending.", err, conversation.ID)
 	}
 	return answered
 }
@@ -357,7 +375,7 @@ func runAsk(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	result := askCodebase(ctx, checkout, dir, request, stderr)
 	if result.Turn != nil && format == "json" {
-		encoded, err := json.Marshal(questionResultDocument{Contract: questionResultContract, Version: 1, Conversation: result.Conversation, Head: result.Head, Turn: *result.Turn})
+		encoded, err := json.Marshal(questionResultDocument{Contract: questionResultContract, Version: 1, Conversation: result.Conversation, Head: result.Head, Kept: result.Kept, Turn: *result.Turn})
 		if err != nil {
 			return commandFail(stderr, 1, "ask", fmt.Sprintf("the answer could not be written (%v).", err))
 		}
@@ -427,6 +445,8 @@ func questionText(result reviewapp.QuestionResult) string {
 		fmt.Fprintf(&b, "Dropped from the answer: %d citation%s that did not check, %d statement%s holding a secret.\n", t.DroppedCitations, initPlural(t.DroppedCitations), t.SecretStatements, initPlural(t.SecretStatements))
 	}
 	fmt.Fprintln(&b, discussionCostLine(reviewapp.DiscussionTurn{CostMicroUSD: t.CostMicroUSD, CostKnown: t.CostKnown}))
-	fmt.Fprintf(&b, "Conversation %s. Ask a follow-up with: yu ask --continue \"...\"\n", result.Conversation)
+	if result.Kept {
+		fmt.Fprintf(&b, "Conversation %s. Ask a follow-up with: yu ask --continue \"...\"\n", result.Conversation)
+	}
 	return b.String()
 }

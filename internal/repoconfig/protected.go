@@ -47,6 +47,12 @@ func Protected(filePath string) bool {
 		syntaxanalysis.IsDependencyManifest(filePath) || syntaxanalysis.IsDependencyLockFile(filePath) || strings.HasPrefix(base, "dockerfile") {
 		return true
 	}
+	return SecurityFile(filePath)
+}
+
+// SecurityFile reports whether filePath matches the security reviewer's
+// path globs: key and certificate files and .env files.
+func SecurityFile(filePath string) bool {
 	for _, glob := range securityGlobs {
 		if pathglob.Match(glob, filePath) {
 			return true

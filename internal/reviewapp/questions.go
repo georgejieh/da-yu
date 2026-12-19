@@ -86,7 +86,8 @@ type QuestionTurn struct {
 }
 
 // Conversation is the questions asked in one conversation of a checkout,
-// oldest turn first. Checkout identifies the checkout it belongs to.
+// oldest turn first. Checkout is the path of the checkout it belongs to;
+// another spelling of the same folder is the same checkout.
 type Conversation struct {
 	ID       string         `json:"id"`
 	Checkout string         `json:"checkout"`
@@ -105,15 +106,17 @@ type ConversationEntry struct {
 
 // QuestionResult is how a question ended. Code is the exit code `yu ask`
 // exits with: 0 answered, 1 failed, 2 refused as given, 3 refused or at a
-// limit. Problem and Hint say why it was not answered; Turn is the turn
-// kept, also when it could not be saved; Head says Turn's commit is HEAD;
-// Notices are the lines `yu ask` prints on standard error.
+// limit, and 4 for a setup that cannot be used. Problem and Hint say why it
+// was not answered or not saved; Turn is the answered turn and Kept says it
+// was saved in Conversation; Head says Turn's commit is HEAD; Notices are
+// the lines `yu ask` prints on standard error.
 type QuestionResult struct {
 	Code         int           `json:"code"`
 	Problem      string        `json:"problem,omitempty"`
 	Hint         string        `json:"hint,omitempty"`
 	Conversation string        `json:"conversation,omitempty"`
 	Head         bool          `json:"head,omitempty"`
+	Kept         bool          `json:"kept,omitempty"`
 	Turn         *QuestionTurn `json:"turn,omitempty"`
 	Notices      []string      `json:"notices,omitempty"`
 }

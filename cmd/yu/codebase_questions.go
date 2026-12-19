@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -39,6 +40,23 @@ const (
 	// maxConversationsListed bounds the entries of the folder a listing
 	// reads.
 	maxConversationsListed = 256
+	// maxQuestionTurnBytes bounds one kept turn as its conversation file
+	// encodes it, so a turn is refused before it is sent when the file has
+	// no room for it. JSON escapes <, > and &, and U+2028 and U+2029, as six
+	// bytes, so a text takes at most six bytes for each byte or rune: the
+	// question, at most review.MaxAnswerRunes of statement text, and the path
+	// and label of each citation. 64 KiB more holds the keys, names, numbers
+	// and indentation.
+	maxQuestionTurnBytes = 6*(review.MaxDiscussionMessageBytes+review.MaxAnswerRunes+review.MaxAnswerStatements*review.MaxAnswerCitations*review.MaxAnswerCitationBytes) + 64<<10
+	// maxQuestionFactsCut bounds a turn's facts left out: eight fact lists,
+	// each counted up to 1<<24 as a request counts them.
+	maxQuestionFactsCut = 8 << 24
+	// maxQuestionCostMicroUSD and maxQuestionTokens bound a kept turn's
+	// cost and token counts.
+	maxQuestionCostMicroUSD = 1 << 40
+	maxQuestionTokens       = 1 << 32
+	// maxCheckoutPathBytes bounds the checkout path a conversation keeps.
+	maxCheckoutPathBytes = 4 << 10
 )
 
 var (
@@ -57,12 +75,6 @@ type conversationFile struct {
 	reviewapp.Conversation
 }
 
-// questionCheckoutIdentity identifies a checkout by the digest of its path.
-func questionCheckoutIdentity(checkout string) string {
-	digest := sha256.Sum256([]byte(filepath.Clean(checkout)))
-	return hex.EncodeToString(digest[:])
-}
-
 // newConversationID is a new random conversation ID.
 func newConversationID() (string, error) {
 	nonce := make([]byte, 8)
@@ -74,8 +86,9 @@ func newConversationID() (string, error) {
 
 // readConversation reads the conversation id of folder strictly, and the
 // size of its file. A folder that is not private, a file that is not a
-// private regular file within the protected write limit, unknown fields,
-// values out of their bounds, and an ID that is not the file's are refused.
+// private regular file within the protected write limit, a repeated key,
+// unknown fields, values out of their bounds, and an ID that is not the
+// file's are refused.
 func readConversation(folder, id string) (reviewapp.Conversation, int, error) {
 	if !conversationID.MatchString(id) {
 		return reviewapp.Conversation{}, 0, errors.New("not a conversation ID")
@@ -87,6 +100,9 @@ func readConversation(folder, id string) (reviewapp.Conversation, int, error) {
 	content, err := readProtectedFile(filepath.Join(folder, id+".json"), fileauthority.MaxProtectedWriteBytes)
 	if err != nil {
 		return reviewapp.Conversation{}, 0, err
+	}
+	if review.RejectDuplicateJSONKeys(content) != nil {
+		return reviewapp.Conversation{}, 0, errors.New("the file is not one JSON document with distinct keys")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
@@ -104,15 +120,21 @@ func readConversation(folder, id string) (reviewapp.Conversation, int, error) {
 }
 
 func validConversation(c reviewapp.Conversation) bool {
-	if !conversationID.MatchString(c.ID) || len(c.Checkout) != 64 || strings.Trim(c.Checkout, "0123456789abcdef") != "" || len(c.Turns) == 0 {
+	if !conversationID.MatchString(c.ID) || !validCheckoutPath(c.Checkout) || len(c.Turns) == 0 {
 		return false
 	}
-	for _, turn := range c.Turns {
-		if !validQuestionTurn(turn) {
+	for i, turn := range c.Turns {
+		if !validQuestionTurn(turn) || turn.Sent.EarlierTurns+turn.Sent.EarlierTurnsDropped > i || i > 0 && turn.At.Before(c.Turns[i-1].At) {
 			return false
 		}
 	}
 	return true
+}
+
+// validCheckoutPath reports an absolute, clean path without control
+// characters.
+func validCheckoutPath(p string) bool {
+	return len(p) <= maxCheckoutPathBytes && utf8.ValidString(p) && filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsFunc(p, unicode.IsControl)
 }
 
 func validQuestionTurn(t reviewapp.QuestionTurn) bool {
@@ -122,12 +144,16 @@ func validQuestionTurn(t reviewapp.QuestionTurn) bool {
 		t.DroppedCitations < 0 || t.DroppedCitations > review.MaxAnswerStatements*review.MaxAnswerCitations || t.SecretStatements < 0 || t.SecretStatements > review.MaxAnswerStatements ||
 		!review.ValidCodebaseSummaryModel(t.Provider) || !review.ValidCodebaseSummaryModel(t.Route) || !review.ValidCodebaseSummaryModel(t.Model) || !questionRunID.MatchString(t.RunID) ||
 		!summary.Valid() || t.Sent.Sources < 0 || t.Sent.Sources > review.MaxQuestionSources || t.Sent.SourceBytes < 0 || t.Sent.SourceBytes > review.MaxQuestionSources*review.MaxQuestionSourceBytes ||
-		t.Sent.SourcesCut < 0 || t.Sent.SourcesCut > review.MaxQuestionSources || t.Sent.FactsCut < 0 || t.Sent.EarlierTurns < 0 || t.Sent.EarlierTurns > review.MaxQuestionTurns ||
-		t.Sent.EarlierTurnsDropped < 0 {
+		t.Sent.SourcesCut < 0 || t.Sent.SourcesCut > review.MaxQuestionSources || t.Sent.FactsCut < 0 || t.Sent.FactsCut > maxQuestionFactsCut ||
+		t.Sent.EarlierTurns < 0 || t.Sent.EarlierTurns > review.MaxQuestionTurns || t.Sent.EarlierTurnsDropped < 0 || t.CostMicroUSD > maxQuestionCostMicroUSD ||
+		max(t.InputTokens, t.OutputTokens, t.CachedInputTokens, t.EstimatedInputTokens) > maxQuestionTokens || t.CachedInputTokens > t.InputTokens ||
+		!t.TokensKnown && (t.InputTokens != 0 || t.OutputTokens != 0 || t.CachedInputTokens != 0) {
 		return false
 	}
+	runes := 0
 	for _, s := range t.Statements {
-		if !review.ValidAnswerStatement(s.Text) || len(s.Cites) > review.MaxAnswerCitations || s.Uncited != (len(s.Cites) == 0) {
+		runes += utf8.RuneCountInString(s.Text)
+		if !review.ValidAnswerStatement(s.Text) || len(s.Cites) > review.MaxAnswerCitations || s.Uncited != (len(s.Cites) == 0) || runes > review.MaxAnswerRunes {
 			return false
 		}
 		for _, c := range s.Cites {
@@ -139,15 +165,15 @@ func validQuestionTurn(t reviewapp.QuestionTurn) bool {
 	return true
 }
 
-// conversationEntries lists the readable conversations of checkout in
-// folder, the one asked in last first. A conversation that cannot be read
+// readConversations reads the conversations of folder, at most
+// maxConversationsListed entries of it. A conversation that cannot be read
 // is skipped.
-func conversationEntries(folder, checkout string) []reviewapp.ConversationEntry {
+func readConversations(folder string) []reviewapp.Conversation {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return nil
 	}
-	var out []reviewapp.ConversationEntry
+	var out []reviewapp.Conversation
 	for i, entry := range entries {
 		if i == maxConversationsListed {
 			break
@@ -155,16 +181,42 @@ func conversationEntries(folder, checkout string) []reviewapp.ConversationEntry 
 		if !entry.Type().IsRegular() || !conversationName.MatchString(entry.Name()) {
 			continue
 		}
-		c, _, err := readConversation(folder, strings.TrimSuffix(entry.Name(), ".json"))
-		if err != nil || c.Checkout != checkout {
-			continue
+		if c, _, err := readConversation(folder, strings.TrimSuffix(entry.Name(), ".json")); err == nil {
+			out = append(out, c)
 		}
-		out = append(out, reviewapp.ConversationEntry{ID: c.ID, Turns: len(c.Turns), Started: c.Turns[0].At, Updated: c.Turns[len(c.Turns)-1].At, FirstQuestion: c.Turns[0].Question})
+	}
+	return out
+}
+
+// conversationEntries lists the readable conversations of checkout in
+// folder, the one asked in last first. A conversation belongs to the
+// checkout whose folder is the same folder as the one it keeps, however
+// either path is spelled.
+func conversationEntries(folder, checkout string) []reviewapp.ConversationEntry {
+	var out []reviewapp.ConversationEntry
+	for _, c := range readConversations(folder) {
+		if sameCheckout(c.Checkout, checkout) {
+			out = append(out, reviewapp.ConversationEntry{ID: c.ID, Turns: len(c.Turns), Started: c.Turns[0].At, Updated: c.Turns[len(c.Turns)-1].At, FirstQuestion: c.Turns[0].Question})
+		}
 	}
 	slices.SortFunc(out, func(a, b reviewapp.ConversationEntry) int {
 		return cmp.Or(b.Updated.Compare(a.Updated), strings.Compare(b.ID, a.ID))
 	})
 	return out
+}
+
+// questionTime is the time of a turn kept now in folder, whose lock the
+// caller holds: later than the last turn of every conversation there, by
+// one nanosecond when the clock has not passed it, so the conversation
+// written last is the newest.
+func questionTime(folder string, now time.Time) time.Time {
+	at := now.UTC()
+	for _, c := range readConversations(folder) {
+		if last := c.Turns[len(c.Turns)-1].At; !at.After(last) {
+			at = last.Add(time.Nanosecond)
+		}
+	}
+	return at
 }
 
 // keepConversation writes c to folder, whose lock the caller holds, then
@@ -219,7 +271,7 @@ func listConversations(ctx context.Context, checkout string) []reviewapp.Convers
 	if dir == "" {
 		return nil
 	}
-	return conversationEntries(filepath.Join(dir, questionsFolder), questionCheckoutIdentity(checkout))
+	return conversationEntries(filepath.Join(dir, questionsFolder), checkout)
 }
 
 // openConversation reads the conversation id of the checkout, for the
@@ -230,7 +282,7 @@ func openConversation(ctx context.Context, checkout, id string) (reviewapp.Conve
 		return reviewapp.Conversation{}, errors.New("this checkout has no setup")
 	}
 	c, _, err := readConversation(filepath.Join(dir, questionsFolder), id)
-	if err == nil && c.Checkout != questionCheckoutIdentity(checkout) {
+	if err == nil && !sameCheckout(c.Checkout, checkout) {
 		err = errors.New("the conversation belongs to another checkout")
 	}
 	return c, err

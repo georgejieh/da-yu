@@ -371,9 +371,12 @@ yu ask [--continue | --conversation ID] [--commit REV] [--format text|json] [--d
 ```
 
 Answers a question about the codebase at one commit with the setup's finder
-model, from the codebase facts, the kept codebase summary and excerpts of the
-files the question names. Each statement of the answer shows the source lines
-or facts it cites, or that it has none. See [questions](codebase.md#questions).
+model. It sends the question, the earlier turns of its conversation, the
+codebase facts, the kept codebase summary and excerpts of source, test and
+documentation files that Da Yu picks by the question's words and the index's
+ranking ([what a question sends](codebase.md#what-a-question-sends)). Each
+statement of the answer shows the source lines or facts it cites, or that it
+has none. See [questions](codebase.md#questions).
 
 | Flag | Meaning |
 | --- | --- |
@@ -386,9 +389,10 @@ or facts it cites, or that it has none. See [questions](codebase.md#questions).
 QUESTION is one argument of at most 2 KiB after trimming. Put `--` before a
 question that starts with `-`. A question costs as a discussion turn does: it
 asks nothing first, honors the spending limits and records its spend. The
-command exits `0` with an answer, `3` when the question is refused, `2` for a
-usage error and `1` when the request fails or the turn cannot be kept. See
-[exit codes](exit-codes.md#yu-ask).
+command exits `0` with an answer, `3` when the question is refused or the
+provider does not answer, `4` when the setup cannot be used, `2` for a usage
+error or a setup of another checkout, and `1` when the request fails or the
+answered turn cannot be saved. See [exit codes](exit-codes.md#yu-ask).
 
 ### `yu brief`
 

@@ -71,7 +71,7 @@ const (
 	checkAuthoringSanitizableWireShapeIdentity   = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
 	customChecksSanitizableWireShapeIdentity     = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
 	codebaseSummarySanitizableWireShapeIdentity  = "983a818dde83b5eacb2e78f1e107daaac5cbd75290f33a695331896400966b79"
-	codebaseQuestionSanitizableWireShapeIdentity = "2a468a0c696c43daad28d0aa7a306bddbb48555a802ef6c68f04ddc7f610a7d8"
+	codebaseQuestionSanitizableWireShapeIdentity = "41dbc7292a86002790288d36bc45f3873f6b91c84c9449126324e2938dd2e1c1"
 )
 
 func wireShapeIdentity(root reflect.Type) string {

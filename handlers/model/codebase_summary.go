@@ -100,7 +100,7 @@ func (w *CodebaseSummaryWriter) Write(ctx context.Context, scope audit.ReviewSco
 	if w == nil || nilInterface(ctx) || scope.Validate() != nil || request.Validate() != nil || request.ReviewScopeIdentity() != scope.Identity() || lines == nil {
 		return review.CodebaseSummary{}, gateway.RecordedRoute{}, ErrInvalidCodebaseSummaryWriter
 	}
-	secrets := func(receipt review.SanitizedEgressReceipt) error {
+	secrets := func(_ review.SanitizedModelRequest, receipt review.SanitizedEgressReceipt) error {
 		if kinds := request.SecretFieldKinds(receipt); len(kinds) > 0 {
 			return review.NewCodebaseSummarySecretError(kinds)
 		}
@@ -127,10 +127,11 @@ type codebaseRequest interface {
 
 // writeCodebase sanitizes, stores, authorizes and sends request, and
 // returns its answer as parse reads it and check keeps it. secrets returns
-// the error of a receipt that stops the request before it is stored. An
+// the error of a sanitized request and its receipt that stops the request
+// before it is stored. An
 // answer parse refuses is sent once more through the answer retry gate.
 func writeCodebase[T any](ctx context.Context, w codebaseWriter, scope audit.ReviewScope, retryDelayMilliseconds uint32, request codebaseRequest, files review.SanitizationFiles, errs codebaseErrors,
-	secrets func(review.SanitizedEgressReceipt) error, parse func(provider.Response) (T, error), check func(context.Context, T) (T, error)) (T, gateway.RecordedRoute, error) {
+	secrets func(review.SanitizedModelRequest, review.SanitizedEgressReceipt) error, parse func(provider.Response) (T, error), check func(context.Context, T) (T, error)) (T, gateway.RecordedRoute, error) {
 	var none T
 	started := w.clock.Now().UTC()
 	if ctx.Err() != nil || started.UnixMilli() <= 0 {
@@ -148,7 +149,7 @@ func writeCodebase[T any](ctx context.Context, w codebaseWriter, scope audit.Rev
 	if err != nil {
 		return none, gateway.RecordedRoute{}, fmt.Errorf("%w: %w", errs.refused, err)
 	}
-	if err := secrets(receipt); err != nil {
+	if err := secrets(sanitized, receipt); err != nil {
 		return none, gateway.RecordedRoute{}, err
 	}
 	requestArtifact, receiptArtifact, err := review.NewSanitizedEgressArtifacts(rawArtifact, sanitized, receipt, w.expected, started)
