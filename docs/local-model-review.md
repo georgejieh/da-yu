@@ -641,7 +641,7 @@ The finder's `codebase` object also lists up to 12 measured [conventions](codeba
 
 ### The kept codebase summary
 
-When [`yu codebase summary`](codebase.md#summary) has kept a summary of the commit it is selected for, the base commit of a change review or the reviewed commit of a codebase review, or of an ancestor of that commit, each finder request of the review carries it as the `codebase_summary` object, with the commit it was written for, the model that wrote it and how many paths differ between that commit and the one it was selected for. The checker never gets it, and a finding cannot cite it as evidence. It is left out when the modules, `.da-yu/codebase.md` or `.da-yu/ignore` changed since its commit, when the map lists only some modules and the summary is of another commit, when a request has no room left for it, or when it could not be checked in the review's preparation time ([details](codebase.md#the-kept-summary-in-reviews)).
+When [`yu codebase summary`](codebase.md#summary) has kept a summary of the commit it is selected for, the base commit of a change review or the reviewed commit of a codebase review, or of an ancestor of that commit, each finder request of the review that has room carries it as the `codebase_summary` object, with the commit it was written for, the model that wrote it and how many paths differ between that commit and the one it was selected for. The checker never gets it, and a finding cannot cite it as evidence. It is left out when the modules, `.da-yu/codebase.md` or `.da-yu/ignore` changed since its commit, when the map lists only some modules and the summary is of another commit, when a request has no room left for it, or when it could not be checked in the review's preparation time ([details](codebase.md#the-kept-summary-in-reviews)).
 
 The result says what the review did with it, in text and Markdown:
 
@@ -656,7 +656,7 @@ There is no line when none is kept. In JSON, the result, a review set and a code
 - `no_statements`: it has no statement to send.
 - `no_room`: no finder request had room for a statement.
 - `not_reached`: no finder request was built to carry it, for example when the review was refused first.
-- `not_checked`: Git could not place or compare its commit, the review has no checkout, or the review did not reach the selection. With no summary selected, `commit` and `model` are absent.
+- `not_checked`: Git could not place or compare its commit, records are kept and the review has no checkout to place them in, or the review did not reach the selection. With no summary selected, `commit` and `model` are absent.
 - `not_counted_in_time`: the preparation time ran out first, with or without a selected summary.
 
 A review set or codebase review reports `sent` when any finder request carried it. The field is absent only from an investigation and from a review without a repository index. The review history keeps the same object.
