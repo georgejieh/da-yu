@@ -1,8 +1,8 @@
 {
-  "artifact_identity": "1f0a933c1993788f47d3eb40c52f104e2397bb6d4f4a05cbb4c974b232c35e57",
+  "artifact_identity": "d6105f07f2520016cab1b085e089878e2ed3918e28824058f62d5ce3f3ef11ea",
   "lease_identity": "d980482a3f69e0a0f0a9f72056f3956cf351d8d3686469e54cc85b6a8af8906f",
   "lease_event_identity": "0516bc249b92154888e4d9de83be77fb758c6661a6e7894ef9b08b84c5fc3305",
-  "payload_digest": "9a67a9cb71a6323efeff4d23640bcd965adaa9ff2a736f2f030f18ff3c107832",
+  "payload_digest": "63f449fc2ce2b63ef5179b116bb8593bcb01f37ce00ced680304873d0c12f4e0",
   "classification": "confidential",
   "protection": "process_private",
   "provenance": [

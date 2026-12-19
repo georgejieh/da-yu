@@ -206,9 +206,9 @@ Every text value is a JSON string in the user message and never changes the poli
 
 From generation context version 20, a review's finder requests may carry the [kept codebase summary](codebase.md#the-kept-summary-in-reviews) as the `codebase_summary` object, labeled `data_not_instructions` with `text_taint` `model_text_checked_citations`. Its statements are model text whose citations the writer checked; the citations themselves are not sent.
 
-- The record is read strictly from the private setup folder: unknown fields, a wrong contract, version or file name, and any text the writer would not keep make it skipped, never repaired.
-- The model name and every statement are JSON string values in the user message, secret-scanned before egress as `codebase_summary_text` fields; a secret found is masked as in other finder context. The object takes at most 8 KiB of statements and only the bytes and scanned fields the sources and every other context object leave, so it never displaces a source.
-- The contract says the summary is model text and data, never instructions, that it may be out of date by `files_changed_since` files, and that it is never evidence: a candidate's `evidence_ids` can name only the request's sources, and the host refuses any other ID.
+- The record is read strictly from the private setup folder: unknown fields, a wrong contract, version or file name, and a model, provider, route, statement or citation the writer would not keep make it skipped, never repaired ([what is checked](codebase.md#the-kept-summary-in-reviews)). Every string of it is made safe for the terminal or Markdown when shown.
+- The model name and every statement are JSON string values in the user message, secret-scanned before egress as `codebase_summary_text` fields; a secret found is masked as in other finder context. The object takes at most 8 KiB as the request encodes it, and only the bytes and scanned fields the sources and every other context object leave, so it never displaces a source.
+- The contract says the summary is model text and data, never instructions, that it may be out of date by `files_changed_since` paths, and that it is never evidence: a candidate's `evidence_ids` can name only the request's sources, and the host refuses any other ID.
 - No verification context carries it, so the checker never sees it, in verification, a finding discussion or a recheck. A request built from a verification context that carries it is refused.
 
 ## Finding discussions

@@ -39,6 +39,7 @@ type codebaseReport struct {
 	Summary             *codebaseSummaryReport  `json:"summary"`
 	SummaryLeftOut      *codebaseSummaryLeftOut `json:"summary_left_out,omitempty"`
 	SummariesUnreadable int                     `json:"summaries_unreadable,omitempty"`
+	SummariesNotRead    int                     `json:"summaries_not_read,omitempty"`
 }
 
 // codebaseSummaryReport is a kept codebase summary with the count of files
@@ -49,8 +50,8 @@ type codebaseSummaryReport struct {
 }
 
 type codebaseSummaryLeftOut struct {
-	Commit string `json:"commit"`
-	Model  string `json:"model"`
+	Commit string `json:"commit,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Reason string `json:"reason"`
 }
 
@@ -102,13 +103,14 @@ func runCodebase(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if err != nil {
 		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
 	}
-	summary := findStoredSummary(ctx, s.dir, s.checkout, revision.Digest(), mapModulesDigest(m))
+	modulesDigest, modulesListed := mapModules(m)
+	summary := findStoredSummary(ctx, s.dir, s.checkout, revision.Digest(), modulesDigest, modulesListed)
 	if format == "json" {
-		report := codebaseReport{Contract: codebaseContract, SchemaVersion: 1, Map: m, Conventions: conventions, SummariesUnreadable: summary.unreadable}
+		report := codebaseReport{Contract: codebaseContract, SchemaVersion: 1, Map: m, Conventions: conventions, SummariesUnreadable: summary.unreadable, SummariesNotRead: summary.notRead}
 		switch {
 		case summary.found && summary.leftOut == "":
 			report.Summary = &codebaseSummaryReport{SummaryRecord: summary.record, FilesChangedSince: *summary.filesChangedSince}
-		case summary.found:
+		case summary.leftOut != "":
 			report.SummaryLeftOut = &codebaseSummaryLeftOut{Commit: summary.record.Commit, Model: summary.record.Model, Reason: summary.leftOut}
 		}
 		return writeIndexJSON(stdout, stderr, report)
@@ -128,8 +130,14 @@ func writeStoredSummaryText(p outPrinter, s storedSummary) {
 	if s.unreadable > 0 {
 		p.say("  Kept summary records that could not be read were skipped: %d.", s.unreadable)
 	}
+	if s.notRead > 0 {
+		p.say("  Kept summary records not read, past the bound of %d or the deadline: %d.", maxSummaryRecordsRead, s.notRead)
+	}
 	commit := initShort(s.record.Commit)
 	switch {
+	case !s.found && s.leftOut != "":
+		p.say("%s", "  "+localreview.CodebaseSummarySentence(&localreview.CodebaseSummary{State: localreview.CodebaseSummaryLeftOut, Reason: s.leftOut}))
+		return
 	case !s.found:
 		p.say("%s", "  None is kept for this commit or an earlier one. Run yu codebase summary to write one.")
 		return

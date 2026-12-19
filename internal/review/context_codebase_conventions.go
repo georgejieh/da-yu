@@ -63,7 +63,8 @@ func generationCodebaseOf(w *codebaseWire) *generationCodebaseWire {
 
 // conventionsWithin lists the valid conventions of f, most supported first,
 // at most MaxSummaryConventions, as many as fit with w in maxBytes and
-// maxFields; the rest are counted as not listed.
+// maxFields; the rest are counted as not listed. The count takes bytes too:
+// when not even it fits, the object carries neither.
 func (f CodebaseFacts) conventionsWithin(w *codebaseWire, maxBytes, maxFields int) codebaseConventions {
 	var valid []codebaseConventionWire
 	for _, c := range f.Conventions {
@@ -73,14 +74,13 @@ func (f CodebaseFacts) conventionsWithin(w *codebaseWire, maxBytes, maxFields in
 		}
 	}
 	slices.SortStableFunc(valid, func(a, b codebaseConventionWire) int { return cmp.Compare(b.Count, a.Count) })
-	n := min(len(valid), MaxSummaryConventions)
-	for ; n > 0; n-- {
+	for n := min(len(valid), MaxSummaryConventions); n >= 0; n-- {
 		value := codebaseConventions{items: valid[:n:n], notListed: len(f.Conventions) - n}
 		if codebaseFields(w)+conventionFields(value.items) <= maxFields && generationCodebaseBytes(value.object(w)) <= maxBytes {
 			return value
 		}
 	}
-	return codebaseConventions{notListed: len(f.Conventions)}
+	return codebaseConventions{}
 }
 
 // conventionFields counts the fields of conventions the secret scan reads:

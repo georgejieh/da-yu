@@ -495,6 +495,15 @@ func TestLocalGitInvestigationReadsUnselectedSnapshotAndVerifies(t *testing.T) {
 	if len(captures) != 5 || len(receipt.Investigation.Turns) != 5 || receipt.Investigation.ToolCalls != 3 || receipt.Investigation.ReturnedBytes == 0 || receipt.Investigation.ReturnedBytes > 32768 {
 		t.Fatal("missing real turns, tools, or cumulative bounded receipt")
 	}
+	// An investigation neither sends nor reports a kept codebase summary.
+	for index, capture := range captures {
+		if bytes.Contains(capture.raw, []byte("codebase_summary")) {
+			t.Fatalf("turn %d carries a codebase summary", index+1)
+		}
+	}
+	if bytes.Contains(stdout.Bytes(), []byte("codebase_summary")) {
+		t.Fatal("the investigation reports a codebase summary")
+	}
 	seen := map[string]bool{}
 	seenAuthority := map[string]bool{}
 	seenOutcome := map[string]bool{}

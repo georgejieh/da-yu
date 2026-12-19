@@ -787,9 +787,9 @@ func summaryDroppedText(r reviewcontext.SummaryRecord) string {
 	return "Dropped from the model's answers: " + strings.Join(parts, ", ") + "."
 }
 
-// summaryCitationText words a citation; place formats a path and lines and
-// text any other repository text.
-func summaryCitationText(c reviewcontext.SummaryRecordCitation, place func(string) string, text func(string) string) string {
+// summaryCitationText words a citation; place formats a path and lines,
+// text any other repository text and word the kind.
+func summaryCitationText(c reviewcontext.SummaryRecordCitation, place, text, word func(string) string) string {
 	at := ""
 	if c.Path != "" {
 		at = fmt.Sprintf("%s:%d", c.Path, c.StartLine)
@@ -801,7 +801,7 @@ func summaryCitationText(c reviewcontext.SummaryRecordCitation, place func(strin
 	if c.Kind == review.SummaryCiteFile {
 		return at
 	}
-	words := strings.ReplaceAll(c.Kind, "_", " ") + " " + text(c.Label)
+	words := word(strings.ReplaceAll(c.Kind, "_", " ")) + " " + text(c.Label)
 	if at != "" {
 		words += " at " + at
 	}
@@ -813,7 +813,7 @@ func summaryCitationText(c reviewcontext.SummaryRecordCitation, place func(strin
 func summaryText(r reviewcontext.SummaryRecord) string {
 	var b strings.Builder
 	safe := func(s string) string { return terminalText(s, 600) }
-	fmt.Fprintln(&b, summaryHeader(safe(r.Model), r.Commit))
+	fmt.Fprintln(&b, summaryHeader(safe(r.Model), safe(r.Commit)))
 	if text := summaryDroppedText(r); text != "" {
 		fmt.Fprintln(&b, text)
 	}
@@ -828,7 +828,7 @@ func summaryText(r reviewcontext.SummaryRecord) string {
 		for _, statement := range section.Statements {
 			var cites []string
 			for _, c := range statement.Cites {
-				cites = append(cites, summaryCitationText(c, safe, safe))
+				cites = append(cites, summaryCitationText(c, safe, safe, safe))
 			}
 			fmt.Fprintf(&b, "  - %s (%s)\n", safe(statement.Text), strings.Join(cites, "; "))
 		}
@@ -836,12 +836,15 @@ func summaryText(r reviewcontext.SummaryRecord) string {
 	return b.String()
 }
 
-// summaryMarkdown is a summary as Markdown, citations as `path:line`.
+// summaryMarkdown is a summary as Markdown, citations as `path:line`, its
+// repository and model text made safe for a terminal first.
 func summaryMarkdown(r reviewcontext.SummaryRecord) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", summaryHeader(localreview.MarkdownCode(r.Model), r.Commit))
-	if text := summaryDroppedText(r); text != "" {
-		fmt.Fprintf(&b, "\n%s\n", text)
+	code := func(s string) string { return localreview.MarkdownCode(terminalText(s, 600)) }
+	text := func(s string) string { return localreview.MarkdownText(terminalText(s, 600)) }
+	fmt.Fprintf(&b, "%s\n", summaryHeader(code(r.Model), text(r.Commit)))
+	if dropped := summaryDroppedText(r); dropped != "" {
+		fmt.Fprintf(&b, "\n%s\n", dropped)
 	}
 	if r.Scope.Kind == reviewcontext.SummaryScopeModules {
 		fmt.Fprintf(&b, "\nWritten from the summaries of %d module%s; %d left out.\n", len(r.Scope.Modules), initPlural(len(r.Scope.Modules)), len(r.Scope.LeftOut))
@@ -854,9 +857,9 @@ func summaryMarkdown(r reviewcontext.SummaryRecord) string {
 		for _, statement := range section.Statements {
 			var cites []string
 			for _, c := range statement.Cites {
-				cites = append(cites, summaryCitationText(c, localreview.MarkdownCode, localreview.MarkdownCode))
+				cites = append(cites, summaryCitationText(c, code, code, text))
 			}
-			fmt.Fprintf(&b, "- %s (%s)\n", localreview.MarkdownText(statement.Text), strings.Join(cites, "; "))
+			fmt.Fprintf(&b, "- %s (%s)\n", text(statement.Text), strings.Join(cites, "; "))
 		}
 	}
 	return b.String()

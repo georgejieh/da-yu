@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/repoarch"
 )
 
 // A summary record is a checked codebase summary as yu codebase summary
@@ -183,20 +184,59 @@ func canonicalJSON(value any) ([]byte, error) {
 var ErrInvalidSummaryRecord = errors.New("invalid codebase summary record")
 
 // DecodeSummaryRecord reads a kept summary strictly: one JSON document of
-// this contract and version without unknown fields, with full digests and
-// the commit, model and sections ContextSummary accepts.
+// this contract and version without unknown fields, with full digests, the
+// commit, model and sections ContextSummary accepts, and every other field
+// within the bounds the writer keeps: provider and route as the model, the
+// scope's kind and size, counts that are not negative, and one to four
+// citations a statement, each as review.ValidCodebaseSummaryCitation
+// accepts it.
 func DecodeSummaryRecord(content []byte) (SummaryRecord, error) {
 	var r SummaryRecord
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF || r.Contract != SummaryRecordContract || r.SchemaVersion != SummaryRecordVersion ||
-		!summaryDigest(r.FactsDigest) || !summaryDigest(r.ModulesDigest) || !summaryDigest(r.SteeringDigest) {
+		!summaryDigest(r.FactsDigest) || !summaryDigest(r.ModulesDigest) || !summaryDigest(r.SteeringDigest) || !validSummaryRecordFields(r) {
 		return SummaryRecord{}, ErrInvalidSummaryRecord
 	}
 	if _, err := ContextSummary(r, 0); err != nil {
 		return SummaryRecord{}, ErrInvalidSummaryRecord
 	}
 	return r, nil
+}
+
+// validSummaryRecordFields checks what ContextSummary does not: the
+// provider, route and time, the scope's kind and size, the counts and the
+// citations. Scope roots are module roots of the map as the writer found
+// them, printed only as counts.
+func validSummaryRecordFields(r SummaryRecord) bool {
+	c := r.Cut.CodebaseSummaryCounts
+	for _, n := range []int{c.Modules, c.Edges, c.Owners, c.Boundaries, c.Areas, c.Features, c.PublicAPI, c.Conventions, c.Signatures, c.Headings, c.Excerpts, c.EntryPoints, c.Statements,
+		r.Cut.SteeringBytes, r.RequestsSent, r.DroppedStatements, r.DroppedCitations, r.SecretStatements} {
+		if n < 0 {
+			return false
+		}
+	}
+	if !review.ValidCodebaseSummaryModel(r.Provider) || !review.ValidCodebaseSummaryModel(r.Route) || r.WrittenAt.IsZero() {
+		return false
+	}
+	roots := slices.Concat(r.Scope.Modules, r.Scope.Empty, r.Scope.LeftOut)
+	switch {
+	case r.Scope.Kind == SummaryScopeWhole && len(roots) != 0, r.Scope.Kind != SummaryScopeWhole && r.Scope.Kind != SummaryScopeModules, len(roots) > 2*repoarch.DefaultLimits().MaxModules:
+		return false
+	}
+	for _, section := range r.Sections {
+		for _, statement := range section.Statements {
+			if len(statement.Cites) == 0 || len(statement.Cites) > review.MaxSummaryCitations {
+				return false
+			}
+			for _, c := range statement.Cites {
+				if !review.ValidCodebaseSummaryCitation(review.CodebaseSummaryCitation{Kind: c.Kind, Label: c.Label, Path: c.Path, StartLine: c.StartLine, EndLine: c.EndLine}) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // ContextSummary is the kept summary r as a finder request carries it,

@@ -19,7 +19,7 @@ import (
 // context version 20, which adds the conventions and codebase summary
 // sentences, and the checker's, unchanged since verification version 19.
 const (
-	changeGenerationInstructionsIdentity   = "1bd93be9395aeed523ccc35012297fce9a8d3fc9bd1a7fc32a932158ba068461"
+	changeGenerationInstructionsIdentity   = "75e7fcfe68671ea5e0d6ea7d0b718916321b9956b9268349613d422f13b3d1ed"
 	changeVerificationInstructionsIdentity = "fa035ae8b93313243a6c7921f0848d9f8fd2d3c88213bb64fbe4427ee006fea7"
 )
 

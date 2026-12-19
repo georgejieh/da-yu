@@ -1,7 +1,9 @@
 package review
 
 import (
+	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 )
 
@@ -15,7 +17,8 @@ import (
 // verification context, discussion or recheck carries it.
 
 const (
-	// MaxContextSummaryBytes bounds the statement text one packet carries.
+	// MaxContextSummaryBytes bounds what the codebase_summary object adds
+	// to a request, as it is encoded.
 	MaxContextSummaryBytes = 8 << 10
 	// maxContextSummaryModelBytes bounds the model name.
 	maxContextSummaryModelBytes = 200
@@ -57,7 +60,7 @@ type summaryContextSectionWire struct {
 // carried. The sections without a statement are left out; a summary
 // without any statement carries nothing.
 func NewContextCodebaseSummary(commit, model string, filesChangedSince int, sections []CodebaseSummarySection) (ContextCodebaseSummary, error) {
-	if !validIntentCommitID(commit) || !validCheckRunText(model, maxContextSummaryModelBytes) || !validCodebaseCount(filesChangedSince) || len(sections) != len(codebaseSummarySections) {
+	if !validIntentCommitID(commit) || !ValidCodebaseSummaryModel(model) || !validCodebaseCount(filesChangedSince) || len(sections) != len(codebaseSummarySections) {
 		return ContextCodebaseSummary{}, ErrInvalidContextCodebaseSummary
 	}
 	w := summaryContextWire{Authority: codebaseSummaryAuthority, TextTaint: codebaseSummaryModelTaint, Commit: commit, FilesChangedSince: filesChangedSince, Model: model, Sections: []summaryContextSectionWire{}}
@@ -88,8 +91,8 @@ func NewContextCodebaseSummary(commit, model string, filesChangedSince int, sect
 	return ContextCodebaseSummary{wire: &w}, nil
 }
 
-// Fit returns a copy whose statement text takes at most maxBytes, and at
-// most MaxContextSummaryBytes, and whose fields the secret scan reads, the
+// Fit returns a copy that adds at most maxBytes to a request, and at most
+// MaxContextSummaryBytes, as Bytes counts them, and whose fields the secret scan reads, the
 // model name and one per statement, are at most maxFields. Statements are
 // dropped whole from the end, the last section first, and counted as not
 // listed. The copy is zero when no statement fits.
@@ -117,24 +120,56 @@ func (s ContextCodebaseSummary) Fit(maxBytes, maxFields int) ContextCodebaseSumm
 	return ContextCodebaseSummary{wire: &w}
 }
 
+// ValidCodebaseSummaryModel reports a model name, provider or route of a
+// kept summary as the record, the packet and the result all accept it: text
+// of at most 200 bytes without control or format characters or surrounding
+// spaces.
+func ValidCodebaseSummaryModel(value string) bool {
+	return validCheckRunText(value, maxContextSummaryModelBytes)
+}
+
+// ValidCodebaseSummaryCitation reports a checked citation as the writer
+// keeps it: a kind of the closed set with its label, and the place that
+// kind has: lines of a file; none for a module, edge, owner or boundary
+// rule; a path for an area; a path and lines for a breach, feature or
+// public API symbol; and either for a convention.
+func ValidCodebaseSummaryCitation(c CodebaseSummaryCitation) bool {
+	lines := c.StartLine >= 1 && c.EndLine >= c.StartLine && c.EndLine <= maxCandidateSourceLine
+	path := validCheckRunText(c.Path, maxCodebasePathBytes)
+	label := validCheckRunText(c.Label, maxSummaryCiteBytes)
+	noLines := c.StartLine == 0 && c.EndLine == 0
+	switch c.Kind {
+	case SummaryCiteFile:
+		return c.Label == "" && path && lines
+	case SummaryCiteModule, SummaryCiteEdge, SummaryCiteOwner, SummaryCiteBoundaryRule:
+		return label && c.Path == "" && noLines
+	case SummaryCiteArea:
+		return label && path && noLines
+	case SummaryCiteBreach, SummaryCiteFeature, SummaryCitePublicAPI:
+		return label && path && lines
+	case SummaryCiteConvention:
+		return label && (c.Path == "" && noLines || path && lines)
+	}
+	return false
+}
+
 // IsZero reports a summary that carries nothing.
 func (s ContextCodebaseSummary) IsZero() bool { return s.wire == nil }
 
-// Bytes is the statement text the summary carries; it counts toward the
-// packet's source byte budget.
+// Bytes is what the summary adds to a request: the object as the request
+// encodes it, escapes included, with its key. It counts toward the packet's
+// source byte budget.
 func (s ContextCodebaseSummary) Bytes() int { return summaryContextBytes(s.wire) }
 
 func summaryContextBytes(w *summaryContextWire) int {
 	if w == nil {
 		return 0
 	}
-	total := 0
-	for _, section := range w.Sections {
-		for _, statement := range section.Statements {
-			total += len(statement)
-		}
+	encoded, err := json.Marshal(w)
+	if err != nil {
+		return math.MaxInt32
 	}
-	return total
+	return len(`,"codebase_summary":`) + len(encoded)
 }
 
 // summaryContextFields counts the fields the secret scan reads: the model
@@ -160,7 +195,7 @@ func validSummaryContextWire(w *summaryContextWire) bool {
 		return true
 	}
 	if w.Authority != codebaseSummaryAuthority || w.TextTaint != codebaseSummaryModelTaint || !validIntentCommitID(w.Commit) || !validCodebaseCount(w.FilesChangedSince) ||
-		!validCheckRunText(w.Model, maxContextSummaryModelBytes) || len(w.Sections) == 0 || w.NotListed < 0 || summaryContextBytes(w) > MaxContextSummaryBytes {
+		!ValidCodebaseSummaryModel(w.Model) || len(w.Sections) == 0 || w.NotListed < 0 || summaryContextBytes(w) > MaxContextSummaryBytes {
 		return false
 	}
 	next, total := 0, 0

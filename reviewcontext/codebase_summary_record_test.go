@@ -2,6 +2,7 @@ package reviewcontext
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,10 +52,25 @@ func testSummaryRecord() SummaryRecord {
 	return r
 }
 
+// withCite is the test record with c as its statement's citation.
+func withCite(c SummaryRecordCitation) SummaryRecord {
+	r := testSummaryRecord()
+	r.Sections[0].Statements[0].Cites = []SummaryRecordCitation{c}
+	return r
+}
+
+// withCites is the test record with n citations to its statement.
+func withCites(n int) SummaryRecord {
+	r := testSummaryRecord()
+	r.Sections[0].Statements[0].Cites = slices.Repeat(r.Sections[0].Statements[0].Cites, n)
+	return r
+}
+
 // A kept summary is read strictly: one document of the contract and
 // version, without unknown fields, full digests and sections a finder
-// request can carry. As a request carries it, it keeps the commit, model
-// and statements, without citations.
+// request can carry, and every citation and name within what the writer
+// keeps. As a request carries it, it keeps the commit, model and
+// statements, without citations.
 func TestDecodeSummaryRecord(t *testing.T) {
 	encode := func(r any) []byte {
 		encoded, err := json.MarshalIndent(r, "", "  ")
@@ -69,7 +85,7 @@ func TestDecodeSummaryRecord(t *testing.T) {
 		t.Fatalf("decoded %+v: %v", decoded, err)
 	}
 	summary, err := ContextSummary(decoded, 3)
-	if err != nil || summary.IsZero() || summary.Bytes() != len("Package p divides.") {
+	if err != nil || summary.IsZero() || summary.Bytes() <= len("Package p divides.") {
 		t.Fatalf("context summary: %v", err)
 	}
 	var withField map[string]any
@@ -89,10 +105,33 @@ func TestDecodeSummaryRecord(t *testing.T) {
 			r.Sections[0].Statements[0].Text = "one\ntwo"
 			return r
 		}()),
+		"escape in a kind":     encode(withCite(SummaryRecordCitation{Kind: "module\x1b[31m", Label: "p"})),
+		"unknown kind":         encode(withCite(SummaryRecordCitation{Kind: "secret", Label: "p"})),
+		"escape in a label":    encode(withCite(SummaryRecordCitation{Kind: review.SummaryCiteModule, Label: "p\x1b]8;;x\x07"})),
+		"escape in a path":     encode(withCite(SummaryRecordCitation{Kind: review.SummaryCiteFile, Path: "a\x1b[2J.go", StartLine: 1, EndLine: 1})),
+		"lines backwards":      encode(withCite(SummaryRecordCitation{Kind: review.SummaryCiteFile, Path: "a.go", StartLine: 3, EndLine: 2})),
+		"module with lines":    encode(withCite(SummaryRecordCitation{Kind: review.SummaryCiteModule, Label: "p", Path: "a.go", StartLine: 1, EndLine: 1})),
+		"file with a label":    encode(withCite(SummaryRecordCitation{Kind: review.SummaryCiteFile, Label: "p", Path: "a.go", StartLine: 1, EndLine: 1})),
+		"five citations":       encode(withCites(5)),
+		"no citation":          encode(withCites(0)),
+		"escape in the model":  encode(func() SummaryRecord { r := testSummaryRecord(); r.Model = "gemma\x1b[2J"; return r }()),
+		"escape in a provider": encode(func() SummaryRecord { r := testSummaryRecord(); r.Provider = "ollama\x1b[2J"; return r }()),
+		"empty route":          encode(func() SummaryRecord { r := testSummaryRecord(); r.Route = ""; return r }()),
+		"other scope":          encode(func() SummaryRecord { r := testSummaryRecord(); r.Scope.Kind = "part"; return r }()),
+		"whole scope of roots": encode(func() SummaryRecord { r := testSummaryRecord(); r.Scope.Modules = []string{"p"}; return r }()),
+		"negative cut":         encode(func() SummaryRecord { r := testSummaryRecord(); r.Cut.Statements = -1; return r }()),
+		"negative dropped":     encode(func() SummaryRecord { r := testSummaryRecord(); r.DroppedCitations = -1; return r }()),
 	} {
 		if _, err := DecodeSummaryRecord(content); err == nil {
 			t.Errorf("%s: read", name)
 		}
+	}
+	cited := testSummaryRecord()
+	cited.Sections[0].Statements[0].Cites = []SummaryRecordCitation{{Kind: review.SummaryCiteEdge, Label: "a -> b"}, {Kind: review.SummaryCiteArea, Label: "generated", Path: "gen"},
+		{Kind: review.SummaryCiteBreach, Label: "go_internal", Path: "a.go", StartLine: 2, EndLine: 2}, {Kind: review.SummaryCiteConvention, Label: "camel"}}
+	cited.Scope = SummaryRecordScope{Kind: SummaryScopeModules, Modules: []string{"a", "b"}, LeftOut: []string{"c"}}
+	if _, err := DecodeSummaryRecord(encode(cited)); err != nil {
+		t.Fatalf("citations of facts: %v", err)
 	}
 	empty := testSummaryRecord()
 	empty.Sections[0].Statements = []SummaryRecordStatement{}

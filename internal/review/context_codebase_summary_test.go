@@ -138,14 +138,19 @@ func TestCodebaseSummaryIsNeverEvidence(t *testing.T) {
 	}
 }
 
-// Statements are dropped whole from the end, the last section first, to fit
-// the bytes and fields left, and counted; with no room the summary is left
-// out.
+// A summary is measured as the request encodes it, with its key: an
+// escaped < counts six bytes. Statements are dropped whole from the end, the
+// last section first, to fit the bytes and fields left, and counted; with no
+// room the summary is left out.
 func TestCodebaseSummaryFitsWhatTheRestLeaves(t *testing.T) {
 	summary := mustContextSummary(t, "m", "First overview.", "A data flow.", "A build step.", "Second overview.")
 	all := summary.Bytes()
-	if all != len("First overview.A data flow.A build step.Second overview.") {
-		t.Fatalf("bytes = %d", all)
+	if encoded, err := json.Marshal(summary.wire); err != nil || all != len(`,"codebase_summary":`)+len(encoded) {
+		t.Fatalf("bytes = %d, %v", all, err)
+	}
+	escaped := mustContextSummary(t, "m", strings.Repeat("<", 240))
+	if plain := mustContextSummary(t, "m", strings.Repeat("a", 240)); escaped.Bytes() != plain.Bytes()+5*240 {
+		t.Fatalf("an escaped statement counts %d bytes, a plain one %d", escaped.Bytes(), plain.Bytes())
 	}
 	cut := summary.Fit(all-1, 100)
 	sections := cut.wire.Sections
@@ -172,6 +177,17 @@ func TestCodebaseSummaryFitsWhatTheRestLeaves(t *testing.T) {
 	}
 	if fitted := big.Fit(1<<20, 100); fitted.Bytes() > MaxContextSummaryBytes || fitted.wire.NotListed == 0 {
 		t.Fatalf("the summary passed its own bound: %d bytes", fitted.Bytes())
+	}
+	angles := make([]string, MaxSummaryStatements)
+	for i := range angles {
+		angles[i] = strings.Repeat("<", MaxSummaryStatementRunes)
+	}
+	escapes, err := NewContextCodebaseSummary(strings.Repeat("c", 40), "m", 0, summarySections(angles[:18]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fitted := escapes.Fit(1<<20, 100); fitted.IsZero() || fitted.Bytes() > MaxContextSummaryBytes {
+		t.Fatalf("escaped statements passed the bound: %d bytes", fitted.Bytes())
 	}
 	if _, err := NewContextCodebaseSummary("abc", "m", 0, summarySections("x")); err == nil {
 		t.Fatal("a short commit was accepted")
@@ -342,6 +358,54 @@ func TestCodebaseConventionsYieldToTheFacts(t *testing.T) {
 	}
 }
 
+// The count of conventions left out takes bytes like the rest: an object
+// with no room for it carries neither conventions nor the count, at a given
+// allowance and at the object's own bound.
+func TestCodebaseConventionCountStaysWithinTheBound(t *testing.T) {
+	const counter = `,"conventions_not_listed":4`
+	facts := codebaseFacts()
+	facts.Conventions = conventionFacts(4)
+	bare := mustCodebase(t, codebaseFacts(), maxCodebaseBytes)
+	if exact := mustCodebase(t, facts, bare.Bytes()); len(exact.conventions.items) != 0 || exact.conventions.notListed != 0 || exact.Bytes() != bare.Bytes() {
+		t.Fatalf("no room for the count: %+v, %d bytes", exact.conventions, exact.Bytes())
+	}
+	if counted := mustCodebase(t, facts, bare.Bytes()+len(counter)); len(counted.conventions.items) != 0 || counted.conventions.notListed != 4 || counted.Bytes() != bare.Bytes()+len(counter) {
+		t.Fatalf("room for the count only: %+v, %d bytes", counted.conventions, counted.Bytes())
+	}
+	// Facts past the bound are cut to it, module by module, leaving less room
+	// than the count takes for some root lengths.
+	big := func(length int) *CodebaseFacts {
+		f := &CodebaseFacts{BaseCommit: strings.Repeat("b", 40), Complete: true, Rules: []string{"go_internal"}, Change: CodebaseChange{Complete: true}}
+		for i := range 32 {
+			f.Modules = append(f.Modules, CodebaseModule{Root: fmt.Sprintf("%02d", i) + strings.Repeat("r", length-2), Languages: []string{"go"}, Files: 1})
+		}
+		for i := range 8 {
+			path := fmt.Sprintf("00/%d", i) + strings.Repeat("p", 490) + ".go"
+			f.Change.Files = append(f.Change.Files, CodebaseFile{Path: path, Module: 0})
+			if i < 6 {
+				f.Change.Boundaries = append(f.Change.Boundaries, CodebaseBoundary{Path: path, Line: 1, Import: "example.com/" + strings.Repeat("i", 280), From: 0, To: 1, Kind: CodebaseViolatesRule, Rule: "go_internal"})
+			}
+		}
+		return f
+	}
+	tight := 0
+	for length := 400; length <= 512; length++ {
+		f := big(length)
+		slack := maxCodebaseBytes - mustCodebase(t, f, maxCodebaseBytes).Bytes()
+		f.Conventions = conventionFacts(4)
+		c := mustCodebase(t, f, maxCodebaseBytes)
+		if c.Bytes() > maxCodebaseBytes || !validGenerationCodebaseWire(c.conventions.object(c.wire)) {
+			t.Fatalf("root length %d: %d bytes, %+v", length, c.Bytes(), c.conventions)
+		}
+		if slack < len(counter) {
+			tight++
+		}
+	}
+	if tight == 0 {
+		t.Fatal("no case left less room than the count takes")
+	}
+}
+
 func mustRequest(t *testing.T, payload []byte) provider.Request {
 	t.Helper()
 	request, err := provider.NewRequest(provider.CapabilityReviewV1, "application/json", payload)
@@ -349,4 +413,21 @@ func mustRequest(t *testing.T, payload []byte) provider.Request {
 		t.Fatal(err)
 	}
 	return request
+}
+
+// A finder's codebase object without conventions encodes byte for byte as
+// version 19 sent it, the object the checker still receives.
+func TestCodebaseWithoutConventionsKeepsTheVersion19Bytes(t *testing.T) {
+	c := mustCodebase(t, codebaseFacts(), maxCodebaseBytes)
+	generation, err := json.Marshal(c.conventions.object(c.wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v19, err := json.Marshal(c.wire)
+	if err != nil || string(generation) != string(v19) {
+		t.Fatalf("finder %s\nversion 19 %s: %v", generation, v19, err)
+	}
+	if facts, err := json.Marshal(c.conventions.object(c.wire).facts()); err != nil || string(facts) != string(v19) {
+		t.Fatalf("checker %s: %v", facts, err)
+	}
 }

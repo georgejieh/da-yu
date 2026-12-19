@@ -45,11 +45,21 @@ type tokenRatioRoute struct {
 // tokenRatiosPath is the record's path when the review's route inventory is
 // a setup folder's routes.json, and "" otherwise.
 func tokenRatiosPath(inventory string) string {
+	dir := inventorySetupDirectory(inventory)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "token-ratios.json")
+}
+
+// inventorySetupDirectory is the setup folder that holds inventory as its
+// routes.json, or "" for an inventory elsewhere.
+func inventorySetupDirectory(inventory string) string {
 	dir := filepath.Dir(inventory)
 	if inventory != filepath.Join(dir, "routes.json") || !setupExists(dir) {
 		return ""
 	}
-	return filepath.Join(dir, "token-ratios.json")
+	return dir
 }
 
 // loadTokenRatios returns an estimator holding the ratios kept at path. Each

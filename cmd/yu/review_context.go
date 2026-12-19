@@ -175,6 +175,7 @@ func (c *reviewIndexContext) FocusedContextPlan(ctx context.Context, _ evidence.
 // planWithCodebase plans within a share of the time left before ctx's
 // deadline, then adds the codebase facts within a share of their own, so
 // that maps slow to build leave the plan as it is and only the facts out.
+// The kept summary is then selected for the base in the time left.
 func (c *reviewIndexContext) planWithCodebase(ctx context.Context, paths []string) (review.ContextPlan, error) {
 	bounded, cancel := review.WithContextPlanDeadline(ctx)
 	defer cancel()
@@ -189,7 +190,11 @@ func (c *reviewIndexContext) planWithCodebase(ctx context.Context, paths []strin
 	}
 	facts, cancelFacts := review.WithContextPlanDeadline(ctx)
 	defer cancelFacts()
-	plan.Codebase = c.codebase(facts, loaded, paths)
+	var baseMap *repoarch.Map
+	plan.Codebase, baseMap = c.codebase(facts, loaded, paths)
+	if baseMap != nil {
+		c.selectSummary(ctx, c.base.Digest(), *baseMap)
+	}
 	plan.CodebaseSummary = c.summary.Load().sendable()
 	return plan, nil
 }
@@ -199,7 +204,8 @@ func (c *reviewIndexContext) planWithCodebase(ctx context.Context, paths []strin
 // from the head map; the overview is the head's. Each range is planned as a
 // change to those head lines, with no base. A head the build did not reach,
 // or a plan that ran out of time, is over budget; facts the map could not
-// give are left at the files alone.
+// give are left at the files alone. The kept summary is selected for the
+// head after the facts, in the time left.
 func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.RepositoryIdentity, head evidence.RevisionIdentity, files []review.ReviewTargetFile) (review.ContextPlan, review.ReviewTargetFacts, error) {
 	facts := review.ReviewTargetFacts{Files: slices.Clone(files)}
 	if head != c.head || c.base != c.head {
@@ -237,19 +243,20 @@ func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.R
 	if err != nil || bounded.Err() != nil {
 		return plan, facts, nil
 	}
-	c.selectSummary(bounded, head.Digest(), headMap)
-	plan.CodebaseSummary = c.summary.Load().sendable()
 	plan.Codebase = reviewcontext.Codebase(headMap, headMap, repoarch.GraphInput(headGraph, nil), nil)
-	if bounded.Err() != nil {
+	if bounded.Err() == nil {
+		paths := make([]string, 0, len(files))
+		for _, file := range files {
+			paths = append(paths, file.Path)
+		}
+		c.withConventions(bounded, plan.Codebase, headGraph, paths)
+		facts = reviewcontext.TargetFacts(headMap, files)
+	} else {
 		plan.Codebase = nil
-		return plan, facts, nil
 	}
-	paths := make([]string, 0, len(files))
-	for _, file := range files {
-		paths = append(paths, file.Path)
-	}
-	c.withConventions(bounded, plan.Codebase, headGraph, paths)
-	return plan, reviewcontext.TargetFacts(headMap, files), nil
+	c.selectSummary(ctx, head.Digest(), headMap)
+	plan.CodebaseSummary = c.summary.Load().sendable()
+	return plan, facts, nil
 }
 
 // loadedIndex is what a plan was made from.
@@ -305,22 +312,26 @@ func (c *reviewIndexContext) load(ctx context.Context, paths []string) (review.C
 }
 
 // reviewCommitMap builds the map of an indexed commit for a review's
-// codebase facts. Tests replace it to fail or to slow it down.
-var reviewCommitMap = commitMap
+// codebase facts, and reviewCommitConventions measures its conventions.
+// Tests replace them to fail, to slow down or to count.
+var (
+	reviewCommitMap         = commitMap
+	reviewCommitConventions = commitConventions
+)
 
 // codebase builds the codebase facts of the change, or of the changes to
-// paths alone when there are any. It returns nil when a file the maps read
-// could not be read or ctx ended first; the review then goes on without
-// them. Building a map does not watch ctx, so it is checked after each.
-func (c *reviewIndexContext) codebase(ctx context.Context, loaded loadedIndex, paths []string) *review.CodebaseFacts {
+// paths alone when there are any, and returns them with the base map. The
+// facts are nil when a file the maps read could not be read or ctx ended
+// first; the review then goes on without them. Building a map does not
+// watch ctx, so it is checked after each.
+func (c *reviewIndexContext) codebase(ctx context.Context, loaded loadedIndex, paths []string) (*review.CodebaseFacts, *repoarch.Map) {
 	baseMap, err := reviewCommitMap(ctx, c.session, loaded.base)
 	if err != nil || ctx.Err() != nil {
-		return nil
+		return nil, nil
 	}
-	c.selectSummary(ctx, c.base.Digest(), baseMap)
 	headMap, err := reviewCommitMap(ctx, c.session, loaded.head)
 	if err != nil || ctx.Err() != nil {
-		return nil
+		return nil, &baseMap
 	}
 	changes := loaded.changes
 	if len(paths) > 0 {
@@ -330,30 +341,35 @@ func (c *reviewIndexContext) codebase(ctx context.Context, loaded loadedIndex, p
 	}
 	facts := reviewcontext.Codebase(baseMap, headMap, repoarch.GraphInput(loaded.head, nil), changes)
 	if ctx.Err() != nil {
-		return nil
+		return nil, &baseMap
 	}
 	var changed []string
 	for _, change := range changes {
 		changed = append(changed, change.Path, change.BasePath)
 	}
 	c.withConventions(ctx, facts, loaded.base, changed)
-	return facts
+	return facts, &baseMap
 }
 
 // selectSummary selects the kept codebase summary for commit, whose map is
 // m, once; Git answers within ctx.
 func (c *reviewIndexContext) selectSummary(ctx context.Context, commit string, m repoarch.Map) {
 	c.summaryOnce.Do(func() {
-		selected := findStoredSummary(ctx, c.session.dir, c.session.checkout, commit, mapModulesDigest(m))
+		modulesDigest, modulesListed := mapModules(m)
+		selected := findStoredSummary(ctx, c.session.dir, c.session.checkout, commit, modulesDigest, modulesListed)
 		c.summary.Store(&selected)
 	})
 }
 
-// summaryOutcome is what the review reports of the kept codebase summary,
-// or nil when no plan reached its selection.
+// summaryOutcome is what the review reports of the kept codebase summary:
+// left out with not_checked when no plan reached its selection, and nil for
+// a review without an index.
 func (c *reviewIndexContext) summaryOutcome() *localreview.CodebaseSummary {
-	if c == nil || c.summary.Load() == nil {
+	switch {
+	case c == nil:
 		return nil
+	case c.summary.Load() == nil:
+		return &localreview.CodebaseSummary{State: localreview.CodebaseSummaryLeftOut, Reason: localreview.CodebaseSummaryNotChecked}
 	}
 	return c.summary.Load().outcome()
 }
@@ -366,7 +382,7 @@ func (c *reviewIndexContext) withConventions(ctx context.Context, facts *review.
 		return
 	}
 	c.conventionsOnce.Do(func() {
-		c.conventions, c.conventionsErr = commitConventions(ctx, c.session, graph)
+		c.conventions, c.conventionsErr = reviewCommitConventions(ctx, c.session, graph)
 		if c.conventionsErr == nil {
 			c.conventionsErr = ctx.Err()
 		}
@@ -430,7 +446,9 @@ func (c *reviewIndexContext) dependents(ctx context.Context) ([]string, string) 
 }
 
 // openReviewIndexSession opens the index a review uses: the checkout's, or
-// for an objects root the one kept for that object store.
+// for an objects root the one kept for that object store. The kept codebase
+// summaries are read from the setup folder the review runs with, the one
+// that holds its route inventory, when it has one.
 func openReviewIndexSession(ctx context.Context, options localModelReviewOptions, base evidence.RevisionIdentity) *indexSession {
 	var session *indexSession
 	var err error
@@ -441,6 +459,9 @@ func openReviewIndexSession(ctx context.Context, options localModelReviewOptions
 	}
 	if err != nil {
 		return nil
+	}
+	if dir := inventorySetupDirectory(options.inventory); dir != "" {
+		session.dir = dir
 	}
 	return session
 }

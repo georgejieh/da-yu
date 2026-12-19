@@ -111,8 +111,9 @@ type codebaseReview struct {
 	// a partial clone.
 	partialCheckout bool
 	// summaries are what each run's result says of the kept codebase
-	// summary.
+	// summary, and reached reports a run with a finder context.
 	summaries []*localreview.CodebaseSummary
+	reached   bool
 }
 
 // codebaseUnitWire is one unit of the plan: what it holds, its state and
@@ -255,7 +256,7 @@ func (r *codebaseReview) addRun(index int, specialist review.ContextSpecialist, 
 		wire.Status, wire.RunStatus, wire.Failure, wire.FailureTask, wire.FailureDetail = report.Status, report.RunStatus, report.Failure, report.FailureTask, report.FailureDetail
 		wire.ReviewRunID, wire.failureHint = report.ReviewRunID, report.FailureHint
 		wire.VerifiedFindings, wire.OutsideTargetOmitted = len(report.Findings), report.OutsideTargetOmitted
-		r.summaries = append(r.summaries, report.CodebaseSummary)
+		r.summaries, r.reached = append(r.summaries, report.CodebaseSummary), r.reached || report.ContextIdentity != ""
 		r.OutsideTargetOmitted += report.OutsideTargetOmitted
 		if report.RunStatus == "succeeded" {
 			unit.labels = append(unit.labels, wire.Member)
@@ -298,10 +299,10 @@ func (r *codebaseReview) finish(estimate spending.Estimate, costCap *spending.Ca
 }
 
 // withSummary records what the runs did with the kept codebase summary
-// selection describes; nil when no run's plan reached the selection.
+// selection describes; nil for a review without an index.
 func (r *codebaseReview) withSummary(selection *localreview.CodebaseSummary) {
 	if selection != nil {
-		r.CodebaseSummary = localreview.CombineCodebaseSummary(selection, r.summaries)
+		r.CodebaseSummary = localreview.CombineCodebaseSummary(selection, r.summaries, r.reached)
 	}
 }
 

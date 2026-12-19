@@ -98,8 +98,8 @@ func parseIndexFlags(name string, args []string, base bool) (indexFlags, []strin
 	return f, positional, nil
 }
 
-// indexSession is a checkout, its object store and its index, kept in the
-// setup folder dir.
+// indexSession is a checkout, its object store and its index, with dir the
+// setup folder whose kept codebase summaries it reads.
 type indexSession struct {
 	checkout  string
 	dir       string

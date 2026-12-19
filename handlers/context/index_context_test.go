@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -228,6 +229,57 @@ func TestCodebaseFactsGiveWayToTheChangedCode(t *testing.T) {
 	}
 	if sources, want := filled.assembly.Packet.Sources(), bare.assembly.Packet.Sources(); len(sources) != len(want) || sources[0].Stage() != review.ContextStageChangedHunk {
 		t.Fatalf("%d sources kept of %d", len(sources), len(want))
+	}
+}
+
+// A kept summary never costs a source: offered a summary whose statements
+// escape to six times their text, a packet whose changed code fills the
+// request keeps every source it has without one, and fits the ceiling.
+func TestCodebaseSummaryGivesWayToTheChangedCode(t *testing.T) {
+	plan := indexPlan()
+	plan.Items = nil
+	budget := review.ContextBudget{Basis: review.ContextBudgetRouteWindow, RouteContextTokens: 1_000_000, OutputTokens: 1, CeilingTokens: gateway.ContextCeilingTokens}
+	bare := assembleWithIndex(t, fakeIndexSource{plan: plan}, budget)
+	if bare.failure != 0 {
+		t.Fatalf("assembly failed: %s", bare.failure)
+	}
+	budget.CeilingTokens = uint32(budget.Estimate(bare.request) + 100)
+	sections := make([]review.CodebaseSummarySection, len(review.CodebaseSummarySections()))
+	for i, id := range review.CodebaseSummarySections() {
+		sections[i].ID = id
+	}
+	for i := range review.MaxSummaryStatements {
+		at := i / review.MaxSummarySectionStatements
+		sections[at].Statements = append(sections[at].Statements, review.CodebaseSummaryStatement{Text: strings.Repeat("<", review.MaxSummaryStatementRunes)})
+	}
+	summary, err := review.NewContextCodebaseSummary(strings.Repeat("c", 40), "gemma4:31b", 3, sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.CodebaseSummary = summary
+	filled := assembleWithIndex(t, fakeIndexSource{plan: plan}, budget)
+	if filled.failure != 0 {
+		t.Fatalf("assembly failed: %s", filled.failure)
+	}
+	if got := budget.Estimate(filled.request); got > uint64(budget.CeilingTokens) {
+		t.Fatalf("request estimated at %d tokens over the %d ceiling", got, budget.CeilingTokens)
+	}
+	ranges := func(r textFallbackResult) []string {
+		var out []string
+		for _, source := range r.assembly.Packet.Sources() {
+			out = append(out, fmt.Sprint(source.Stage(), source.EvidenceItem().SourceRange()))
+		}
+		return out
+	}
+	if got, want := ranges(filled), ranges(bare); !slices.Equal(got, want) {
+		t.Fatalf("sources with the summary %v, without %v", got, want)
+	}
+	// With room, the summary is sent, cut to its bound.
+	budget.CeilingTokens = gateway.ContextCeilingTokens
+	roomy := assembleWithIndex(t, fakeIndexSource{plan: plan}, budget)
+	sent, ok, err := review.ContextCodebaseSummaryOf(roomy.request.Payload())
+	if roomy.failure != 0 || err != nil || !ok || sent.NotListed == 0 || !slices.Equal(ranges(roomy), ranges(bare)) {
+		t.Fatalf("with room: %+v %v %v, failure %s", sent, ok, err, roomy.failure)
 	}
 }
 

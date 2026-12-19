@@ -1592,17 +1592,18 @@ func (s modelReviewSetWire) findingName(identity string) string {
 }
 
 // setCodebaseSummary is what a review set did with the kept codebase summary
-// selection describes, from what each member's result records; nil when no
-// plan reached the selection.
+// selection describes, from what each member's result records; nil for a
+// review without an index.
 func setCodebaseSummary(members []localModelReviewMember, selection *localreview.CodebaseSummary) *localreview.CodebaseSummary {
 	if selection == nil {
 		return nil
 	}
 	var runs []*localreview.CodebaseSummary
+	reached := false
 	for _, member := range members {
 		if report, err := member.result.Report(); err == nil {
-			runs = append(runs, report.CodebaseSummary)
+			runs, reached = append(runs, report.CodebaseSummary), reached || report.ContextIdentity != ""
 		}
 	}
-	return localreview.CombineCodebaseSummary(selection, runs)
+	return localreview.CombineCodebaseSummary(selection, runs, reached)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoindex"
+	"github.com/georgejieh/da-yu/repoprofile"
 	"github.com/georgejieh/da-yu/syntaxanalysis"
 )
 
@@ -307,7 +308,9 @@ func TestReviewContextPlanCarriesTheCodebaseFacts(t *testing.T) {
 
 // When a map cannot be built, or building the maps outlasts the facts' own
 // share of the time, the plan goes on as it is without the facts, which the
-// review then records as unavailable.
+// review then records as unavailable. Without the base map the kept summary
+// is not checked; with it, the summary is selected in the time the facts
+// leave, even when the head map outlasts their share.
 func TestReviewContextPlanGoesOnWithoutTheCodebaseFacts(t *testing.T) {
 	repo := newReviewContextRepo(t, manyGoFiles(2, ""), manyGoFiles(2, "+1"))
 	session := repo.open(t)
@@ -329,6 +332,60 @@ func TestReviewContextPlanGoesOnWithoutTheCodebaseFacts(t *testing.T) {
 		if err != nil || plan.Codebase != nil || plan.State != review.ContextIndexUsed {
 			t.Fatalf("%s: plan = %+v, %v", name, plan, err)
 		}
+		if got := c.summaryOutcome(); got == nil || got.State != localreview.CodebaseSummaryLeftOut || got.Reason != localreview.CodebaseSummaryNotChecked || got.Commit != "" {
+			t.Fatalf("%s: summary %+v", name, got)
+		}
+	}
+	maps := 0
+	reviewCommitMap = func(ctx context.Context, _ *indexSession, _ *repoindex.Graph) (repoarch.Map, error) {
+		if maps++; maps == 2 {
+			<-ctx.Done()
+		}
+		return repoarch.Map{}, nil
+	}
+	c, _ := repo.prepare(t, session, time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	plan, err := c.ContextPlan(ctx, evidence.RepositoryIdentity{}, repo.base, repo.head)
+	if got := c.summaryOutcome(); err != nil || plan.Codebase != nil || got == nil || got.State != localreview.CodebaseSummaryNone || ctx.Err() != nil {
+		t.Fatalf("a slow head map: plan = %+v, summary %+v, %v", plan, got, err)
+	}
+}
+
+// The conventions of the base are measured once for every plan of a review,
+// and kept in the languages of the changed files, renamed ones included. A
+// deleted file leaves nothing of its language to review.
+func TestReviewContextConventionsAreMeasuredOnce(t *testing.T) {
+	base := manyGoFiles(2, "")
+	base["tool.py"] = "def tool():\n    return 1\n"
+	base["web/app.ts"] = "export function app() { return 1 }\n"
+	head := manyGoFiles(2, "")
+	head["web/main.ts"] = base["web/app.ts"]
+	repo := newReviewContextRepo(t, base, head)
+	session := repo.open(t)
+	defer func() { reviewCommitConventions = commitConventions }()
+	measured := 0
+	reviewCommitConventions = func(context.Context, *indexSession, *repoindex.Graph) (repoprofile.Conventions, error) {
+		measured++
+		naming := func(language string) repoprofile.Naming {
+			return repoprofile.Naming{Language: language, Kind: "function", Style: "snake_case", Count: 3, Of: 4}
+		}
+		return repoprofile.Conventions{Naming: []repoprofile.Naming{naming("go"), naming("python"), naming("typescript"), naming("rust")}}, nil
+	}
+	c, _ := repo.prepare(t, session, time.Minute)
+	plan, err := repo.plan(c)
+	if err != nil || plan.Codebase == nil {
+		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+	var languages []string
+	for _, convention := range plan.Codebase.Conventions {
+		languages = append(languages, convention.Language)
+	}
+	if !slices.Equal(languages, []string{"typescript"}) {
+		t.Fatalf("conventions in %v", languages)
+	}
+	if _, err := c.FocusedContextPlan(context.Background(), evidence.RepositoryIdentity{}, repo.base, repo.head, []string{"tool.py"}); err != nil || measured != 1 {
+		t.Fatalf("measured %d times: %v", measured, err)
 	}
 }
 

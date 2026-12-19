@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,28 @@ func codebaseObject(t *testing.T, payload []byte) json.RawMessage {
 		t.Fatalf("the request carries no codebase object: %v", err)
 	}
 	return fields["codebase"]
+}
+
+// sameCodebaseFacts reports whether the checker's codebase object holds the
+// finder's facts: every field but the conventions, which only the finder
+// gets.
+func sameCodebaseFacts(t *testing.T, finder, checker json.RawMessage) bool {
+	t.Helper()
+	var found, checked map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal(finder, &found), json.Unmarshal(checker, &checked)); err != nil {
+		t.Fatal(err)
+	}
+	delete(found, "conventions")
+	delete(found, "conventions_not_listed")
+	if len(found) != len(checked) {
+		return false
+	}
+	for field, value := range found {
+		if !bytes.Equal(value, checked[field]) {
+			return false
+		}
+	}
+	return true
 }
 
 // A review of a change that adds, in one Go module, an import of another
@@ -58,7 +81,7 @@ func TestReviewCarriesTheBoundaryEvidenceOfAnAddedImport(t *testing.T) {
 		t.Fatalf("%d finder and %d checker requests", len(generated), len(verified))
 	}
 	finder := codebaseObject(t, generated[0].Payload)
-	if checker := codebaseObject(t, verified[0].Payload); !bytes.Equal(finder, checker) {
+	if checker := codebaseObject(t, verified[0].Payload); !sameCodebaseFacts(t, finder, checker) {
 		t.Fatalf("the checker's codebase facts differ from the finder's:\n%s\n%s", finder, checker)
 	}
 	var facts struct {
