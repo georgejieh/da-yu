@@ -186,17 +186,9 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
 	}
 	commit := revision.Digest()
-	var steeringFiles []reviewcontext.SteeringFile
-	for _, path := range []string{summarySteeringPath, summaryIgnorePath} {
-		entry, err := commitTreeEntry(ctx, checkout, commit, path)
-		if err != nil {
-			return refuse(2, fmt.Sprintf("%s cannot be read at %s: %v. Nothing was sent.", path, initShort(commit), err))
-		}
-		file := reviewcontext.SteeringFile{Path: path}
-		if fields := strings.Fields(entry); len(fields) == 3 {
-			file.Blob = fields[2]
-		}
-		steeringFiles = append(steeringFiles, file)
+	steeringFiles, err := summarySteeringFiles(ctx, checkout, commit)
+	if err != nil {
+		return refuse(2, err.Error()+". Nothing was sent.")
 	}
 	steeringContent, _, err := readCommitBlob(ctx, checkout, commit, summarySteeringPath)
 	if err != nil {
@@ -699,6 +691,24 @@ func summaryCutText(cut reviewcontext.SummaryRecordCut) string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// summarySteeringFiles are the files that steer a summary of commit, with
+// the blob each has there.
+func summarySteeringFiles(ctx context.Context, checkout, commit string) ([]reviewcontext.SteeringFile, error) {
+	var files []reviewcontext.SteeringFile
+	for _, path := range []string{summarySteeringPath, summaryIgnorePath} {
+		entry, err := commitTreeEntry(ctx, checkout, commit, path)
+		if err != nil {
+			return nil, fmt.Errorf("%s cannot be read at %s: %v", path, initShort(commit), err)
+		}
+		file := reviewcontext.SteeringFile{Path: path}
+		if fields := strings.Fields(entry); len(fields) == 3 {
+			file.Blob = fields[2]
+		}
+		files = append(files, file)
+	}
+	return files, nil
 }
 
 // keepCodebaseSummary writes encoded as the summary of commit in the setup

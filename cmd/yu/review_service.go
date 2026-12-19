@@ -104,6 +104,7 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 	for _, member := range view.unfinished {
 		out.Unfinished = append(out.Unfinished, member.member+": "+member.text)
 	}
+	out.CodebaseSummary = appCodebaseSummary(view.codebaseSummary)
 	if walk := view.walkthrough; walk != nil {
 		for _, file := range walk.Files {
 			if file.ExcludedBy != "" {
@@ -165,6 +166,20 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 			value.Title, value.Path = reviewViewText(value.Title), reviewViewText(value.Path)
 			out.Carried = append(out.Carried, reviewapp.CarriedFinding(value))
 		}
+	}
+	return out
+}
+
+// appCodebaseSummary is what a review did with the kept codebase summary,
+// as its record keeps it, or nil.
+func appCodebaseSummary(c *localreview.CodebaseSummary) *reviewapp.CodebaseSummary {
+	if c == nil {
+		return nil
+	}
+	out := &reviewapp.CodebaseSummary{State: c.State, Commit: c.Commit, Model: reviewViewText(c.Model), Reason: c.Reason}
+	if c.FilesChangedSince != nil {
+		n := *c.FilesChangedSince
+		out.FilesChangedSince = &n
 	}
 	return out
 }

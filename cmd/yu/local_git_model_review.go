@@ -486,6 +486,7 @@ func runLocalGitModelReviewObserved(ctx context.Context, args []string, stdout, 
 	result := localreview.WithCheckRegressions(member.result, checks)
 	result = localreview.WithCustomChecks(localreview.WithModelWrittenChecks(result, modelChecks), customChecks)
 	result = localreview.WithDependencyAdvisories(localreview.WithReviewConfig(result, reviewConfigOf(ctx)), inputs.advisories)
+	result = localreview.WithCodebaseSummary(result, inputs.index.summaryOutcome())
 	reviewProgressOf(ctx).finish()
 	if member.partialCheckout {
 		fmt.Fprintln(stderr, partialCheckoutHint)

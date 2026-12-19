@@ -139,6 +139,7 @@ func (r codebaseReview) record() *reviewapp.Review {
 		}
 	}
 	out.Codebase = scope
+	out.CodebaseSummary = appCodebaseSummary(r.CodebaseSummary)
 	return out
 }
 

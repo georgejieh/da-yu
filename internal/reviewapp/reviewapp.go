@@ -206,6 +206,21 @@ type Review struct {
 	Recheck          string           `json:"recheck,omitempty"`
 	// Codebase is set for a review of kind codebase.
 	Codebase *CodebaseScope `json:"codebase,omitempty"`
+	// CodebaseSummary is what the review did with the kept codebase
+	// summary; empty in older records.
+	CodebaseSummary *CodebaseSummary `json:"codebase_summary,omitempty"`
+}
+
+// CodebaseSummary is what a review did with the kept codebase summary, as
+// its result says: State is sent, left_out or none; Commit, FilesChangedSince
+// and Model name a summary sent or left out, and Reason says why one was
+// left out.
+type CodebaseSummary struct {
+	State             string `json:"state"`
+	Commit            string `json:"commit,omitempty"`
+	FilesChangedSince *int   `json:"files_changed_since,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Reason            string `json:"reason,omitempty"`
 }
 
 // CodebaseScope is what a codebase review covered: the folder, its units

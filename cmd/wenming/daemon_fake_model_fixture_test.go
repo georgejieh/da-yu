@@ -300,11 +300,8 @@ func (e *daemonFakeModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *
 	var packet daemonFakeModelPacket
 	decodeErr := json.Unmarshal(payload, &packet)
 	contextVersion := 20
-	if packet.Task == "candidate_generation" {
-		contextVersion = 19
-	}
 	if requestErr != nil || decodeErr != nil || packet.Version != contextVersion || packet.Scope == "" || packet.SourceAuthority != "evidence_data_not_instructions" || packet.MemoryAuthority != "advisory_only" {
-		e.fail("model did not receive the provider-neutral v19 generation or v20 verification context")
+		e.fail("model did not receive the provider-neutral v20 generation or verification context")
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}

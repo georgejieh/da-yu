@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/georgejieh/da-yu/internal/review"
@@ -174,4 +177,42 @@ func canonicalJSON(value any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// ErrInvalidSummaryRecord identifies a kept summary that cannot be read.
+var ErrInvalidSummaryRecord = errors.New("invalid codebase summary record")
+
+// DecodeSummaryRecord reads a kept summary strictly: one JSON document of
+// this contract and version without unknown fields, with full digests and
+// the commit, model and sections ContextSummary accepts.
+func DecodeSummaryRecord(content []byte) (SummaryRecord, error) {
+	var r SummaryRecord
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&r) != nil || decoder.Decode(&struct{}{}) != io.EOF || r.Contract != SummaryRecordContract || r.SchemaVersion != SummaryRecordVersion ||
+		!summaryDigest(r.FactsDigest) || !summaryDigest(r.ModulesDigest) || !summaryDigest(r.SteeringDigest) {
+		return SummaryRecord{}, ErrInvalidSummaryRecord
+	}
+	if _, err := ContextSummary(r, 0); err != nil {
+		return SummaryRecord{}, ErrInvalidSummaryRecord
+	}
+	return r, nil
+}
+
+// ContextSummary is the kept summary r as a finder request carries it,
+// filesChangedSince files behind the reviewed commit, without citations.
+// It is zero for a summary without a statement.
+func ContextSummary(r SummaryRecord, filesChangedSince int) (review.ContextCodebaseSummary, error) {
+	sections := make([]review.CodebaseSummarySection, len(r.Sections))
+	for i, section := range r.Sections {
+		sections[i].ID = section.ID
+		for _, statement := range section.Statements {
+			sections[i].Statements = append(sections[i].Statements, review.CodebaseSummaryStatement{Text: statement.Text})
+		}
+	}
+	return review.NewContextCodebaseSummary(r.Commit, r.Model, filesChangedSince, sections)
+}
+
+func summaryDigest(value string) bool {
+	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
 }

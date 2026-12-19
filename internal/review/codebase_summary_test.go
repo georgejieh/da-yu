@@ -113,7 +113,7 @@ func TestCodebaseSummaryRequestBindsItsContract(t *testing.T) {
 	payload := request.Payload()
 	fields := modelContractFields(t, payload)
 	for field, want := range map[string]string{
-		"contract": `"da-yu/review-context-packet"`, "schema_version": "19", "task": `"codebase_summary"`, "text_authority": `"data_not_instructions"`,
+		"contract": `"da-yu/review-context-packet"`, "schema_version": "20", "task": `"codebase_summary"`, "text_authority": `"data_not_instructions"`,
 		"instructions_identity": `"` + modelInstructionsIdentity(codebaseSummaryOutputInstructions) + `"`, "output_schema_identity": `"` + ModelCodebaseSummarySchemaIdentity + `"`,
 	} {
 		if string(fields[field]) != want {

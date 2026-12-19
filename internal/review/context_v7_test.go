@@ -117,8 +117,8 @@ func categorizedVerificationContextFixture(t *testing.T) (ContextPacket, Candida
 func TestGenerationContextEncodesContractAndRefusesOtherVersions(t *testing.T) {
 	packet, snapshot, payload := v7InstructionFixture(t)
 	fields := modelContractFields(t, payload)
-	if string(fields["schema_version"]) != "19" || string(fields["output_schema_identity"]) != `"`+ModelCandidateBatchSchemaIdentity+`"` || fields["specialist"] != nil || packet.OutputSchemaIdentity() != ModelCandidateBatchSchemaIdentity {
-		t.Fatal("new generation context is not version 19 requesting candidate batch v3")
+	if string(fields["schema_version"]) != "20" || string(fields["output_schema_identity"]) != `"`+ModelCandidateBatchSchemaIdentity+`"` || fields["specialist"] != nil || packet.OutputSchemaIdentity() != ModelCandidateBatchSchemaIdentity {
+		t.Fatal("new generation context is not version 20 requesting candidate batch v3")
 	}
 	instructions, schema, _, err := modelTaskContract(ContextTaskCandidateGeneration.String())
 	if err != nil || fields["instructions"] != nil || string(fields["instructions_identity"]) != string(mustJSON(modelInstructionsIdentity(instructions))) || !bytes.Equal(fields["output_schema"], schema) {

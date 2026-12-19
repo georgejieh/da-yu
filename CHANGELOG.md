@@ -18,6 +18,16 @@ All notable changes to released versions of Da Yu will be documented in this fil
   honors `--max-cost` and the spending limits, and records the spend. The 4 newest summaries are
   kept in the setup folder. It prints text, Markdown or JSON. See
   [codebase](docs/codebase.md#summary).
+- Reviews send the finder the newest summary `yu codebase summary` kept for the commit the
+  codebase facts describe or an ancestor of it, with the commit it was written for, its model and
+  how many files changed since. It is left out when the modules, `.da-yu/codebase.md` or
+  `.da-yu/ignore` changed since, and it takes only the room the sources and other context leave.
+  The checker never gets it, and a finding cannot cite it as evidence. The result says whether it
+  was sent or why it was left out. `yu codebase` shows it after the facts. See
+  [codebase](docs/codebase.md#the-kept-summary-in-reviews).
+- The finder's codebase facts list up to 12 measured conventions of the languages under review,
+  the most followed first. The finder is told they are counts, not rules.
+- The generation context is version 20.
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds
   the index of `HEAD`, plans the code as units ranked by the index, and reviews every unit in that

@@ -228,6 +228,7 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	inputs.chatGPT = newPlanReview(inputs, stderr)
 	result := runCodebaseUnits(ctx, parsed, inputs, plan, members, estimate.Runs, costCap, w.bad, stderr)
 	result.finish(estimate.Total, costCap, options.maxCostSet)
+	result.withSummary(inputs.index.summaryOutcome())
 	reviewProgressOf(ctx).finish()
 	if result.partialCheckout {
 		fmt.Fprintln(stderr, partialCheckoutHint)

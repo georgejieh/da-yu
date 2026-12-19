@@ -343,9 +343,9 @@ func sourceMatches(source, rule string) bool {
 	return rest == "" || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, ".") || strings.HasPrefix(rest, "\\") || strings.HasPrefix(rest, "::")
 }
 
-// conventionLanguage is the language whose conventions a file counts
+// ConventionLanguage is the language whose conventions a file counts
 // toward; TSX counts as TypeScript.
-func conventionLanguage(l syntaxanalysis.Language) syntaxanalysis.Language {
+func ConventionLanguage(l syntaxanalysis.Language) syntaxanalysis.Language {
 	if l == syntaxanalysis.LanguageTSX {
 		return syntaxanalysis.LanguageTypeScript
 	}
@@ -373,7 +373,7 @@ func DetectConventions(in ConventionInput) Conventions {
 	languages := map[string]syntaxanalysis.Language{}
 	for _, f := range in.Files {
 		if f.Status == repoindex.StatusIndexed && f.Language != "" && (f.Role == repoindex.RoleSource || f.Role == repoindex.RoleTest) {
-			languages[f.Path] = conventionLanguage(f.Language)
+			languages[f.Path] = ConventionLanguage(f.Language)
 		}
 	}
 	var c Conventions
@@ -504,7 +504,7 @@ func markers(references func(visit func(repoindex.QualifiedReference) bool), lan
 	for _, r := range markerRules {
 		qualifier, name := splitMarker(r.marker)
 		for _, language := range r.languages {
-			rules[call{conventionLanguage(language), qualifier, name}] = useKey{conventionLanguage(language), r.purpose, r.marker}
+			rules[call{ConventionLanguage(language), qualifier, name}] = useKey{ConventionLanguage(language), r.purpose, r.marker}
 		}
 	}
 	found := map[useKey]*tally{}

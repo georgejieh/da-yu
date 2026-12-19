@@ -98,9 +98,11 @@ func parseIndexFlags(name string, args []string, base bool) (indexFlags, []strin
 	return f, positional, nil
 }
 
-// indexSession is a checkout, its object store and its index.
+// indexSession is a checkout, its object store and its index, kept in the
+// setup folder dir.
 type indexSession struct {
 	checkout  string
+	dir       string
 	algorithm string
 	objects   *os.Root
 	store     *scm.LocalGitObjectStore
@@ -169,7 +171,7 @@ func openIndexSessionForObjects(ctx context.Context, objectsPath, algorithm, dir
 		_ = objects.Close()
 		return nil, fmt.Errorf("the checkout's Git objects cannot be read: %v", err)
 	}
-	return &indexSession{algorithm: algorithm, objects: objects, store: store, index: index}, nil
+	return &indexSession{dir: dir, algorithm: algorithm, objects: objects, store: store, index: index}, nil
 }
 
 // executableIdentity is the SHA-256 of this program's file. The analyzers

@@ -9,12 +9,15 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoindex"
+	"github.com/georgejieh/da-yu/repoprofile"
 	"github.com/georgejieh/da-yu/reviewcontext"
 	"github.com/georgejieh/da-yu/syntaxanalysis"
 )
@@ -40,6 +43,14 @@ type reviewIndexContext struct {
 	once  sync.Once
 	plan  review.ContextPlan
 	err   error
+	// summary is the kept codebase summary selected, once, for the commit
+	// the codebase facts describe: the base, or the head of a codebase
+	// review. conventions are that commit's, measured once.
+	summaryOnce     sync.Once
+	summary         atomic.Pointer[storedSummary]
+	conventionsOnce sync.Once
+	conventions     repoprofile.Conventions
+	conventionsErr  error
 }
 
 var reviewIndexContextIdentity = func() string {
@@ -179,6 +190,7 @@ func (c *reviewIndexContext) planWithCodebase(ctx context.Context, paths []strin
 	facts, cancelFacts := review.WithContextPlanDeadline(ctx)
 	defer cancelFacts()
 	plan.Codebase = c.codebase(facts, loaded, paths)
+	plan.CodebaseSummary = c.summary.Load().sendable()
 	return plan, nil
 }
 
@@ -225,11 +237,18 @@ func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.R
 	if err != nil || bounded.Err() != nil {
 		return plan, facts, nil
 	}
+	c.selectSummary(bounded, head.Digest(), headMap)
+	plan.CodebaseSummary = c.summary.Load().sendable()
 	plan.Codebase = reviewcontext.Codebase(headMap, headMap, repoarch.GraphInput(headGraph, nil), nil)
 	if bounded.Err() != nil {
 		plan.Codebase = nil
 		return plan, facts, nil
 	}
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, file.Path)
+	}
+	c.withConventions(bounded, plan.Codebase, headGraph, paths)
 	return plan, reviewcontext.TargetFacts(headMap, files), nil
 }
 
@@ -298,6 +317,7 @@ func (c *reviewIndexContext) codebase(ctx context.Context, loaded loadedIndex, p
 	if err != nil || ctx.Err() != nil {
 		return nil
 	}
+	c.selectSummary(ctx, c.base.Digest(), baseMap)
 	headMap, err := reviewCommitMap(ctx, c.session, loaded.head)
 	if err != nil || ctx.Err() != nil {
 		return nil
@@ -312,7 +332,48 @@ func (c *reviewIndexContext) codebase(ctx context.Context, loaded loadedIndex, p
 	if ctx.Err() != nil {
 		return nil
 	}
+	var changed []string
+	for _, change := range changes {
+		changed = append(changed, change.Path, change.BasePath)
+	}
+	c.withConventions(ctx, facts, loaded.base, changed)
 	return facts
+}
+
+// selectSummary selects the kept codebase summary for commit, whose map is
+// m, once; Git answers within ctx.
+func (c *reviewIndexContext) selectSummary(ctx context.Context, commit string, m repoarch.Map) {
+	c.summaryOnce.Do(func() {
+		selected := findStoredSummary(ctx, c.session.dir, c.session.checkout, commit, mapModulesDigest(m))
+		c.summary.Store(&selected)
+	})
+}
+
+// summaryOutcome is what the review reports of the kept codebase summary,
+// or nil when no plan reached its selection.
+func (c *reviewIndexContext) summaryOutcome() *localreview.CodebaseSummary {
+	if c == nil || c.summary.Load() == nil {
+		return nil
+	}
+	return c.summary.Load().outcome()
+}
+
+// withConventions adds to facts the conventions of graph's commit, measured
+// once, in the languages of paths. Conventions not measured before ctx
+// ends are left out.
+func (c *reviewIndexContext) withConventions(ctx context.Context, facts *review.CodebaseFacts, graph *repoindex.Graph, paths []string) {
+	if facts == nil {
+		return
+	}
+	c.conventionsOnce.Do(func() {
+		c.conventions, c.conventionsErr = commitConventions(ctx, c.session, graph)
+		if c.conventionsErr == nil {
+			c.conventionsErr = ctx.Err()
+		}
+	})
+	if c.conventionsErr == nil {
+		facts.Conventions = reviewcontext.ReviewConventions(c.conventions, paths)
+	}
 }
 
 // ChangedFileImports lists the files each of paths imports, for the paths

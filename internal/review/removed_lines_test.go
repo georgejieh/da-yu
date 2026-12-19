@@ -559,7 +559,7 @@ func requireRemovedLinesSource(t *testing.T, name string, payload []byte, remove
 
 func TestRemovedLinesReachTheGenerationRequestAsBaseEvidence(t *testing.T) {
 	packet, snapshot, payload, window, removed := removedGuardPacket(t, removedGuardText)
-	if string(modelContractFields(t, payload)["schema_version"]) != "19" {
+	if string(modelContractFields(t, payload)["schema_version"]) != "20" {
 		t.Fatal("removed_lines packet is not generation context version 10")
 	}
 	requireRemovedLinesSource(t, "generation", payload, removed, []string{})

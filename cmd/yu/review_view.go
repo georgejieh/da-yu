@@ -50,6 +50,8 @@ type reviewView struct {
 	// incremental is what a review since your last review of the branch
 	// carried from it, or nil.
 	incremental *localreview.Incremental
+	// codebaseSummary is what the review did with the kept codebase summary.
+	codebaseSummary *localreview.CodebaseSummary
 }
 
 // reviewViewMember is a reviewer of a set that did not finish or did not run.
@@ -59,7 +61,8 @@ type reviewViewMember struct {
 }
 
 func singleReviewView(report localreview.Report) *reviewView {
-	view := &reviewView{status: report.Status, ci: report.CIDisposition, regressions: report.CheckRegressions, modelChecks: report.ModelWrittenChecks, customChecks: report.CustomChecks, finished: report.RunStatus == "succeeded", walkthrough: report.Walkthrough, ranked: report.Ranked}
+	view := &reviewView{status: report.Status, ci: report.CIDisposition, regressions: report.CheckRegressions, modelChecks: report.ModelWrittenChecks, customChecks: report.CustomChecks, finished: report.RunStatus == "succeeded", walkthrough: report.Walkthrough, ranked: report.Ranked,
+		codebaseSummary: report.CodebaseSummary}
 	if !view.finished && report.Failure != "" {
 		view.failure, view.hint = localreview.FailureLine(report.Failure, report.FailureTask, report.FailureDetail), report.FailureHint
 	}
@@ -104,7 +107,8 @@ func (v *reviewView) finders(group localreview.MergedFinding) []reviewapp.Route 
 }
 
 func setReviewView(set modelReviewSetWire) *reviewView {
-	view := &reviewView{status: set.Status, ci: set.CI, selected: set.Summary.MembersSelected, regressions: set.CheckRegressions, modelChecks: set.ModelWrittenChecks, customChecks: set.CustomChecks, finished: set.Complete, ranked: set.rankedGroups(), set: true, costKnown: true}
+	view := &reviewView{status: set.Status, ci: set.CI, selected: set.Summary.MembersSelected, regressions: set.CheckRegressions, modelChecks: set.ModelWrittenChecks, customChecks: set.CustomChecks, finished: set.Complete, ranked: set.rankedGroups(), set: true, costKnown: true,
+		codebaseSummary: set.CodebaseSummary}
 	if set.Walkthrough != nil {
 		view.walkthrough = &set.Walkthrough.Walkthrough
 	}

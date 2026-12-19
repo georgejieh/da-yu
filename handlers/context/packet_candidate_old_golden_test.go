@@ -3,11 +3,15 @@ package context
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	analysiscodec "github.com/georgejieh/da-yu/internal/analysiscodec"
@@ -20,14 +24,41 @@ import (
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
 )
 
-// v18PacketPayloadAtV19 and v18ZeroHitPacketPayloadAtV19 are the SHA-256
-// digests of the packet payloads of the version 18 fixtures with
-// schema_version set to 19: generation context version 19 adds the codebase
-// review and leaves a change review's packet bytes as they were.
+// v19PacketPayload and v19ZeroHitPacketPayload are the SHA-256 digests of
+// the version 19 packet payloads of these fixtures, v19EstimatedTokens and
+// v19ZeroHitEstimatedTokens their manifests' estimated_tokens, and
+// v19FinderInstructionsIdentity the instructions_identity they bound.
+// Generation context version 20 adds the conventions and the codebase
+// summary and a sentence on each to the finder's instructions, which the
+// estimate counts; a packet with neither keeps every other byte.
 const (
-	v18PacketPayloadAtV19        = "bfcffc0dae200bed4307e063462c510ffc8a68038c023585d108800625b10333"
-	v18ZeroHitPacketPayloadAtV19 = "8ff5ed8046dfaedb5a11038c5c47b0e2165fb7aa75cd24c95554b58c6c4ab295"
+	v19PacketPayload              = "bfcffc0dae200bed4307e063462c510ffc8a68038c023585d108800625b10333"
+	v19ZeroHitPacketPayload       = "8ff5ed8046dfaedb5a11038c5c47b0e2165fb7aa75cd24c95554b58c6c4ab295"
+	v19FinderInstructionsIdentity = "50c638fea54a967904c5d8517a35a44185f34774a3166caad6cfff6ecbb67b8b"
+	v19EstimatedTokens            = 10221
+	v19ZeroHitEstimatedTokens     = 9927
 )
+
+var estimatedTokensPattern = regexp.MustCompile(`"estimated_tokens":\d+`)
+
+// atVersion19 is the digest of a version 20 packet payload with its
+// schema_version, instructions_identity and estimated_tokens set back to
+// version 19's.
+func atVersion19(t *testing.T, payload []byte, estimatedTokens int) string {
+	t.Helper()
+	var fields struct {
+		Version      int    `json:"schema_version"`
+		Instructions string `json:"instructions_identity"`
+	}
+	if err := json.Unmarshal(payload, &fields); err != nil || fields.Version != 20 || len(fields.Instructions) != 64 || bytes.Count(payload, []byte(fields.Instructions)) != 1 {
+		t.Fatalf("not a version 20 packet with one instructions identity: %v", err)
+	}
+	old := bytes.Replace(payload, []byte(`"schema_version":20`), []byte(`"schema_version":19`), 1)
+	old = bytes.Replace(old, []byte(fields.Instructions), []byte(v19FinderInstructionsIdentity), 1)
+	old = estimatedTokensPattern.ReplaceAll(old, []byte(`"estimated_tokens":`+strconv.Itoa(estimatedTokens)))
+	digest := sha256.Sum256(old)
+	return hex.EncodeToString(digest[:])
+}
 
 func TestOldCodePacketCandidateGoldenWithIndexedMemory(t *testing.T) {
 	authority, request, coordinator, store, _, closeFixture, journal := newPacketWriterFixtureVariant(t, false, false, false, false, false, true, false)
@@ -164,20 +195,20 @@ func TestOldCodePacketCandidateGoldenWithIndexedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if candidate.Artifact().PayloadDigest() != v18PacketPayloadAtV19 {
-		t.Fatal("the change review packet differs from version 18 in more than schema_version")
+	if atVersion19(t, candidate.Artifact().Payload(), v19EstimatedTokens) != v19PacketPayload {
+		t.Fatal("the change review packet differs from version 19 in more than schema_version, instructions_identity and estimated_tokens")
 	}
 	// The fixtures are rewritten only from this producer's own output.
 	if *updateIndexGolden {
-		if os.WriteFile("testdata/v19_packet_candidate_envelope.json", encoded, 0o644) != nil || os.WriteFile("testdata/v19_packet_candidate_descriptor.json", append(descriptor, '\n'), 0o644) != nil {
+		if os.WriteFile("testdata/v20_packet_candidate_envelope.json", encoded, 0o644) != nil || os.WriteFile("testdata/v20_packet_candidate_descriptor.json", append(descriptor, '\n'), 0o644) != nil {
 			t.Fatal("could not rewrite the packet candidate fixtures")
 		}
 	}
-	golden, err := os.ReadFile("testdata/v19_packet_candidate_envelope.json")
+	golden, err := os.ReadFile("testdata/v20_packet_candidate_envelope.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedDescriptor, err := os.ReadFile("testdata/v19_packet_candidate_descriptor.json")
+	expectedDescriptor, err := os.ReadFile("testdata/v20_packet_candidate_descriptor.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +289,7 @@ func TestOldCodePacketCandidateGoldenWithZeroHitMemory(t *testing.T) {
 	if err := json.Unmarshal(value.Payload(), &packet); err != nil {
 		t.Fatal(err)
 	}
-	if packet.SchemaVersion != 19 || len(packet.Memory.Items) != 0 || bytes.Contains(value.Payload(), []byte("<redacted>")) {
+	if packet.SchemaVersion != 20 || len(packet.Memory.Items) != 0 || bytes.Contains(value.Payload(), []byte("<redacted>")) {
 		t.Fatal("wrong v16 or memory/redaction branch")
 	}
 	for _, retrieval := range packet.AdditionalMemory {
@@ -362,10 +393,10 @@ func TestOldCodePacketCandidateGoldenWithZeroHitMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value.PayloadDigest() != v18ZeroHitPacketPayloadAtV19 {
-		t.Fatal("the change review packet differs from version 18 in more than schema_version")
+	if atVersion19(t, value.Payload(), v19ZeroHitEstimatedTokens) != v19ZeroHitPacketPayload {
+		t.Fatal("the change review packet differs from version 19 in more than schema_version and instructions_identity")
 	}
-	for path, actual := range map[string][]byte{"testdata/v19_packet_candidate_zero_hit_envelope.json": encoded, "testdata/v19_packet_candidate_zero_hit_descriptor.json": append(descriptor, '\n')} {
+	for path, actual := range map[string][]byte{"testdata/v20_packet_candidate_zero_hit_envelope.json": encoded, "testdata/v20_packet_candidate_zero_hit_descriptor.json": append(descriptor, '\n')} {
 		// The fixtures are rewritten only from this producer's own output.
 		if *updateIndexGolden && os.WriteFile(path, actual, 0o644) != nil {
 			t.Fatalf("could not rewrite %s", path)

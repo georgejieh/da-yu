@@ -231,7 +231,17 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 					Name string `json:"name"`
 				} `json:"features"`
 			} `json:"change"`
+			Conventions []struct {
+				Value string `json:"value"`
+				Path  string `json:"path"`
+			} `json:"conventions"`
 		} `json:"codebase"`
+		CodebaseSummary *struct {
+			Model    string `json:"model"`
+			Sections []struct {
+				Statements []string `json:"statements"`
+			} `json:"sections"`
+		} `json:"codebase_summary"`
 		ReviewTarget *struct {
 			Module *struct {
 				Root   string   `json:"root"`
@@ -416,6 +426,12 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 				appendField(review.FieldRoleCodebaseText, feature.Name)
 			}
 		}
+		for _, convention := range codebase.Conventions {
+			appendField(review.FieldRoleCodebaseText, convention.Value)
+			if convention.Path != "" {
+				appendField(review.FieldRoleCodebaseText, convention.Path)
+			}
+		}
 	}
 	if target := wire.ReviewTarget; target != nil {
 		if target.Module != nil {
@@ -439,6 +455,14 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 		for _, breach := range target.Breaches {
 			appendField(review.FieldRoleCodebaseText, breach.Path)
 			appendField(review.FieldRoleCodebaseText, breach.Import)
+		}
+	}
+	if summary := wire.CodebaseSummary; summary != nil {
+		appendField(review.FieldRoleCodebaseSummaryText, summary.Model)
+		for _, section := range summary.Sections {
+			for _, statement := range section.Statements {
+				appendField(review.FieldRoleCodebaseSummaryText, statement)
+			}
 		}
 	}
 	for _, candidate := range wire.Candidates {

@@ -158,6 +158,11 @@ type resultWire struct {
 	// the change brings in (see WithDependencyAdvisories); they never change
 	// the status or disposition.
 	DependencyAdvisories *DependencyAdvisories `json:"dependency_advisories,omitempty"`
+	// CodebaseSummary says what the review did with the stored codebase
+	// summary: sent, as the finder's context recorded it, or as
+	// WithCodebaseSummary added it. It never changes the status or
+	// disposition.
+	CodebaseSummary *CodebaseSummary `json:"codebase_summary,omitempty"`
 	// StyleAdvice is the optional style advice of schema version 5, encoded
 	// inline as the last members.
 	StyleAdvice
@@ -732,6 +737,9 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 			if walk.learnings, walk.learningsNotListed, err = review.ContextLearningIDs(contextArtifact.Payload()); err != nil {
 				return Result{}, ErrInvalidResult
 			}
+			if w.CodebaseSummary, err = sentCodebaseSummary(contextArtifact.Payload()); err != nil {
+				return Result{}, ErrInvalidResult
+			}
 			// Only a direct run knows its sources' stages, so only a direct run
 			// classifies pre-existing findings.
 			lines = lines.withContextEvidence(contextArtifact.Payload())
@@ -1074,6 +1082,7 @@ func RenderResultWithOptions(writer io.Writer, r Result, options RenderOptions) 
 		fmt.Fprintf(&buffer, "codebase review: %d file range%s reviewed as existing code\n", len(target.Files), plural(len(target.Files)))
 	}
 	buffer.WriteString(ReviewConfigText(r.wire.ReviewConfig))
+	buffer.WriteString(CodebaseSummaryText(r.wire.CodebaseSummary))
 	report, err := r.Report()
 	if err != nil {
 		return ErrInvalidResult

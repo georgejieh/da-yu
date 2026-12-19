@@ -53,7 +53,8 @@ const (
 	FieldRoleDiscussionText FieldRole = "discussion_text"
 	// FieldRoleCodebaseText is one module root, owner name, changed file
 	// path, import, or feature path or name of a codebase object (generation
-	// version 13, verification version 14).
+	// version 13, verification version 14), or a convention's value or path
+	// (generation version 20).
 	FieldRoleCodebaseText FieldRole = "codebase_text"
 	// FieldRolePathInstructionText is one glob or the text of a
 	// path_instructions entry (generation version 15, verification version
@@ -66,7 +67,9 @@ const (
 	// custom checks request (verification version 19).
 	FieldRoleCustomCheckText FieldRole = "custom_check_text"
 	// FieldRoleCodebaseSummaryText is the text of one statement of a module
-	// summary that a codebase summary merge request carries.
+	// summary that a codebase summary merge request carries, or the model
+	// name or the text of one statement of a codebase_summary object
+	// (generation version 20).
 	FieldRoleCodebaseSummaryText FieldRole = "codebase_summary_text"
 )
 

@@ -58,3 +58,34 @@ func TestSummaryFactsComeFromTheMapAndConventions(t *testing.T) {
 		t.Fatalf("not listed=%+v", got)
 	}
 }
+
+// A review lists the conventions of the languages of the files it reviews,
+// TSX counting as TypeScript, as the summary facts give them.
+func TestReviewConventionsKeepTheLanguagesUnderReview(t *testing.T) {
+	c := repoprofile.Conventions{
+		Naming: []repoprofile.Naming{
+			{Language: "go", Kind: "function", Style: "camel_case", Count: 9, Of: 10, Examples: []repoprofile.Location{{Path: "a.go", Line: 3}}},
+			{Language: "python", Kind: "function", Style: "snake_case", Count: 4, Of: 4},
+		},
+		Libraries: []repoprofile.Use{{Language: "typescript", Purpose: repoprofile.PurposeTesting, Name: "vitest", Count: 2}},
+	}
+	languages := func(conventions []review.CodebaseSummaryConvention) []string {
+		var out []string
+		for _, convention := range conventions {
+			out = append(out, convention.Kind+":"+convention.Language)
+		}
+		return out
+	}
+	if got := languages(ReviewConventions(c, []string{"a.go", "docs/readme.md", ""})); !reflect.DeepEqual(got, []string{"naming:go"}) {
+		t.Fatalf("Go files: %v", got)
+	}
+	if got := languages(ReviewConventions(c, []string{"web/app.tsx", "tool.py"})); !reflect.DeepEqual(got, []string{"naming:python", "library:typescript"}) {
+		t.Fatalf("TSX and Python files: %v", got)
+	}
+	if got := ReviewConventions(c, []string{"a.go"}); got[0].Path != "a.go" || got[0].Line != 3 || got[0].Count != 9 || got[0].Of != 10 {
+		t.Fatalf("convention %+v", got[0])
+	}
+	if got := ReviewConventions(c, []string{"notes.txt"}); len(got) != 0 {
+		t.Fatalf("no language: %v", got)
+	}
+}

@@ -132,6 +132,9 @@
   "spent_exact": true,
   "cap_micro_usd": 1000000,
   "cap_given": true,
+  "codebase_summary": {
+    "state": "none"
+  },
   "outside_target_candidates_omitted": 0,
   "findings": [
     {

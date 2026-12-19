@@ -282,12 +282,13 @@ func (h *Handler) Validate() error {
 }
 
 // contextAssemblyHandlerVersion versions the route-granting context handler.
-// It assembles version 19 generation contexts: the text fallback for non-Go
+// It assembles version 20 generation contexts: the text fallback for non-Go
 // changed text, repository instruction and agent rule files and project
 // intent documents from the base snapshot or a bound policy tree (used only
 // when the head is byte-identical) as repository_context sources,
 // deterministic pattern hygiene, the stated intent with any linked issues
-// when a change intent source is bound, index context and codebase facts from a bound
+// when a change intent source is bound, index context, codebase facts with
+// their conventions and the stored codebase summary from a bound
 // IndexContextSource fitted to a token budget with a context manifest, check
 // run outcomes when they are bound, path_filter omissions when path filters
 // are bound, path_instructions when path instructions are bound, and
@@ -295,7 +296,7 @@ func (h *Handler) Validate() error {
 // A plan that recorded another identity is not executed by this handler, so a
 // run that straddles an upgrade fails closed instead of rebuilding different
 // packet bytes.
-const contextAssemblyHandlerVersion = 19
+const contextAssemblyHandlerVersion = 20
 
 // deriveHandlerIdentity omits the specialist, intent-source, index-source,
 // budget and check-runs fields when none is bound.
@@ -505,8 +506,8 @@ type contextAssembly struct {
 	modelhandler.InvestigationAssembly
 	base, head sourceoutput.Snapshot
 	// sourceBytes counts what the packet's sources, path instructions,
-	// learnings, stated intent and codebase facts take of the source byte
-	// limit.
+	// learnings, stated intent, codebase facts and codebase summary take of
+	// the source byte limit.
 	sourceBytes uint32
 }
 
@@ -517,13 +518,13 @@ const maximumBudgetFits = 3
 // assembleAt assembles the packet within the bound token budget. A packet
 // whose generation request is estimated over the budget's ceiling is
 // assembled again with a source byte limit lowered by the excess: index
-// context, then the codebase facts, then the stated intent, then the
-// learnings, then the path instructions give way before the selection leaves
-// a changed source out with reason packet_budget. A
-// packet whose excess is not less than its source text, or that is still
-// over after maximumBudgetFits, is returned as it is, and the route ceiling
-// check refuses it with the counts. An investigation keeps its
-// fixed bounds.
+// context and the codebase summary, then the codebase facts, then the
+// stated intent, then the learnings, then the path instructions give way
+// before the selection leaves a changed source out with reason
+// packet_budget. A packet whose excess is not less than its source text, or
+// that is still over after maximumBudgetFits, is returned as it is, and the
+// route ceiling check refuses it with the counts. An investigation keeps
+// its fixed bounds.
 func (h *Handler) assembleAt(ctx context.Context, request controlplane.TaskExecutionRequest, readAt, createdAt time.Time) (contextAssembly, provider.Request, *artifact.Artifact, controlplane.RunFailure) {
 	budget := h.contextBudget()
 	limit := budget.MaxSourceBytes()
@@ -1011,6 +1012,18 @@ func (h *Handler) assembleWithin(ctx context.Context, request controlplane.TaskE
 			return contextAssembly{}, provider.Request{}, nil, controlplane.RunFailureInvalidInput
 		}
 	}
+	// The stored codebase summary takes only the bytes and scanned fields
+	// every other part of the packet left, so it never displaces a source.
+	// An investigation gets none.
+	var summary review.ContextCodebaseSummary
+	if h.pipeline == nil {
+		left := int(limits.MaxSourceBytes()) - int(selection.SelectedBytes()) - pathInstructions.Bytes() - learnings.Bytes() - intent.TextBytes() - codebase.Bytes()
+		if summary = plan.CodebaseSummary.Fit(left, packet.CodebaseSummaryFieldRoom()); !summary.IsZero() {
+			if packet, err = packet.WithCodebaseSummary(summary); err != nil {
+				return contextAssembly{}, provider.Request{}, nil, controlplane.RunFailureInvalidInput
+			}
+		}
+	}
 	if h.pipeline == nil {
 		changed, notListed := manifestDefinitions(plan, packet.Sources())
 		packet, err = packet.WithContextManifest(review.ContextManifestSpec{Budget: budget, Plan: plan, Included: fit.included, Omitted: fit.omitted, Changed: changed, ChangedNotListed: notListed, Codebase: codebase.Account()})
@@ -1044,7 +1057,7 @@ func (h *Handler) assembleWithin(ctx context.Context, request controlplane.TaskE
 		OmittedSources:         fit.omittedSources, OmittedSourcesNotListed: fit.omittedNotListed,
 		AnalysisArtifact: analysisArtifact, MemoryArtifact: memoryArtifact, ChangeArtifact: changeArtifact,
 		BaseSnapshotArtifact: baseArtifact, HeadSnapshotArtifact: headArtifact,
-	}, base: base, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(codebase.Bytes())}, providerRequest, nil, 0
+	}, base: base, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(codebase.Bytes()) + uint32(summary.Bytes())}, providerRequest, nil, 0
 }
 
 func (h *Handler) loadHead(ctx context.Context, scope audit.ReviewScope, head sourceoutput.Snapshot, at, expires time.Time) (map[string][]byte, evidence.RepositoryManifest, time.Time, controlplane.RunFailure) {

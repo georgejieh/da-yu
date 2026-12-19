@@ -70,7 +70,7 @@ func TestDeletionOnlyChangeSuppliesTheRemovedBaseLines(t *testing.T) {
 			found = source.SourceID == removed.ReferenceID() && source.Taint == "repository_controlled" && source.Path == "calc.go" && source.StartLine == 4 && source.EndLine == 6 && source.HeadLine == 3 && len(source.RiskFlags) == 0
 		}
 	}
-	if wire.SchemaVersion != 19 || !found {
+	if wire.SchemaVersion != 20 || !found {
 		t.Fatalf("generation request lacks the removed_lines source: version=%d", wire.SchemaVersion)
 	}
 	packet := result.assembly.Packet

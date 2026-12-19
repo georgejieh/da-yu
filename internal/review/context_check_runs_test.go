@@ -185,8 +185,8 @@ func TestCheckRunsTravelInVersionElevenAndReachTheVerifierUnchanged(t *testing.T
 	generation, payload := checkRunsPacket(t, runs)
 	_, _, snapshot, _, _ := contextPacketFixture(t, "line ten\n")
 	fields := modelContractFields(t, payload)
-	if string(fields["schema_version"]) != "19" || fields["check_runs"] == nil {
-		t.Fatal("the generation context is not version 19 with check_runs")
+	if string(fields["schema_version"]) != "20" || fields["check_runs"] == nil {
+		t.Fatal("the generation context is not version 20 with check_runs")
 	}
 	if err := ValidateContextPacketRequest(payload, generation.Identity(), generation.ReviewScopeIdentity(), generation.MemoryScopeIdentity(), generation.MemoryIdentity(), snapshot, generation.EvidenceItems()); err != nil {
 		t.Fatalf("a version 11 context with check runs is not admitted: %v", err)

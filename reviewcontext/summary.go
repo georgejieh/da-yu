@@ -6,6 +6,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoprofile"
+	"github.com/georgejieh/da-yu/syntaxanalysis"
 )
 
 // SummaryFacts returns the facts of a codebase summary of the commit of m,
@@ -47,9 +48,17 @@ func SummaryFacts(m repoarch.Map, c repoprofile.Conventions) review.CodebaseSumm
 		facts.PublicAPI = append(facts.PublicAPI, review.CodebaseSummarySymbol{Name: p.Name.Untrusted(), Kind: string(p.Kind), Path: p.At.Path, Line: p.At.Line, Module: moduleIndex(p.Module),
 			Declared: p.Declared, Users: p.Users})
 	}
+	facts.Conventions = ConventionFacts(c)
+	return facts
+}
+
+// ConventionFacts returns each naming style, library and call marker of c
+// as a convention placed at its first example, in that order.
+func ConventionFacts(c repoprofile.Conventions) []review.CodebaseSummaryConvention {
+	var conventions []review.CodebaseSummaryConvention
 	for _, n := range c.Naming {
 		convention := review.CodebaseSummaryConvention{Kind: "naming", Language: n.Language, Subject: n.Kind, Value: n.Style, Count: n.Count, Of: n.Of}
-		facts.Conventions = append(facts.Conventions, withExample(convention, n.Examples))
+		conventions = append(conventions, withExample(convention, n.Examples))
 	}
 	for _, list := range []struct {
 		kind string
@@ -57,10 +66,23 @@ func SummaryFacts(m repoarch.Map, c repoprofile.Conventions) review.CodebaseSumm
 	}{{"library", c.Libraries}, {"marker", c.Markers}} {
 		for _, u := range list.uses {
 			convention := review.CodebaseSummaryConvention{Kind: list.kind, Language: u.Language, Subject: u.Purpose, Value: u.Name, Count: u.Count}
-			facts.Conventions = append(facts.Conventions, withExample(convention, u.Examples))
+			conventions = append(conventions, withExample(convention, u.Examples))
 		}
 	}
-	return facts
+	return conventions
+}
+
+// ReviewConventions returns the conventions of c, as ConventionFacts gives
+// them, in the languages of paths, for the codebase facts of a review of
+// those files.
+func ReviewConventions(c repoprofile.Conventions, paths []string) []review.CodebaseSummaryConvention {
+	languages := map[string]bool{}
+	for _, p := range paths {
+		if language, ok := syntaxanalysis.LanguageForPath(p); ok {
+			languages[string(repoprofile.ConventionLanguage(language))] = true
+		}
+	}
+	return slices.DeleteFunc(ConventionFacts(c), func(convention review.CodebaseSummaryConvention) bool { return !languages[convention.Language] })
 }
 
 // withExample places a convention at the first of its examples.

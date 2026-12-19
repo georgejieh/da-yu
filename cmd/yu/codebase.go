@@ -10,9 +10,11 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoindex"
 	"github.com/georgejieh/da-yu/repoprofile"
+	"github.com/georgejieh/da-yu/reviewcontext"
 	"github.com/georgejieh/da-yu/syntaxanalysis"
 )
 
@@ -27,11 +29,29 @@ import (
 const codebaseContract = "da-yu/codebase"
 
 // codebaseReport is the JSON document of `yu codebase --format json`.
+// Summary is the kept codebase summary a review of the commit would send,
+// or null; SummaryLeftOut names the one a review would leave out, and why.
 type codebaseReport struct {
 	Contract      string `json:"contract"`
 	SchemaVersion int    `json:"schema_version"`
 	repoarch.Map
-	Conventions repoprofile.Conventions `json:"conventions"`
+	Conventions         repoprofile.Conventions `json:"conventions"`
+	Summary             *codebaseSummaryReport  `json:"summary"`
+	SummaryLeftOut      *codebaseSummaryLeftOut `json:"summary_left_out,omitempty"`
+	SummariesUnreadable int                     `json:"summaries_unreadable,omitempty"`
+}
+
+// codebaseSummaryReport is a kept codebase summary with the count of files
+// that differ between its commit and the commit described.
+type codebaseSummaryReport struct {
+	reviewcontext.SummaryRecord
+	FilesChangedSince int `json:"files_changed_since"`
+}
+
+type codebaseSummaryLeftOut struct {
+	Commit string `json:"commit"`
+	Model  string `json:"model"`
+	Reason string `json:"reason"`
 }
 
 func writeCodebaseUsage(w io.Writer) {
@@ -82,11 +102,52 @@ func runCodebase(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if err != nil {
 		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
 	}
+	summary := findStoredSummary(ctx, s.dir, s.checkout, revision.Digest(), mapModulesDigest(m))
 	if format == "json" {
-		return writeIndexJSON(stdout, stderr, codebaseReport{Contract: codebaseContract, SchemaVersion: 1, Map: m, Conventions: conventions})
+		report := codebaseReport{Contract: codebaseContract, SchemaVersion: 1, Map: m, Conventions: conventions, SummariesUnreadable: summary.unreadable}
+		switch {
+		case summary.found && summary.leftOut == "":
+			report.Summary = &codebaseSummaryReport{SummaryRecord: summary.record, FilesChangedSince: *summary.filesChangedSince}
+		case summary.found:
+			report.SummaryLeftOut = &codebaseSummaryLeftOut{Commit: summary.record.Commit, Model: summary.record.Model, Reason: summary.leftOut}
+		}
+		return writeIndexJSON(stdout, stderr, report)
 	}
-	writeCodebaseText(newOutPrinter(ctx, stdout), m, conventions)
+	p := newOutPrinter(ctx, stdout)
+	writeCodebaseText(p, m, conventions)
+	writeStoredSummaryText(p, summary)
 	return 0
+}
+
+// writeStoredSummaryText prints the kept codebase summary a review of the
+// commit would send, with how many files changed since its commit, or why
+// there is none to send.
+func writeStoredSummaryText(p outPrinter, s storedSummary) {
+	p.sayVerbatim("")
+	p.heading("Codebase summary")
+	if s.unreadable > 0 {
+		p.say("  Kept summary records that could not be read were skipped: %d.", s.unreadable)
+	}
+	commit := initShort(s.record.Commit)
+	switch {
+	case !s.found:
+		p.say("%s", "  None is kept for this commit or an earlier one. Run yu codebase summary to write one.")
+		return
+	case s.leftOut == localreview.CodebaseSummaryModulesChanged:
+		p.say("%s", "  The summary written for "+commit+" is out of date: the modules changed since. Run yu codebase summary to write a new one.")
+		return
+	case s.leftOut == localreview.CodebaseSummarySteeringChanged:
+		p.say("%s", "  The summary written for "+commit+" is out of date: "+summarySteeringPath+" or "+summaryIgnorePath+" changed since. Run yu codebase summary to write a new one.")
+		return
+	case s.leftOut != "":
+		p.say("%s", "  "+localreview.CodebaseSummarySentence(&localreview.CodebaseSummary{State: localreview.CodebaseSummaryLeftOut, Commit: s.record.Commit, Model: s.record.Model, Reason: s.leftOut}))
+		return
+	}
+	header, rest, _ := strings.Cut(summaryText(s.record), "\n")
+	n := *s.filesChangedSince
+	p.say("%s", header)
+	p.say("%s", fmt.Sprintf("%d file%s changed since.", n, initPlural(n)))
+	p.say("%s", strings.TrimSuffix(rest, "\n"))
 }
 
 // commitMap builds the map of an indexed commit, reading the files it

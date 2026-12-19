@@ -90,12 +90,13 @@ func newVerificationRequestContext(
 	// trusted system channel. The verifier receives every generation source,
 	// so removed_lines sources and the index stages reach it unchanged, as do
 	// the path_instructions, a stated_intent with any linked issues, the
-	// check_runs, the codebase facts and a codebase review's review_target
-	// object; pattern_hygiene, context_manifest and repository_checks are
-	// finder evidence and are not forwarded, and the learnings are for the
-	// finder alone.
+	// check_runs, the codebase facts without their conventions and a codebase
+	// review's review_target object; pattern_hygiene, context_manifest and
+	// repository_checks are finder evidence and are not forwarded, and the
+	// learnings, the conventions and the codebase_summary are for the finder
+	// alone.
 	wire := verificationContextWire{
-		Contract: "da-yu/verification-context-packet", SchemaVersion: modelVerificationContextVersion, Codebase: generationWire.Codebase,
+		Contract: "da-yu/verification-context-packet", SchemaVersion: modelVerificationContextVersion, Codebase: generationWire.Codebase.facts(),
 		GenerationContextIdentity: generationContextIdentity, ReviewScopeIdentity: reviewScopeIdentity,
 		MemoryScopeIdentity: generationWire.MemoryScopeIdentity, SnapshotIdentity: snapshot.Identity(),
 		Task: verificationTask, OutputSchemaIdentity: ModelVerificationBatchSchemaIdentity, ReviewTarget: generationWire.ReviewTarget,

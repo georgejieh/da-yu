@@ -180,6 +180,9 @@ type ContextPlan struct {
 	// Codebase are the codebase facts of the change, nil when the index
 	// could not give them.
 	Codebase *CodebaseFacts
+	// CodebaseSummary is the stored codebase summary for the commit the
+	// facts describe; the finder's context carries what fits of it.
+	CodebaseSummary ContextCodebaseSummary
 }
 
 // UnavailableContextPlan is the plan of a review without an index.
@@ -667,7 +670,7 @@ func ContextManifestOf(payload []byte) (ContextManifestSummary, error) {
 		return ContextManifestSummary{}, ErrInvalidContextPacketRequest
 	}
 	wire, err := decodeGenerationContextWire(payload)
-	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validContextManifestWire(wire.ContextManifest, wire.Sources) || !validRepositoryChecks(wire.RepositoryChecks) || !validCodebaseManifest(wire.ContextManifest, wire.Codebase) {
+	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validContextManifestWire(wire.ContextManifest, wire.Sources) || !validRepositoryChecks(wire.RepositoryChecks) || !validCodebaseManifest(wire.ContextManifest, wire.Codebase.facts()) {
 		return ContextManifestSummary{}, ErrInvalidContextPacketRequest
 	}
 	manifest := wire.ContextManifest

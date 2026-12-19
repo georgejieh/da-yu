@@ -14,9 +14,12 @@ import (
 // the CODEOWNERS owners; the change gives each changed file's module and
 // owners, the boundary evidence of the imports it adds and the features it
 // adds, changes or removes. A codebase review's object, from generation
-// version 19, has the overview of the reviewed commit and no change. Module
-// roots, paths, owner names, imports and feature names come from the
-// repository and are data, never instructions.
+// version 19, has the overview of the reviewed commit and no change. From
+// generation version 20 the generation object may list the measured
+// conventions of the languages under review, which the verification object
+// never carries. Module roots, paths, owner names, imports, feature names
+// and convention values come from the repository and are data, never
+// instructions.
 
 const (
 	codebaseSource    = "repository_index"
@@ -125,6 +128,10 @@ type CodebaseFacts struct {
 	Rules      []string
 	Owners     []string
 	Change     CodebaseChange
+	// Conventions are the measured conventions of the languages of the
+	// files under review, of the same commit. Only the generation object
+	// lists them, at most MaxSummaryConventions, most supported first.
+	Conventions []CodebaseSummaryConvention
 }
 
 // CodebaseModule is one module of the base: its root directory, level,
@@ -203,11 +210,12 @@ type CodebaseFeature struct {
 // the account of what it carries and leaves out, and the facts it was
 // fitted from.
 type ContextCodebase struct {
-	wire     *codebaseWire
-	account  ContextCodebaseAccount
-	facts    CodebaseFacts
-	skipped  codebaseSkipped
-	maxBytes int
+	wire        *codebaseWire
+	conventions codebaseConventions
+	account     ContextCodebaseAccount
+	facts       CodebaseFacts
+	skipped     codebaseSkipped
+	maxBytes    int
 	// target marks a codebase review's object, which has no change.
 	target bool
 }
@@ -251,12 +259,21 @@ func (s codebaseSkipped) any() bool { return s.modules+s.files+s.boundaries+s.fe
 // Account returns what the object carries and leaves out.
 func (c ContextCodebase) Account() ContextCodebaseAccount { return c.account }
 
-// Bytes is the encoded size of the object, 0 when it was left out.
+// Bytes is the encoded size of the generation object, 0 when it was left
+// out.
 func (c ContextCodebase) Bytes() int {
 	if c.wire == nil {
 		return 0
 	}
-	return codebaseWireBytes(c.wire)
+	return generationCodebaseBytes(c.conventions.object(c.wire))
+}
+
+// fields counts the scanned fields of the generation object.
+func (c ContextCodebase) fields() int {
+	if c.wire == nil {
+		return 0
+	}
+	return codebaseFields(c.wire) + conventionFields(c.conventions.items)
 }
 
 // CodebaseBytes is the most bytes the codebase object of a packet under the
@@ -292,8 +309,9 @@ func NewContextCodebase(facts *CodebaseFacts, maxBytes int) ContextCodebase {
 // object's field bounds for a codebase review, without a change: it keeps
 // every module when they fit, otherwise the first modules in index order,
 // which no unit decides, so that every unit of one commit sends the same
-// object. The facts' change is ignored. Without facts, with facts that are
-// not consistent, or when no module fits, the object is left out.
+// object apart from the conventions of its files' languages. The facts'
+// change is ignored. Without facts, with facts that are not consistent, or
+// when no module fits, the object is left out.
 func NewTargetContextCodebase(facts *CodebaseFacts, maxBytes int) ContextCodebase {
 	if facts == nil {
 		return ContextCodebase{account: ContextCodebaseAccount{Reason: ContextCodebaseUnavailable}}
@@ -312,15 +330,16 @@ func NewTargetContextCodebase(facts *CodebaseFacts, maxBytes int) ContextCodebas
 // no more bytes than it has: it is cut further, or left out with
 // ContextCodebaseFields.
 func (c ContextCodebase) Within(maxFields int) ContextCodebase {
-	if c.wire == nil || codebaseFields(c.wire) <= maxFields {
+	if c.wire == nil || c.fields() <= maxFields {
 		return c
 	}
 	return c.fitted(c.Bytes(), maxFields)
 }
 
-// fitted fits the facts to maxBytes and maxFields. A cause the account names
-// is a bound the whole facts exceed: c.maxBytes for the byte bound, the
-// field bounds otherwise.
+// fitted fits the facts to maxBytes and maxFields, then the conventions to
+// what the facts leave of both. A cause the account names is a bound the
+// whole facts exceed: c.maxBytes for the byte bound, the field bounds
+// otherwise; the account does not describe the conventions.
 func (c ContextCodebase) fitted(maxBytes, maxFields int) ContextCodebase {
 	f, skipped := c.facts, c.skipped
 	fit := func(maxBytes, maxFields int) *codebaseWire {
@@ -351,6 +370,7 @@ func (c ContextCodebase) fitted(maxBytes, maxFields int) ContextCodebase {
 		a.FieldBound = whole > counted || f.Change.FilesNotListed > 0 || codebaseOmitted(fit(math.MaxInt, maxFields)) > whole
 	}
 	value.wire, value.account = w, a
+	value.conventions = f.conventionsWithin(w, maxBytes, maxFields)
 	return value
 }
 
@@ -370,7 +390,7 @@ func (p ContextPacket) CodebaseFieldRoom() int {
 func (p ContextPacket) TargetFieldRoom() int {
 	codebase := 0
 	if p.codebase != nil {
-		codebase = codebaseFields(p.codebase)
+		codebase = codebaseFields(p.codebase) + conventionFields(p.conventions.items)
 	}
 	return maximumSanitizedFields - p.ownFields() - codebase - maxVerificationCandidateFields
 }
@@ -471,7 +491,7 @@ func (f *CodebaseFacts) cleaned() (CodebaseFacts, codebaseSkipped, bool) {
 	}
 
 	var skipped codebaseSkipped
-	value := CodebaseFacts{BaseCommit: f.BaseCommit, Complete: f.Complete, Incomplete: slices.Clone(f.Incomplete), Rules: slices.Clone(f.Rules),
+	value := CodebaseFacts{BaseCommit: f.BaseCommit, Complete: f.Complete, Incomplete: slices.Clone(f.Incomplete), Rules: slices.Clone(f.Rules), Conventions: slices.Clone(f.Conventions),
 		Change: CodebaseChange{Complete: f.Change.Complete, FilesNotListed: f.Change.FilesNotListed, FilesNotExamined: f.Change.FilesNotExamined, BoundariesNotListed: f.Change.BoundariesNotListed,
 			FeaturesNotListed: f.Change.FeaturesNotListed, FeaturesIncomplete: slices.Clone(f.Change.FeaturesIncomplete)}}
 	owner := make([]int, len(f.Owners))
@@ -1121,7 +1141,7 @@ func (p ContextPacket) WithCodebase(codebase ContextCodebase) (ContextPacket, er
 		return ContextPacket{}, ErrInvalidContextSource
 	}
 	value := p
-	value.codebase = codebase.wire
+	value.codebase, value.conventions = codebase.wire, codebase.conventions
 	value.identity = deriveContextPacketIdentity(value)
 	if err := value.Validate(); err != nil {
 		return ContextPacket{}, err

@@ -94,6 +94,9 @@ type codebaseReview struct {
 	CapGiven      bool                 `json:"cap_given"`
 	// Stop is set when the review stopped before its last run.
 	Stop *codebaseStopWire `json:"stop,omitempty"`
+	// CodebaseSummary says what the review did with the kept codebase
+	// summary: sent when a run's finder context carried it.
+	CodebaseSummary *localreview.CodebaseSummary `json:"codebase_summary,omitempty"`
 	// OutsideTargetOmitted counts the candidates the runs dropped as located
 	// outside their unit. Ignored lists the findings that match findings you
 	// ignored, when any does. Findings are in rank order.
@@ -107,6 +110,9 @@ type codebaseReview struct {
 	// partialCheckout is set when a run could not read the whole source of
 	// a partial clone.
 	partialCheckout bool
+	// summaries are what each run's result says of the kept codebase
+	// summary.
+	summaries []*localreview.CodebaseSummary
 }
 
 // codebaseUnitWire is one unit of the plan: what it holds, its state and
@@ -249,6 +255,7 @@ func (r *codebaseReview) addRun(index int, specialist review.ContextSpecialist, 
 		wire.Status, wire.RunStatus, wire.Failure, wire.FailureTask, wire.FailureDetail = report.Status, report.RunStatus, report.Failure, report.FailureTask, report.FailureDetail
 		wire.ReviewRunID, wire.failureHint = report.ReviewRunID, report.FailureHint
 		wire.VerifiedFindings, wire.OutsideTargetOmitted = len(report.Findings), report.OutsideTargetOmitted
+		r.summaries = append(r.summaries, report.CodebaseSummary)
 		r.OutsideTargetOmitted += report.OutsideTargetOmitted
 		if report.RunStatus == "succeeded" {
 			unit.labels = append(unit.labels, wire.Member)
@@ -288,6 +295,14 @@ func (r *codebaseReview) finish(estimate spending.Estimate, costCap *spending.Ca
 	r.Coverage.Files = len(paths)
 	r.merge()
 	r.judge()
+}
+
+// withSummary records what the runs did with the kept codebase summary
+// selection describes; nil when no run's plan reached the selection.
+func (r *codebaseReview) withSummary(selection *localreview.CodebaseSummary) {
+	if selection != nil {
+		r.CodebaseSummary = localreview.CombineCodebaseSummary(selection, r.summaries)
+	}
 }
 
 // merge merges the findings of each unit's members with the rule a review
@@ -772,6 +787,7 @@ func renderCodebaseReviewText(r codebaseReview, options localreview.RenderOption
 	for _, item := range r.summary() {
 		fmt.Fprintf(&buffer, "%s: %s\n", item.label, item.value)
 	}
+	buffer.WriteString(localreview.CodebaseSummaryText(r.CodebaseSummary))
 	if options.Verbose {
 		for _, unit := range r.Units {
 			fmt.Fprintf(&buffer, "unit: %s module=%s state=%s ranges=%d bytes=%d\n", unit.ID, codebaseModuleText(unit.Module, unit.Config), cmp.Or(unit.Reason, unit.State), len(unit.Ranges), unit.Bytes)
@@ -808,6 +824,9 @@ func renderCodebaseReviewMarkdown(r codebaseReview, options localreview.RenderOp
 	fmt.Fprintf(&buffer, "**Status:** %s · **CI:** %s · **Complete:** %t\n\n", localreview.MarkdownText(r.Status), localreview.MarkdownText(r.CI), r.Complete)
 	for _, item := range r.summary() {
 		fmt.Fprintf(&buffer, "- %s: %s.\n", strings.ToUpper(item.label[:1])+item.label[1:], localreview.MarkdownText(strings.TrimSuffix(item.value, ".")))
+	}
+	if sentence := localreview.CodebaseSummarySentence(r.CodebaseSummary); sentence != "" {
+		fmt.Fprintf(&buffer, "- %s\n", localreview.MarkdownText(sentence))
 	}
 	for _, run := range r.unfinished() {
 		fmt.Fprintf(&buffer, "- %s did not finish: %s.\n", localreview.MarkdownCode(run[0]), localreview.MarkdownText(run[1]))

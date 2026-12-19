@@ -483,6 +483,9 @@ type modelReviewSetWire struct {
 	// ReviewConfig says how the review used the repository's config file,
 	// when yu review ignored it or the change edits it.
 	ReviewConfig *localreview.ReviewConfig `json:"review_config,omitempty"`
+	// CodebaseSummary says what the review did with the kept codebase
+	// summary: sent when a member's finder context carried it.
+	CodebaseSummary *localreview.CodebaseSummary `json:"codebase_summary,omitempty"`
 	// Ignored lists the findings that match findings you ignored, when
 	// yu review found any.
 	Ignored *localreview.IgnoredFindings `json:"ignored_findings,omitempty"`
@@ -652,6 +655,7 @@ func runLocalModelReviewSet(ctx, execution context.Context, options localModelRe
 	progress.finish()
 	set := buildModelReviewSet(selection, members, notLaunched, options, concurrency, sequentialReason)
 	set.ModelWrittenChecks, set.ReviewConfig, set.DependencyAdvisories = modelChecks, reviewConfigOf(ctx), inputs.advisories
+	set.CodebaseSummary = setCodebaseSummary(members, inputs.index.summaryOutcome())
 	if regressions := localreview.NewCheckRegressions(inputs.checks); regressions != nil {
 		set.CheckRegressions, set.CI = regressions, "blocked"
 	}
@@ -1312,6 +1316,7 @@ func renderModelReviewSetText(set modelReviewSetWire, options localreview.Render
 		}
 	}
 	buffer.WriteString(localreview.ReviewConfigText(set.ReviewConfig))
+	buffer.WriteString(localreview.CodebaseSummaryText(set.CodebaseSummary))
 	for _, line := range localreview.CheckRegressionsText(set.CheckRegressions, set.Complete) {
 		buffer.WriteString(line)
 	}
@@ -1460,6 +1465,7 @@ func renderModelReviewSetMarkdown(set modelReviewSetWire, options localreview.Re
 		}
 	}
 	buffer.WriteString(localreview.ReviewConfigMarkdown(set.ReviewConfig))
+	buffer.WriteString(localreview.CodebaseSummaryMarkdown(set.CodebaseSummary))
 	if set.CheckRegressions != nil {
 		buffer.WriteString("\n" + localreview.CheckRegressionsMarkdown(set.CheckRegressions, set.Complete))
 	}
@@ -1583,4 +1589,20 @@ func (s modelReviewSetWire) findingName(identity string) string {
 		}
 	}
 	return "a finding"
+}
+
+// setCodebaseSummary is what a review set did with the kept codebase summary
+// selection describes, from what each member's result records; nil when no
+// plan reached the selection.
+func setCodebaseSummary(members []localModelReviewMember, selection *localreview.CodebaseSummary) *localreview.CodebaseSummary {
+	if selection == nil {
+		return nil
+	}
+	var runs []*localreview.CodebaseSummary
+	for _, member := range members {
+		if report, err := member.result.Report(); err == nil {
+			runs = append(runs, report.CodebaseSummary)
+		}
+	}
+	return localreview.CombineCodebaseSummary(selection, runs)
 }

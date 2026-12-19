@@ -15,10 +15,11 @@ import (
 	"github.com/georgejieh/da-yu/internal/provider"
 )
 
-// The change review contracts keep the texts, and so the identities, they had
-// at generation context version 18 and verification version 19.
+// The change review contracts' identities: the finder's of generation
+// context version 20, which adds the conventions and codebase summary
+// sentences, and the checker's, unchanged since verification version 19.
 const (
-	changeGenerationInstructionsIdentity   = "50c638fea54a967904c5d8517a35a44185f34774a3166caad6cfff6ecbb67b8b"
+	changeGenerationInstructionsIdentity   = "1bd93be9395aeed523ccc35012297fce9a8d3fc9bd1a7fc32a932158ba068461"
 	changeVerificationInstructionsIdentity = "fa035ae8b93313243a6c7921f0848d9f8fd2d3c88213bb64fbe4427ee006fea7"
 )
 
@@ -148,7 +149,7 @@ func targetCandidates(t *testing.T, packet ContextPacket, snapshot ReviewSnapsho
 func TestCodebaseReviewContextBindsItsOwnContract(t *testing.T) {
 	packet, snapshot, payload := targetPacket(t, targetFacts("u1", targetFiles()))
 	fields := modelContractFields(t, payload)
-	if string(fields["schema_version"]) != "19" || string(fields["task"]) != `"target_candidate_generation"` || fields["stated_intent"] != nil || fields["check_runs"] != nil {
+	if string(fields["schema_version"]) != "20" || string(fields["task"]) != `"target_candidate_generation"` || fields["stated_intent"] != nil || fields["check_runs"] != nil {
 		t.Fatalf("schema_version=%s task=%s", fields["schema_version"], fields["task"])
 	}
 	want := `{"authority":"host_derived_facts","text_taint":"repository_controlled","unit_id":"u1","commit_id":"` + strings.Repeat("b", 40) + `",` +
@@ -223,7 +224,7 @@ func TestCodebaseReviewUnitsOfOneCommitShareTheirOpeningBytes(t *testing.T) {
 	_, _, first := targetPacket(t, targetFacts("u1", targetFiles()))
 	_, _, second := targetPacket(t, targetFacts("u2", []ReviewTargetFile{{Path: "lib/lib.go", StartLine: 20, EndLine: 24, Part: 1, Parts: 1}}))
 	codebase := modelContractFields(t, first)["codebase"]
-	prefix := []byte(`{"contract":"da-yu/review-context-packet","schema_version":19,"codebase":` + string(codebase) + `,"review_scope_identity":`)
+	prefix := []byte(`{"contract":"da-yu/review-context-packet","schema_version":20,"codebase":` + string(codebase) + `,"review_scope_identity":`)
 	if !bytes.HasPrefix(first, prefix) || !bytes.HasPrefix(second, prefix) {
 		t.Fatalf("the units do not open with the same codebase object:\n%.300s\n%.300s", first, second)
 	}

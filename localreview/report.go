@@ -257,6 +257,9 @@ type Report struct {
 	// the change brings in, or nil. They never change the status or the CI
 	// disposition.
 	DependencyAdvisories *DependencyAdvisories
+	// CodebaseSummary is what the review did with the stored codebase
+	// summary, or nil.
+	CodebaseSummary *CodebaseSummary
 }
 
 // Report projects the result for an exporter such as SARIF. It fails for an
@@ -303,6 +306,7 @@ func (r Result) Report() (Report, error) {
 		report.Ignored = append([]IgnoredFinding{}, r.wire.Ignored.Findings...)
 	}
 	report.DependencyAdvisories = r.wire.DependencyAdvisories.clone()
+	report.CodebaseSummary = r.wire.CodebaseSummary.clone()
 	report.Incremental = r.wire.Incremental.clone()
 	set := r.diagnostics
 	if set.Identity() != "" {

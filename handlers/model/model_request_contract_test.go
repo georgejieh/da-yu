@@ -65,7 +65,7 @@ func requireDispatchedContract(t *testing.T, request provider.Request, schemaIde
 	// payload binds it by instructions_identity.
 	trusted, trustErr := review.TrustedModelRequestInstructions(payload)
 	digest := sha256.Sum256([]byte(trusted))
-	if wire.Version != expectedDispatchedContractVersion(schemaIdentity) || trustErr != nil || trusted == "" || wire.Instructions != nil || wire.InstructionsIdentity != hex.EncodeToString(digest[:]) || wire.Schema == nil || wire.SchemaIdentity != schemaIdentity {
+	if wire.Version != dispatchedContractVersion || trustErr != nil || trusted == "" || wire.Instructions != nil || wire.InstructionsIdentity != hex.EncodeToString(digest[:]) || wire.Schema == nil || wire.SchemaIdentity != schemaIdentity {
 		t.Error("dispatched request lacks the current readable output contract")
 	}
 	rebuilt, err := provider.NewRequest(request.Capability(), request.MediaType(), request.Payload())
@@ -114,14 +114,9 @@ func TestGenerationDispatchAndOutputReadbackBindReadableContract(t *testing.T) {
 	}
 }
 
-// expectedDispatchedContractVersion is the context version of a generation
-// or a verification request.
-func expectedDispatchedContractVersion(schemaIdentity string) int {
-	if schemaIdentity == review.ModelCandidateBatchSchemaIdentity {
-		return 19
-	}
-	return 20
-}
+// dispatchedContractVersion is the context version of a generation and of a
+// verification request.
+const dispatchedContractVersion = 20
 
 // trustedSystemBytes is the length of the trusted system-channel text that a
 // model request sends alongside its payload.

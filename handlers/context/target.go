@@ -329,6 +329,14 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 			return fail(controlplane.RunFailureInvalidInput)
 		}
 	}
+	// The stored codebase summary takes only what every other part of the
+	// packet left.
+	summary := plan.CodebaseSummary.Fit(free()-pathInstructions.Bytes()-learnings.Bytes()-intent.TextBytes()-codebase.Bytes(), packet.CodebaseSummaryFieldRoom())
+	if !summary.IsZero() {
+		if packet, err = packet.WithCodebaseSummary(summary); err != nil {
+			return fail(controlplane.RunFailureInvalidInput)
+		}
+	}
 	packet, err = packet.WithContextManifest(review.ContextManifestSpec{Budget: budget, Plan: plan, Included: fit.included, Omitted: fit.omitted, Codebase: codebase.Account()})
 	if err != nil {
 		return fail(controlplane.RunFailureInvalidInput)
@@ -352,7 +360,7 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 	return contextAssembly{InvestigationAssembly: modelhandler.InvestigationAssembly{
 		Packet: packet, Snapshot: snapshot, MemoryScope: memoryScope, InitialContextArtifact: contextArtifact,
 		OmittedSources: fit.omittedSources, OmittedSourcesNotListed: fit.omittedNotListed, HeadSnapshotArtifact: headArtifact,
-	}, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(codebase.Bytes())}, providerRequest, 0
+	}, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(codebase.Bytes()) + uint32(summary.Bytes())}, providerRequest, 0
 }
 
 // targetContextPlan asks the bound source for the unit's plan and facts. A

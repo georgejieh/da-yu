@@ -800,6 +800,7 @@ func RenderResultMarkdown(writer io.Writer, r Result, options RenderOptions) err
 		fmt.Fprintf(&buffer, "\nCodebase review: %d file range%s reviewed as existing code\n", len(target.Files), plural(len(target.Files)))
 	}
 	buffer.WriteString(ReviewConfigMarkdown(r.wire.ReviewConfig))
+	buffer.WriteString(CodebaseSummaryMarkdown(r.wire.CodebaseSummary))
 	if report.CheckRegressions != nil {
 		buffer.WriteString("\n" + CheckRegressionsMarkdown(report.CheckRegressions, report.RunStatus == "succeeded"))
 	}

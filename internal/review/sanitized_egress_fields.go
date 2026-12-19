@@ -34,7 +34,12 @@ import (
 // path, feature path and name, and breach path and import is repository
 // text, scanned as codebase_text; its authority, text taint, unit ID, commit
 // ID, module ID and level, lines, parts, counts, rules, kinds, frameworks,
-// methods and flags are host-derived. Each path_instructions glob and text
+// methods and flags are host-derived. Each convention value and path of a
+// generation codebase object is repository text, scanned as codebase_text;
+// its kind, language, subject, counts and line are host-derived. The
+// codebase_summary model name and each statement are model text, scanned
+// as codebase_summary_text; its labels, commit, counts and section IDs are
+// host-derived. Each path_instructions glob and text
 // is repository text, scanned as path_instruction_text;
 // path_instructions_not_listed is a host-derived count. Each learnings item
 // text is the user's own text, scanned as learning_text; its authority, IDs,
@@ -56,7 +61,7 @@ import (
 // request's sources are scanned the same way with the files they are read
 // from (see SanitizationFiles).
 const (
-	generationSanitizableWireShapeIdentity      = "955ea40041cf76d03f795ced79acc0de9195c75ae83ea5c3c0067181f9a29f64"
+	generationSanitizableWireShapeIdentity      = "e3dbec5d71e83443b9ca41111fad729099325ab8b9b0634a75c4be128b32bed8"
 	verificationSanitizableWireShapeIdentity    = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
 	checkAuthoringSanitizableWireShapeIdentity  = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
 	customChecksSanitizableWireShapeIdentity    = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
@@ -176,8 +181,9 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 		document.fields = appendPathInstructionFieldReferences(document.fields, wire.PathInstructions)
 		document.fields = appendLearningFieldReferences(document.fields, wire.Learnings)
 		document.fields = appendCheckRunsFieldReferences(document.fields, wire.CheckRuns)
-		document.fields = appendCodebaseFieldReferences(document.fields, wire.Codebase)
+		document.fields = appendGenerationCodebaseFieldReferences(document.fields, wire.Codebase)
 		document.fields = appendReviewTargetFieldReferences(document.fields, wire.ReviewTarget)
+		document.fields = appendSummaryContextFieldReferences(document.fields, wire.CodebaseSummary)
 		return document, nil
 	case "da-yu/verification-context-packet":
 		if checkAuthoringPayload(request.Payload()) {
