@@ -109,6 +109,9 @@ func checkSentFiles(ctx context.Context, raw provider.Request, files review.Sani
 	}
 	var texts []held
 	for _, source := range wire.Sources {
+		if wire.Task == "codebase_question" {
+			source.Content = source.Text
+		}
 		side := review.LineSideHead
 		if source.Stage == review.ContextStageRemovedLines.String() {
 			side = review.LineSideBase
@@ -164,6 +167,14 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 		Text string `json:"text"`
 	}
 	var wire struct {
+		Task         string `json:"task"`
+		Conversation struct {
+			EarlierTurns []struct {
+				Question string `json:"question"`
+				Answer   string `json:"answer"`
+			} `json:"earlier_turns"`
+			Question string `json:"question"`
+		} `json:"conversation"`
 		Sources []struct {
 			Path         string `json:"path"`
 			Content      string `json:"content"`
@@ -348,6 +359,23 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 			}
 			appendField(review.FieldRoleMemoryText, item.Text)
 		}
+	}
+	// A codebase question sends its conversation first and its sources,
+	// whose text is in text, last.
+	var questionSources []pathText
+	if wire.Task == "codebase_question" {
+		var question struct {
+			Sources []pathText `json:"sources"`
+		}
+		if err := json.Unmarshal(raw.Payload(), &question); err != nil {
+			return review.SanitizedModelRequest{}, review.SanitizedEgressReceipt{}, err
+		}
+		questionSources, wire.Sources = question.Sources, nil
+		for _, turn := range wire.Conversation.EarlierTurns {
+			appendField(review.FieldRoleDiscussionText, turn.Question)
+			appendField(review.FieldRoleDiscussionText, turn.Answer)
+		}
+		appendField(review.FieldRoleDiscussionText, wire.Conversation.Question)
 	}
 	for _, source := range wire.Sources {
 		appendField(review.FieldRoleSourcePath, source.Path)
@@ -542,6 +570,10 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 		if steering.Note != nil {
 			appendField(review.FieldRoleStatedIntentText, steering.Note.Text)
 		}
+	}
+	for _, source := range questionSources {
+		appendField(review.FieldRoleSourcePath, source.Path)
+		appendField(review.FieldRoleSourceContent, source.Text)
 	}
 	inner, err := provider.NewRequest(raw.Capability(), raw.MediaType(), raw.Payload())
 	if err != nil {

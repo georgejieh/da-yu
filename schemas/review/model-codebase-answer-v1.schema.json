@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:da-yu:schema:review:model-codebase-answer:v1",
+  "title": "Da Yu Model Codebase Answer v1",
+  "description": "Canonical syntax for an untrusted model's answer to a question about one commit of a codebase: 1 to 16 statements of at most 4,000 characters together. The host keeps only citations of a fact the request lists or of lines inside one source range it sent, and marks a statement left without one as uncited.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "schema_version",
+    "statements"
+  ],
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "da-yu/codebase-answer"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "statements": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "cites"
+        ],
+        "properties": {
+          "text": {
+            "description": "Plain text on one line, without Markdown or HTML.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          },
+          "cites": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "description": "A fact of the request by its id, or lines of one source range of the request.",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "fact"
+                  ],
+                  "properties": {
+                    "fact": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 16
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "start_line",
+                    "end_line"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "start_line": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "end_line": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -106,11 +106,16 @@ type remoteModelTransport struct {
 	summaryAnswer  func(payload []byte) map[string]any
 	summaryInvalid int
 	summaryHook    func(kind string)
-	mu             sync.Mutex
-	requests       []string                     // "task:model"
-	providers      []map[string]json.RawMessage // each request's provider object, nil when absent
-	payloads       []string                     // each request's user message, as sent
-	reasoning      []string                     // each request as "model REASONING", REASONING empty when absent
+	// questionAnswer, when set, answers each codebase question in place of
+	// remoteQuestionAnswer; questionInvalid answers that many first ones
+	// with text that is not JSON.
+	questionAnswer  func(payload []byte) map[string]any
+	questionInvalid int
+	mu              sync.Mutex
+	requests        []string                     // "task:model"
+	providers       []map[string]json.RawMessage // each request's provider object, nil when absent
+	payloads        []string                     // each request's user message, as sent
+	reasoning       []string                     // each request as "model REASONING", REASONING empty when absent
 }
 
 // remoteSummaryAnswer answers a codebase summary request: an overview
@@ -152,6 +157,23 @@ func remoteSummaryAnswer(payload []byte) map[string]any {
 		sections = append(sections, map[string]any{"id": id, "statements": listed})
 	}
 	return map[string]any{"contract": review.CodebaseSummaryContract, "schema_version": 1, "sections": sections}
+}
+
+// remoteQuestionAnswer answers a codebase question: a statement citing the
+// first line of the request's first source, a statement citing lines no
+// source holds, whose citation is dropped, and one without a citation.
+func remoteQuestionAnswer(packet localModelPacket) map[string]any {
+	cites := []any{}
+	if len(packet.Sources) > 0 {
+		first := packet.Sources[0]
+		cites = append(cites, map[string]any{"path": first.Path, "start_line": first.Start, "end_line": first.Start})
+	}
+	outside := map[string]any{"path": "nowhere.go", "start_line": 1, "end_line": 1}
+	return map[string]any{"contract": review.CodebaseAnswerContract, "schema_version": 1, "statements": []any{
+		map[string]any{"text": "Changed divides by its argument.", "cites": cites},
+		map[string]any{"text": "Consume calls Changed with zero.", "cites": []any{outside}},
+		map[string]any{"text": "Nothing in the request says who wrote it.", "cites": []any{}},
+	}}
 }
 
 func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -236,7 +258,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			caller = source
 		}
 	}
-	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" && packet.Task != "codebase_summary" {
+	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" && packet.Task != "codebase_summary" && packet.Task != "codebase_question" {
 		return nil, errors.New("remote request omitted changed code or caller")
 	}
 	evidenceIDs := []string{changed.ID, caller.ID}
@@ -320,6 +342,14 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			_ = json.Unmarshal(payload, &asked)
 			r.summaryHook(asked.Scope.Kind)
 		}
+	case "codebase_question":
+		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil {
+			return nil, errors.New("invalid codebase question request")
+		}
+		output = remoteQuestionAnswer(packet)
+		if r.questionAnswer != nil {
+			output = r.questionAnswer(payload)
+		}
 	default:
 		return nil, errors.New("unexpected task")
 	}
@@ -396,6 +426,10 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	}
 	if packet.Task == "codebase_summary" && r.summaryInvalid > 0 {
 		r.summaryInvalid--
+		text = append([]byte("<|message|>"), text...)
+	}
+	if packet.Task == "codebase_question" && r.questionInvalid > 0 {
+		r.questionInvalid--
 		text = append([]byte("<|message|>"), text...)
 	}
 	if packet.Task == "finding_discussion" && r.invalidDiscussions > 0 {

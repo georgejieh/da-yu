@@ -55,6 +55,9 @@ type CodebaseSummary struct {
 	Reason            string `json:"reason,omitempty"`
 }
 
+// Valid reports a value WithCodebaseSummary accepts; nil is valid.
+func (c *CodebaseSummary) Valid() bool { return c.valid() }
+
 func (c *CodebaseSummary) valid() bool {
 	switch {
 	case c == nil:

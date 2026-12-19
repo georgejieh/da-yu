@@ -57,15 +57,21 @@ import (
 // but not sent: a secret found in it is masked in the removed_lines text it
 // overlaps. A codebase summary request's repository, user and model text
 // is scanned as codebaseSummaryFields lists it; its IDs, levels, counts,
-// kinds, lines, authorities and identities are host-derived. Every other
+// kinds, lines, authorities and identities are host-derived. A codebase
+// question request's question and earlier questions and answers are scanned
+// as discussion_text, its facts as a summary request's, its kept summary as
+// codebase_summary_text and its sources with the files they are read from;
+// its commits, IDs, counts, lines, authorities and identities are
+// host-derived. Every other
 // request's sources are scanned the same way with the files they are read
 // from (see SanitizationFiles).
 const (
-	generationSanitizableWireShapeIdentity      = "e3dbec5d71e83443b9ca41111fad729099325ab8b9b0634a75c4be128b32bed8"
-	verificationSanitizableWireShapeIdentity    = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
-	checkAuthoringSanitizableWireShapeIdentity  = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
-	customChecksSanitizableWireShapeIdentity    = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
-	codebaseSummarySanitizableWireShapeIdentity = "983a818dde83b5eacb2e78f1e107daaac5cbd75290f33a695331896400966b79"
+	generationSanitizableWireShapeIdentity       = "e3dbec5d71e83443b9ca41111fad729099325ab8b9b0634a75c4be128b32bed8"
+	verificationSanitizableWireShapeIdentity     = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
+	checkAuthoringSanitizableWireShapeIdentity   = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
+	customChecksSanitizableWireShapeIdentity     = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
+	codebaseSummarySanitizableWireShapeIdentity  = "983a818dde83b5eacb2e78f1e107daaac5cbd75290f33a695331896400966b79"
+	codebaseQuestionSanitizableWireShapeIdentity = "2a468a0c696c43daad28d0aa7a306bddbb48555a802ef6c68f04ddc7f610a7d8"
 )
 
 func wireShapeIdentity(root reflect.Type) string {
@@ -104,6 +110,9 @@ func customChecksWireShapeIdentity() string {
 func codebaseSummaryWireShapeIdentity() string {
 	return wireShapeIdentity(reflect.TypeOf(codebaseSummaryWire{}))
 }
+func codebaseQuestionWireShapeIdentity() string {
+	return wireShapeIdentity(reflect.TypeOf(codebaseQuestionWire{}))
+}
 
 type sanitizedFieldReference struct {
 	role  FieldRole
@@ -111,10 +120,12 @@ type sanitizedFieldReference struct {
 }
 
 // sanitizedRequestDocument is one decoded request: exactly one of
-// generation, summary, verification, checkAuthoring and customChecks is set.
+// generation, summary, question, verification, checkAuthoring and
+// customChecks is set.
 type sanitizedRequestDocument struct {
 	generation     *contextPacketWire
 	summary        *codebaseSummaryWire
+	question       *codebaseQuestionWire
 	verification   *verificationContextWire
 	checkAuthoring *checkAuthoringContextWire
 	customChecks   *customChecksContextWire
@@ -161,6 +172,18 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 			}
 			document := sanitizedRequestDocument{summary: &wire}
 			document.fields = appendCodebaseSummaryFieldReferences(document.fields, &wire)
+			return document, nil
+		}
+		if codebaseQuestionPayload(request.Payload()) {
+			if codebaseQuestionWireShapeIdentity() != codebaseQuestionSanitizableWireShapeIdentity || ValidateCandidateModelRequest(request, reviewScopeIdentity) != nil {
+				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
+			}
+			wire, err := decodeCodebaseQuestionWire(request.Payload())
+			if err != nil {
+				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
+			}
+			document := sanitizedRequestDocument{question: &wire}
+			document.fields = appendCodebaseQuestionFieldReferences(document.fields, &wire)
 			return document, nil
 		}
 		if sanitizedWireShapeIdentity() != generationSanitizableWireShapeIdentity || ValidateCandidateModelRequest(request, reviewScopeIdentity) != nil {
@@ -395,6 +418,8 @@ func (document sanitizedRequestDocument) encode() ([]byte, error) {
 		return json.Marshal(document.generation)
 	case document.summary != nil:
 		return json.Marshal(document.summary)
+	case document.question != nil:
+		return json.Marshal(document.question)
 	case document.verification != nil:
 		return json.Marshal(document.verification)
 	case document.checkAuthoring != nil:
@@ -406,7 +431,7 @@ func (document sanitizedRequestDocument) encode() ([]byte, error) {
 // set counts the decoded requests the document holds.
 func (document sanitizedRequestDocument) set() int {
 	count := 0
-	for _, isSet := range []bool{document.generation != nil, document.summary != nil, document.verification != nil, document.checkAuthoring != nil, document.customChecks != nil} {
+	for _, isSet := range []bool{document.generation != nil, document.summary != nil, document.question != nil, document.verification != nil, document.checkAuthoring != nil, document.customChecks != nil} {
 		if isSet {
 			count++
 		}

@@ -23,6 +23,8 @@ const fileContextReachBytes = 64 << 10
 // masked. A codebase summary request's signatures, headings, excerpts and
 // entry points are scanned with the head file of their path, and its
 // steering file with SummarySteeringPath, each file with line breaks as LF.
+// A codebase question request's sources are scanned with the head file of
+// their path.
 // File returns a copy of the whole file, which the sanitizer clears once it
 // is done; the file itself is never sent.
 type SanitizationFiles interface {
@@ -47,6 +49,8 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 		sources = document.checkAuthoring.Sources
 	case document.summary != nil:
 		texts = summarySentTexts(document.summary)
+	case document.question != nil:
+		texts = questionSentTexts(document.question)
 	}
 	for index := range sources {
 		source := &sources[index]

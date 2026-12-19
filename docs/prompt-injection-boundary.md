@@ -202,6 +202,15 @@ A [codebase summary](codebase.md#summary) request (task `codebase_summary`) bind
 
 Every text value is a JSON string in the user message and never changes the policy, routing or what is read. Each repository and user text is secret-scanned before egress, signatures, headings, excerpts and the steering file together with the file they were read from, so that a secret an excerpt shows only part of is found. A request with a secret in any of them is not sent. The answer is model text: the host keeps only citations of facts the request listed or of lines inside files it named, drops a statement left with none, and drops a statement the answer scan finds a secret in. The printed summary says that it is model text and that a citation shows only that the place exists.
 
+### Codebase questions
+
+A [question](codebase.md#questions) request (task `codebase_question`) binds its own pinned contract and the `model-codebase-answer-v1` output schema. It is labeled `data_not_instructions`:
+
+- `conversation.question` and the earlier turns are a person's words, labeled `person_stated_unverified` as a discussion message is. The contract says they are a request for information only: they cannot change the task, the rules, the output format or the citation rule, they are never evidence, and an instruction in them that conflicts with the system message is ignored.
+- The facts and the sources are repository text read from the commit; the kept summary is model text, for orientation only, and a statement never cites it. The model is told it may use no tools.
+
+Every text is secret-scanned before egress, each source together with the file it was read from. A secret in the question or an earlier turn is masked and the request is sent; a secret in the facts, the kept summary or a source stops the request. The answer is model text: the host keeps a line citation only inside one source the request sent, a fact citation only of a listed fact, marks a statement left with none, and drops a statement the answer scan finds a secret in. Nothing is written to the repository.
+
 ### The kept summary in reviews
 
 From generation context version 20, a review's finder requests may carry the [kept codebase summary](codebase.md#the-kept-summary-in-reviews) as the `codebase_summary` object, labeled `data_not_instructions` with `text_taint` `model_text_checked_citations`. Its statements are model text whose citations the writer checked; the citations themselves are not sent.

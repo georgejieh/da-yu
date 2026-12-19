@@ -2,14 +2,15 @@
 
 This page says what leaves your machine, when it leaves, and where it goes. It
 covers the commands that a person runs: `yu init`, `yu review`,
-`yu discuss`, `yu update` and `yu keys`. A deployed daemon and its GitHub webhook
+`yu discuss`, `yu ask`, `yu update` and `yu keys`. A deployed daemon and its GitHub webhook
 ingress make further requests, which [operations](operations.md) and the GitHub
 pages linked from the [docs index](README.md#operate) describe.
 
 ## The short version
 
-- Your source goes to a model only when you run a review or discuss one of its
-  findings, and only to the provider your setup names. `yu init` asks
+- Your source goes to a model only when you run a review, discuss one of its
+  findings or ask a question about the codebase, and only to the provider your
+  setup names. `yu init` asks
   before it runs the first review.
 - With a model server on your machine, a review sends your source only to that
   server.
@@ -84,6 +85,18 @@ model receives nothing. The whole request passes the same secret scan as a
 review's requests, so a secret in your message or in an earlier turn is masked,
 or the request is refused and nothing is sent. Your messages and the checker's
 answers are kept in the setup folder beside the review, on your machine.
+
+## What a question sends
+
+[`yu ask`](codebase.md#questions) sends one request to the provider of the
+finder model, once more when the answer was not usable. It holds your question,
+the earlier questions and answers of its conversation (at most 8), the codebase
+facts of the commit, the kept codebase summary when a review would send it, and
+at most 48 excerpts of files of the commit chosen by the words of your
+question. Files that `.da-yu/ignore` removes, generated and vendored files and
+the `.da-yu` folder are never sent. A secret in your question or an earlier
+turn is masked; a secret in anything else stops the request. The conversation
+is kept in the setup folder, on your machine.
 
 ## Secret scanning
 

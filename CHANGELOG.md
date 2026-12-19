@@ -27,6 +27,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [codebase](docs/codebase.md#the-kept-summary-in-reviews).
 - The finder's codebase facts list up to 12 measured conventions of the languages under review,
   the most followed first. The finder is told they are counts, not rules.
+- `yu ask` answers a question about the codebase at one commit in one request to the finder
+  model, from the codebase facts, the kept summary and up to 48 source excerpts picked by the
+  words of the question. Each statement shows the source lines or facts it cites, and Da Yu keeps
+  only citations inside what was sent; a statement without one is marked. A question costs as a
+  discussion turn does. Conversations are kept in the setup folder and continued with
+  `--continue` or `--conversation ID`. See [codebase](docs/codebase.md#questions).
 - The generation context is version 20.
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds

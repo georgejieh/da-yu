@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/repoindex"
@@ -452,9 +453,11 @@ type summaryBudget struct {
 }
 
 // summaryRequestBytes is the input count the authorizer measures for
-// request on the wire of transport, as review.ModelRequestBudgetForTransport
-// does.
-func summaryRequestBytes(request review.CodebaseSummaryRequest, transport review.ModelRequestTransport) (uint64, error) {
+// request, a summary or question request, on the wire of transport, as
+// review.ModelRequestBudgetForTransport does.
+func summaryRequestBytes(request interface {
+	ProviderRequest() (provider.Request, error)
+}, transport review.ModelRequestTransport) (uint64, error) {
 	sent, err := request.ProviderRequest()
 	if err != nil {
 		return 0, err

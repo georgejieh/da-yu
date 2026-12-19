@@ -59,7 +59,7 @@ type localModelReviewOptions struct {
 	// note is the reviewer's note (--note) that every member's finder and
 	// checker receive; empty means none.
 	note string
-	// summary prepares a codebase summary, which reads the index itself and
+	// summary prepares a codebase summary or question, which reads the index itself and
 	// runs no review, so no review index is prepared.
 	summary bool
 }

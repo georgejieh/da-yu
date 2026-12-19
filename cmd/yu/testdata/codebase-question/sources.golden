@@ -1,0 +1,9 @@
+How does parseTree split the text?
+  parser/parse_tree.go:4-6
+  parser/parse_tree.go:8-8
+What is in the lexer file?
+  parser/lexer.go:1-3
+  parser/parse_tree.go:4-6
+Why?
+  a.go:2-2
+  parser/parse_tree.go:4-6

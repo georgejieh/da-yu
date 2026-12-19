@@ -592,11 +592,16 @@ func addSummaryCut(total *review.CodebaseSummaryCounts, c review.CodebaseSummary
 
 // newSummaryScope is the scope of one summary request.
 func newSummaryScope(options localModelReviewOptions) (audit.ReviewScope, error) {
+	return newRunScope(options, "local-")
+}
+
+// newRunScope is a scope whose run ID is prefix and a random nonce.
+func newRunScope(options localModelReviewOptions, prefix string) (audit.ReviewScope, error) {
 	nonce := make([]byte, 32)
 	if _, err := rand.Read(nonce); err != nil {
 		return audit.ReviewScope{}, err
 	}
-	return audit.NewReviewScope(options.tenant, options.repository, "local-"+hex.EncodeToString(nonce))
+	return audit.NewReviewScope(options.tenant, options.repository, prefix+hex.EncodeToString(nonce))
 }
 
 // summarySteeringText is the steering file as a request carries it: line

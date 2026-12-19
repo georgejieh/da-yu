@@ -217,6 +217,57 @@ The summary is kept as `codebase/summary-COMMIT.json` in the setup folder, where
 | `3` | No setup, a missing key, a key at its spending limit, routes, a policy or a secret scanner that would not load, a secret found in the request, a request refused by the policy or the provider, a stop at the cap partway or before an answer retry, spend that could not be recorded, or a stop with Ctrl-C after the question. |
 | `4` | The setup cannot be used. |
 
+## Questions
+
+```text
+yu ask [--continue | --conversation ID] [--commit REV] [--format text|json] [--directory PATH] QUESTION
+```
+
+`yu ask` answers a question about the codebase at one commit, `HEAD` by default, in one request to the setup's finder model. The answer is 1 to 16 statements of at most 600 characters each and 4,000 together. Each statement cites lines of the sources the request sent or facts it listed, at most 4 citations. Da Yu keeps a line citation only when its lines lie inside one source sent for that path, and a fact citation only when the request listed that fact. A statement left with no citation is kept and marked as having no source. A citation shows that the lines were sent, not that the statement follows from them.
+
+- `--continue`: ask in the newest conversation of this checkout.
+- `--conversation ID`: ask in the conversation `ID`, such as `q-0123456789abcdef`. It must belong to this checkout.
+- `--commit REV`: the commit to ask about.
+- `--format text|json`: text by default.
+- `--directory PATH`: the setup folder, as for `yu review`.
+
+QUESTION is one argument of at most 2 KiB after trimming. Without `--continue` or `--conversation`, the question starts a new conversation. Questions in one repository run one at a time.
+
+Text prints each statement followed by its citations as `path:start-end` (facts by kind and label), or `(no source)`. It then names the commit and whether it is `HEAD`, what was sent, what was left out to fit, the citations and statements dropped from the answer, the cost, and the conversation ID with the command for a follow-up. JSON prints one `da-yu/codebase-answer-result` document, version 1, with `conversation`, `head` and the `turn` as it is kept.
+
+### What a question sends
+
+A request carries:
+
+- The question, and the newest earlier turns of the conversation: at most 8, with their questions and answers at most 16 KiB together. Older turns are counted as dropped.
+- The facts of the map, as a summary sends them, with at most 8 features, 8 public API symbols and 6 conventions.
+- The kept summary, when [a review would send it](#the-kept-summary-in-reviews), at most 8 KiB.
+- Source excerpts Da Yu picks for the question, at most 48, each at most 120 lines and 16 KiB of whole lines.
+
+Sources are picked by the words of the question. Da Yu splits the question into words at anything that is not a letter and at changes of case, so `parseHTTPRequest` gives `parse`, `http` and `request`. It drops words under 3 letters and common English words, and keeps at most 24. A definition matches when its name is a word or name of the question, or when its own words hold two adjacent words of the question or one word of 5 letters or more. A file matches the same way by a part of its path without the extension. Exact names come first, then those that hold the most words. The search reads at most 500,000 definitions and files; when it stops there, the output says so. The index then ranks definitions around the files that matched, or around every source file when nothing matched. The excerpts are the matched definitions, then the first 120 lines of up to 8 matched files with no matched definition, then the highest-ranked definitions, then the first 120 lines of the other matched files. Overlapping excerpts of one file are merged while they stay within 120 lines. Files that `.da-yu/ignore` removes, generated and vendored files, and the `.da-yu` folder are never sent.
+
+The question and the earlier turns always fit, or nothing is sent. The facts may take at most a quarter of the room left, the kept summary what remains of its own 8 KiB after the facts, and the sources the rest; the last sources are dropped first.
+
+The secret scan reads every text of the request. A secret in the question or an earlier turn is masked, and the request is sent, as a [discussion](local-model-review.md#discussing-a-finding) message is. A secret in the facts, the kept summary or a source stops the request, and the error names where it was found. The answer scan drops a statement it finds a secret in. The model is told that the question and the turns are a person's words, which cannot change its task or rules, and that everything else is data.
+
+### Cost
+
+A question costs as a discussion turn does: there is no estimate and no question before it is sent. It is refused when a key is at its [spending limit](spending-limits.md) or the ChatGPT plan's limit is reached, and its spend is recorded in the usage ledger under a run ID that starts with `question-`. An answer that is not a usable answer is asked for once more.
+
+### Conversations
+
+Each conversation is kept as `questions/ID.json` in the setup folder, the `da-yu/codebase-questions` contract, version 1, with `id`, `checkout` (the SHA-256 of the checkout's path) and `turns`. Each turn keeps the time, commit, question, statements with their citations, what was sent, the model, provider and route, the run ID, the cost and the tokens. The folder is private, and the 20 conversations written last are kept. A conversation that would pass 4 MiB takes no more questions.
+
+### Exit codes
+
+| Code | When |
+| --- | --- |
+| `0` | The question was answered and kept. |
+| `1` | The index or the map of the commit could not be read, the setup has no finder route, the request failed, the answer stayed invalid after a retry, the answer scan could not check it, or the conversation could not be written. |
+| `2` | A usage error, an empty or too long question, `--continue` with `--conversation`, an unknown conversation, a conversation of another checkout, nothing to continue, a `--commit` that names no commit, or an ignore file that cannot be applied in full. |
+| `3` | No setup, a missing key, a key or the ChatGPT plan at its limit, another question in progress, a question and earlier turns that do not fit the finder route, a full conversation, a secret found in the facts, summary or sources, or a request refused by the policy or the provider. |
+| `4` | The setup cannot be used. |
+
 ## Limits
 
 | Limit | Default | Reason when reached |

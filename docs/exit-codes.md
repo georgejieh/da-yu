@@ -78,6 +78,15 @@ nothing about whether the review ran, so read the SARIF or the JSON `status`.
 | `2` | Invalid usage: no `--finding` or no message, a `--format` other than `text` or `json`, an unknown review or finding, or a message that is over 2 KiB or not text. |
 | `1` | The request failed or was stopped, for example when the checker's reply could not be accepted, or the checker answered but the turn could not be kept. The answer is then printed all the same. |
 
+### `yu ask`
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The question was answered and the turn kept. |
+| `3` | The question was refused: there is no setup, a key is missing or at its spending limit, the ChatGPT plan is at its limit, another question is running, the question and earlier turns do not fit the finder route, the conversation is full, the secret scan found a secret in the facts, summary or sources, or the policy or the provider refused the request. |
+| `2` | Invalid usage: no question, a question over 2 KiB or not text, a `--format` other than `text` or `json`, `--continue` with `--conversation`, an unknown conversation or one of another checkout, nothing to continue, a `--commit` that names no commit, or an ignore file that cannot be applied in full. |
+| `1` | The index or the map could not be read, the request failed or was stopped, the answer stayed invalid after a retry or could not be scanned, or the model answered but the conversation could not be written. The answer is then printed all the same. |
+
 ### `yu brief`
 
 | Code | Meaning |

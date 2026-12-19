@@ -540,6 +540,9 @@ func trustedModelRequestOutputContract(payload []byte) (string, json.RawMessage,
 	case header.Contract == "da-yu/review-context-packet" && header.SchemaVersion == modelGenerationContextVersion && header.Task == codebaseSummaryTask && header.Specialist == nil:
 		instructions, schema, contractErr = codebaseSummaryOutputContract()
 		identity = ModelCodebaseSummarySchemaIdentity
+	case header.Contract == "da-yu/review-context-packet" && header.SchemaVersion == modelGenerationContextVersion && header.Task == codebaseQuestionTask && header.Specialist == nil:
+		instructions, schema, contractErr = codebaseQuestionOutputContract()
+		identity = ModelCodebaseAnswerSchemaIdentity
 	case header.Contract == "da-yu/review-context-packet" && header.SchemaVersion == modelGenerationContextVersion &&
 		(header.Task == ContextTaskCandidateGeneration.String() || header.Task == ContextTaskTargetCandidateGeneration.String()):
 		instructions, schema, identity, contractErr = modelTaskContract(header.Task)
@@ -645,7 +648,7 @@ func ValidateVerificationEgressRequest(request provider.Request, reviewScopeIden
 
 // ValidateCandidateModelRequest checks the host contract before generation routing.
 // Complete evidence admission additionally requires ValidateContextPacketRequest.
-// A codebase summary request is checked against its own wire.
+// A codebase summary or question request is checked against its own wire.
 func ValidateCandidateModelRequest(request provider.Request, reviewScopeIdentity string) error {
 	if request.Validate() != nil || request.MediaType() != "application/json" || !validCandidateDigest(reviewScopeIdentity) {
 		return ErrInvalidModelRequestContract
@@ -653,6 +656,13 @@ func ValidateCandidateModelRequest(request provider.Request, reviewScopeIdentity
 	if codebaseSummaryPayload(request.Payload()) {
 		wire, err := decodeCodebaseSummaryWire(request.Payload())
 		if err != nil || !validCodebaseSummaryWire(wire, reviewScopeIdentity) {
+			return ErrInvalidModelRequestContract
+		}
+		return nil
+	}
+	if codebaseQuestionPayload(request.Payload()) {
+		wire, err := decodeCodebaseQuestionWire(request.Payload())
+		if err != nil || !validCodebaseQuestionWire(wire, reviewScopeIdentity) {
 			return ErrInvalidModelRequestContract
 		}
 		return nil
