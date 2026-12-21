@@ -133,27 +133,3 @@ func TestAggregateWalkthroughsSumsExcludedCandidates(t *testing.T) {
 		t.Fatalf("a walkthrough without dropped candidates names them:\n%s", text)
 	}
 }
-
-// Each member fits the learnings to its own budget, so the set names the
-// learnings any member's finder carried and counts those none carried.
-func TestAggregateWalkthroughsNamesEveryMembersLearnings(t *testing.T) {
-	general, tight, none := memberWalkthrough(1, 100, 0, nil), memberWalkthrough(1, 100, 0, nil), memberWalkthrough(1, 100, 0, nil)
-	general.Verified.Context = contextWalkthrough(contextFixtureManifest())
-	general.Verified.Context.Learnings, general.Verified.Context.LearningsNotListed = []string{"L-1a2b3c4d"}, 2
-	tight.Verified.Context = contextWalkthrough(contextFixtureManifest())
-	tight.Verified.Context.Learnings, tight.Verified.Context.LearningsNotListed = []string{"L-9f8e7d6c", "L-1a2b3c4d"}, 1
-	set := AggregateWalkthroughs([]MemberWalkthrough{{Member: "general", Walkthrough: general}, {Member: "backend", Walkthrough: tight}, {Member: "frontend", Walkthrough: none}})
-	if set == nil || !set.Verified.Context.valid() || !reflect.DeepEqual(set.Verified.Context.Learnings, []string{"L-1a2b3c4d", "L-9f8e7d6c"}) || set.Verified.Context.LearningsNotListed != 1 {
-		t.Fatalf("set context = %+v", set.Verified.Context)
-	}
-	if len(general.Verified.Context.Learnings) != 1 || general.Verified.Context.LearningsNotListed != 2 {
-		t.Fatal("the set changed its member's walkthrough")
-	}
-	if text := strings.Join(SetWalkthroughText(set), ""); !strings.Contains(text, "learnings applied: 2 (L-1a2b3c4d, L-9f8e7d6c), 1 left out to fit their bound\n") {
-		t.Fatalf("set walkthrough text:\n%s", text)
-	}
-	set = AggregateWalkthroughs([]MemberWalkthrough{{Member: "general", Walkthrough: none}, {Member: "backend", Walkthrough: tight}})
-	if set == nil || set.Verified.Context != nil {
-		t.Fatalf("a set whose first member recorded no context has one: %+v", set.Verified.Context)
-	}
-}

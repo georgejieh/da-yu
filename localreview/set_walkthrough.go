@@ -1,11 +1,5 @@
 package localreview
 
-import (
-	"slices"
-
-	"github.com/georgejieh/da-yu/internal/review"
-)
-
 // A review set's walkthrough describes the whole set, not one member. Every
 // member reviews the same change, so the per-file summary, the deterministic
 // checks, style detection and the semantic-impact profile are shared; the
@@ -34,9 +28,7 @@ type WalkthroughMember struct {
 // semantic impact and change groups are the first completed member's (the
 // general review when it completed; a specialist's finder groups no files);
 // missing-verification notes are the completed members' notes, deduplicated,
-// and CandidatesExcluded sums the members' counts. The learnings of
-// Verified.Context are those any completed member's finder carried (see
-// setLearnings). Risk merges the completed
+// and CandidatesExcluded sums the members' counts. Risk merges the completed
 // members' ratings (see mergeRisks). VerifiedByMember lists each completed
 // member's own account in member order.
 type SetWalkthrough struct {
@@ -134,33 +126,7 @@ func AggregateWalkthroughs(members []MemberWalkthrough) *SetWalkthrough {
 	set.Verified.Verifier = verifier
 	set.Verified.Tokens = nil
 	set.Risk = mergeRisks(risks)
-	setLearnings(set.Verified.Context, members)
 	return set
-}
-
-// setLearnings replaces the learnings of a set's context, which is its first
-// completed member's, with those of every member: the IDs any member's finder
-// carried, in member order, and the count of applying ones none carried. Each
-// member fits the learnings to its own budget, so one may carry fewer.
-func setLearnings(context *WalkthroughContext, members []MemberWalkthrough) {
-	if context == nil {
-		return
-	}
-	var ids []string
-	applying := 0
-	for _, member := range members {
-		if member.Walkthrough == nil || member.Walkthrough.Verified.Context == nil {
-			continue
-		}
-		own := member.Walkthrough.Verified.Context
-		applying = max(applying, len(own.Learnings)+own.LearningsNotListed)
-		for _, id := range own.Learnings {
-			if len(ids) < review.MaxContextLearnings && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-	}
-	context.Learnings, context.LearningsNotListed = ids, max(applying-len(ids), 0)
 }
 
 func saturatingAdd(a, b uint16) uint16 {
