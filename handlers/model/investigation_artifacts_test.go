@@ -109,10 +109,10 @@ func (m *artifactsModel) DispatchRoute(ctx context.Context, r gateway.RouteDispa
 	line := packet.Sources[0].Start
 	candidate := map[string]any{"title": "Zero input divides by zero", "claim": "The supplied division does not guard zero input.", "severity_hint": "high", "source_range": map[string]any{"source_id": id, "start_line": line, "end_line": line}, "evidence_ids": []string{id}}
 	schemaVersion := 1
-	if packet.SchemaVersion == 17 {
-		// A plain version 17 generation context requests candidate batch v2;
+	if packet.SchemaVersion == 18 {
+		// A plain version 18 generation context requests candidate batch v3;
 		// investigation contexts keep candidate batch v1.
-		schemaVersion, candidate["category"] = 2, "correctness"
+		schemaVersion, candidate["category"] = 3, "correctness"
 	}
 	payload := artifactsJSON(m.t, map[string]any{"schema_version": schemaVersion, "candidates": []any{candidate}})
 	part, err := provider.NewResponsePart(provider.ResponsePartStructuredData, "application/json", payload)
@@ -346,7 +346,7 @@ func TestInvestigationArtifactsKeepExistingV1AndV3CodecControlsExact(t *testing.
 	artifactsCheck(t, err)
 	execution, err := gateway.NewRouteExecutionRecord(turn.Authorization(), turn.Outcome(), turn.Reconciliation(), output)
 	artifactsCheck(t, err)
-	result, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), f.packet.Identity(), candidates, execution)
+	result, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), f.packet.Identity(), candidates, review.ChangeSummary{}, execution)
 	artifactsCheck(t, err)
 	resultBytes, err := encodeGenerationResult(result)
 	artifactsCheck(t, err)
@@ -358,8 +358,36 @@ func TestInvestigationArtifactsKeepExistingV1AndV3CodecControlsExact(t *testing.
 	artifactsCheck(t, err)
 	again, err = encodeGenerationResult(parsedResult)
 	artifactsCheck(t, err)
-	if !bytes.Equal(resultBytes, again) {
+	if !bytes.Equal(resultBytes, again) || bytes.Contains(resultBytes, []byte("change_summary")) {
 		t.Fatal("existing v1 result codec changed")
+	}
+	// A change summary, or the mark of a dropped one, is recorded beside the
+	// candidates and moves only the result identity.
+	grouped := review.ChangeSummary{Groups: []review.ChangeGroup{{Title: "Guard division", Purpose: "Stops a zero divisor.", Files: []string{"calc.go"}}}}
+	for _, summary := range []review.ChangeSummary{grouped, {Invalid: true}} {
+		withSummary, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), f.packet.Identity(), candidates, summary, execution)
+		artifactsCheck(t, err)
+		encoded, err := encodeGenerationResult(withSummary)
+		artifactsCheck(t, err)
+		if withSummary.Identity() == result.Identity() || withSummary.Candidates().Identity() != candidates.Identity() {
+			t.Fatal("a change summary did not move only the result identity")
+		}
+		stored, err := artifact.New(f.options.Scope, artifact.KindCandidateBatch, "application/json", artifact.ClassificationConfidential, artifact.OriginModel, artifact.ProtectionProcessPrivate, provenance, encoded, f.clock.Now(), contextArtifact.ExpiresAt())
+		artifactsCheck(t, err)
+		parsed, err := ParseGenerationResultArtifact(stored, inputArtifact, contextArtifact)
+		artifactsCheck(t, err)
+		read := parsed.ChangeSummary()
+		if read.Invalid != summary.Invalid || len(read.Groups) != len(summary.Groups) || len(read.Groups) == 1 && (read.Groups[0].Title != "Guard division" || read.Groups[0].Files[0] != "calc.go") {
+			t.Fatalf("change summary did not round trip: %+v", read)
+		}
+		again, err := encodeGenerationResult(parsed)
+		artifactsCheck(t, err)
+		if !bytes.Equal(encoded, again) {
+			t.Fatal("result with a change summary did not re-encode exactly")
+		}
+	}
+	if _, err := newGenerationResult(inputArtifact.Identity(), contextArtifact.Identity(), f.packet.Identity(), candidates, review.ChangeSummary{Groups: grouped.Groups, Invalid: true}, execution); err == nil {
+		t.Fatal("a summary both kept and dropped was accepted")
 	}
 	after, err := f.packet.ProviderRequest()
 	artifactsCheck(t, err)

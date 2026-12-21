@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/update"
 )
 
@@ -104,7 +105,7 @@ func readPrivateKey(path string) (ed25519.PrivateKey, error) {
 // link, and the file opened is the one inspected.
 func openRegular(path string) (*os.File, error) {
 	refused := fmt.Errorf("%s is not a regular file (a symbolic link is refused)", path)
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, refused
 	}

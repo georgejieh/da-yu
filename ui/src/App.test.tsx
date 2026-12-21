@@ -1167,6 +1167,60 @@ describe("findings", () => {
     ).toBeNull();
   });
 
+  it("shows the model's change groups as text, labelled unchecked", async () => {
+    mockServer({
+      ...defaults(),
+      "GET /api/home": () => ({
+        ...home(),
+        history: [
+          {
+            id: "r1",
+            recorded_at: new Date().toISOString(),
+            review: review({
+              change_groups: [
+                {
+                  title: "Round <b>half</b> up",
+                  purpose: "Rounds ties away from zero.",
+                  files: ["ledger/round.go", "ledger/round_test.go"],
+                },
+                { title: "Other changes", files: ["README.md"], other: true },
+              ],
+              change_groups_note:
+                "1 path the model grouped left out: not a listed changed file, or already in an earlier group.",
+            }),
+          },
+          home().history[1],
+        ],
+      }),
+    });
+    const { container } = render(<App hasToken />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Blocked/ }));
+    const groups = await screen.findByRole("region", {
+      name: "Changes by purpose",
+    });
+    expect(groups).toHaveTextContent("Grouped by the model, not checked.");
+    expect(groups).toHaveTextContent("Round <b>half</b> up");
+    expect(container.querySelector("b")).toBeNull();
+    expect(groups).toHaveTextContent("Rounds ties away from zero.");
+    expect(
+      within(groups)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toContain("ledger/round_test.go");
+    expect(groups).toHaveTextContent("Other changes");
+    expect(groups).toHaveTextContent("README.md");
+    expect(groups).toHaveTextContent("1 path the model grouped left out");
+
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Nothing confirmed/ }),
+    );
+    await screen.findByRole("heading", { level: 1, name: /^Review from/ });
+    expect(
+      screen.queryByRole("region", { name: "Changes by purpose" }),
+    ).toBeNull();
+  });
+
   it("lists the findings carried from the last review with their keys", async () => {
     const carried = {
       severity: "high" as const,

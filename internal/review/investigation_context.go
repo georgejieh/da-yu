@@ -808,7 +808,8 @@ func (c InvestigationGenerationContext) removedLinesSources() map[string]int {
 // source's head line; the uncategorized batch then records sides. Base and
 // head lines never cover each other.
 func ParseInvestigationCandidateBatch(response provider.Response, context InvestigationGenerationContext) (CandidateBatch, error) {
-	return parseCandidateBatch(response, context.snapshot, context.selected.EvidenceItems(), 1, removedLinesAnchorRules(context.selected.sources))
+	batch, _, err := parseCandidateBatch(response, context.snapshot, context.selected.EvidenceItems(), 1, removedLinesAnchorRules(context.selected.sources))
+	return batch, err
 }
 
 func (c InvestigationGenerationContext) Validate() error {
