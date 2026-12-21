@@ -428,6 +428,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- A review with specialists lists the learnings any of its reviewers applied. It listed only the
+  first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
