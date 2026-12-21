@@ -468,6 +468,33 @@ func TestFindingsShowRiskAndReadingOrder(t *testing.T) {
 	}
 }
 
+// The findings screen shows the model's change groups as unchecked, without
+// the control characters of model text, and a record without them shows no
+// section.
+func TestFindingsShowChangeGroups(t *testing.T) {
+	grouped := ratedReview()
+	grouped.ChangeGroups = []reviewapp.ChangeGroup{
+		{Title: "Guard division\x1b]0;title\x07", Purpose: "Stop a zero divisor from panicking", Files: []string{"calc/calc.go"}},
+		{Title: "Other changes", Files: []string{"README.md"}, Other: true},
+	}
+	grouped.ChangeGroupsNote = "1 path the model grouped left out: not a listed changed file, or already in an earlier group."
+	a := atFindings(t, savedReview(grouped))
+	a.Update(tea.WindowSizeMsg{Width: 200, Height: 120})
+	screen := view(a)
+	wantAll(t, screen, "Changes by purpose", "Grouped by the model, not checked.", "Guard division", "Stop a zero divisor from panicking", "Other changes", "README.md", "1 path the model grouped left out")
+	// The view strips escape sequences, so a sequence that reached the
+	// terminal would vanish whole; with its control characters dropped, its
+	// text shows.
+	if !strings.Contains(screen, "Guard division]0;title") || strings.Contains(a.View().Content, "\x1b]0;") {
+		t.Fatalf("model text kept a control sequence:\n%q", screen)
+	}
+	plain := atFindings(t, savedReview(ratedReview()))
+	plain.Update(tea.WindowSizeMsg{Width: 200, Height: 120})
+	if strings.Contains(view(plain), "Changes by purpose") {
+		t.Fatal("a review without change groups shows the section")
+	}
+}
+
 // Below the smallest size only a notice shows, and no key acts but quitting.
 func TestATerminalThatIsTooSmall(t *testing.T) {
 	backend := &fakeBackend{home: readyHome()}

@@ -45,7 +45,7 @@ func modelResultCorpusCapture(t *testing.T, empty, unknownUsage bool) (*localMod
 			return
 		}
 		rows := []any{}
-		key, version := "candidates", 2 // version 7 generation contexts request candidate batch v2
+		key, version := "candidates", 3 // generation contexts request candidate batch v3
 		if packet.Task == "candidate_generation" {
 			if !empty {
 				s := packet.Sources[0]

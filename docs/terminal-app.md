@@ -107,8 +107,9 @@ The top line names the reviewed branch, when the review kept it. The findings
 are listed by rank, with their severity, title and place. The selected finding
 shows its claim, where it comes from, the reviewers that found it, its code, the
 suggested fix and any model-written test that proves it. What else the review
-says follows: the [risk rating](local-model-review.md#risk-rating) and the
-order to read the changed files in, why it did not finish, reviewers that
+says follows: the [risk rating](local-model-review.md#risk-rating), the
+order to read the changed files in, the [change groups](local-model-review.md#change-groups)
+marked as grouped by the model and not checked, why it did not finish, reviewers that
 stopped, the test regressions that the repository's own checks found, the
 [custom checks](config.md#checks) with their answers, the changed files that the [review config](config.md#excluded-files) left out, and
 your note. An advisory

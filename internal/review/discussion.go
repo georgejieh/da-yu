@@ -415,7 +415,7 @@ func recordedCandidateDocument(sources []contextSourceWire, finding RecordedFind
 // parseRecordedCandidates admits candidate documents the host wrote against
 // the generation context, as ParseContextCandidateBatch admits a finder's.
 func parseRecordedCandidates(contextPayload []byte, snapshot ReviewSnapshot, evidenceItems []evidence.EvidenceItem, documents []candidateFindingDocument) (CandidateBatch, error) {
-	document, err := json.Marshal(candidateDocument{SchemaVersion: 2, Candidates: documents})
+	document, err := json.Marshal(candidateDocument{SchemaVersion: 3, Candidates: documents})
 	if err != nil {
 		return CandidateBatch{}, ErrInvalidCandidateDocumentJSON
 	}

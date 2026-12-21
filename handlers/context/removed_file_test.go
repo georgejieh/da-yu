@@ -37,7 +37,7 @@ func TestChangeThatOnlyRemovesAFileIsReviewable(t *testing.T) {
 		t.Fatalf("removed-only packet rejected: %v", err)
 	}
 	// A finding about the removed code is a base-side finding on its lines.
-	document := `{"schema_version":2,"candidates":[{"title":"Removed helper","claim":"Callers of Helper no longer compile.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + removed.ReferenceID() + `","start_line":3,"end_line":3},"evidence_ids":["` + removed.ReferenceID() + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Removed helper","claim":"Callers of Helper no longer compile.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + removed.ReferenceID() + `","start_line":3,"end_line":3},"evidence_ids":["` + removed.ReferenceID() + `"]}]}`
 	part, _ := provider.NewResponsePart(provider.ResponsePartStructuredData, "application/json", []byte(document))
 	response, _ := provider.NewResponse(provider.CapabilityReviewV1, provider.ResponseFinishStop, []provider.ResponsePart{part}, provider.NewUnknownRouteTokenUsage())
 	candidates, err := review.ParseContextCandidateBatch(response, payload, result.assembly.Snapshot, packet.EvidenceItems())

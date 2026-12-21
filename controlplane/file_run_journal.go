@@ -66,6 +66,7 @@ type FileRunJournal struct {
 	afterCanceledStreamRename func(audit.ReviewScope) error // test-only instance seam; set before concurrent use
 	afterPlanRename           func(audit.ReviewScope) error // test-only instance seam; set before concurrent use
 	afterStreamRename         func(audit.ReviewScope) error // test-only instance seam; set before concurrent use
+	historicalFactLimit       int                           // test-only instance seam; zero uses maxStartupHistoricalPacketFacts
 	closed                    bool
 	clocks                    runClocks
 }
