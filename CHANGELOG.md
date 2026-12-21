@@ -441,6 +441,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
+  longer deletes a file someone put in place of an installed one, even an identical copy, and puts
+  back a file it had set aside when it stopped instead of refusing to continue.
 - `paths.exclude` can no longer leave out `pdm.lock`, `pylock.toml`, `gradle.lockfile`,
   `buildscript-gradle.lockfile`, `gems.locked`, `gems.rb`, `*.deps.json` or
   `gradle/verification-metadata.xml`. Every file the dependency advisory check reads is a
