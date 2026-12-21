@@ -494,6 +494,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+- On Windows, a file or folder that is replaced between being checked and being opened is now
+  noticed and refused, as on Linux. This covers the input files `yu` reads, such as a run plan, and
+  the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
+  Before, the check compared the opened object with whatever was at the path by then, so a
+  replacement passed.
 
 ### Security
 

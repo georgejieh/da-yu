@@ -105,14 +105,14 @@ func newFileRunJournal(root string, options fileRunJournalConstructorOptions) (*
 	if err := fileauthority.MkdirAllPrivate(absolute); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRunJournalPersistence, err)
 	}
-	information, err := os.Lstat(absolute)
+	information, err := fileauthority.Lstat(absolute)
 	if err != nil || !information.IsDir() || information.Mode()&os.ModeSymlink != 0 {
 		return nil, ErrInvalidRunJournalRoot
 	}
 	if err := os.Chmod(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRunJournalPersistence, err)
 	}
-	if protected, err := os.Lstat(absolute); err != nil || !fileauthority.PrivateDirectory(absolute, protected) || !os.SameFile(information, protected) {
+	if protected, err := fileauthority.Lstat(absolute); err != nil || !fileauthority.PrivateDirectory(absolute, protected) || !os.SameFile(information, protected) {
 		return nil, ErrInvalidRunJournalRoot
 	}
 	lockPath := filepath.Join(absolute, runJournalWriterLockName)
@@ -144,7 +144,7 @@ func newFileRunJournal(root string, options fileRunJournalConstructorOptions) (*
 	var candidate *os.Root
 	if captureErr == nil {
 		var before, opened, after os.FileInfo
-		before, captureErr = os.Lstat(absolute)
+		before, captureErr = fileauthority.Lstat(absolute)
 		if captureErr == nil {
 			candidate, captureErr = os.OpenRoot(absolute)
 		}
@@ -152,7 +152,7 @@ func newFileRunJournal(root string, options fileRunJournalConstructorOptions) (*
 			opened, captureErr = candidate.Stat(".")
 		}
 		if captureErr == nil {
-			after, captureErr = os.Lstat(absolute)
+			after, captureErr = fileauthority.Lstat(absolute)
 		}
 		if captureErr == nil {
 			captureErr = checkOwnedJournalInfo(absolute, information, before, opened, after)
@@ -209,7 +209,7 @@ func (j *FileRunJournal) WithOwnedRoot(ctx context.Context, use func(*os.Root) e
 		var opened *os.Root
 		if err == nil {
 			var before, inRoot, after os.FileInfo
-			before, err = os.Lstat(root)
+			before, err = fileauthority.Lstat(root)
 			if err == nil {
 				opened, err = os.OpenRoot(root)
 			}
@@ -217,7 +217,7 @@ func (j *FileRunJournal) WithOwnedRoot(ctx context.Context, use func(*os.Root) e
 				inRoot, err = opened.Stat(".")
 			}
 			if err == nil {
-				after, err = os.Lstat(root)
+				after, err = fileauthority.Lstat(root)
 			}
 			if err == nil {
 				err = checkOwnedJournalInfo(root, captured, before, inRoot, after)
@@ -245,7 +245,7 @@ func (j *FileRunJournal) WithOwnedRoot(ctx context.Context, use func(*os.Root) e
 				defer func() { result = errors.Join(result, j.closeBorrowedRoot(opened)) }()
 				chainErr := pin.Recheck() // original component pins, not a new path check
 				inRoot, rootErr := opened.Stat(".")
-				leaf, leafErr := os.Lstat(root)
+				leaf, leafErr := fileauthority.Lstat(root)
 				if rootErr == nil && leafErr == nil {
 					rootErr = checkOwnedJournalInfo(root, captured, inRoot, leaf)
 				}
@@ -458,7 +458,7 @@ func (j *FileRunJournal) planPath(scope audit.ReviewScope) string {
 }
 func (j *FileRunJournal) loadPlan(scope audit.ReviewScope) (ReviewRunPlan, bool, error) {
 	path := j.planPath(scope)
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return ReviewRunPlan{}, false, nil
 	}
@@ -555,7 +555,7 @@ func (j *FileRunJournal) ListPlans(ctx context.Context, tenantID, repositoryID, 
 			continue
 		}
 		path := filepath.Join(j.root, entry.Name())
-		information, err := entry.Info()
+		information, err := fileauthority.Lstat(path)
 		if err != nil || entry.Type()&os.ModeSymlink != 0 || !information.Mode().IsRegular() || !fileauthority.Unshared(path, information) {
 			return nil, ErrInvalidReviewRunPlanEncoding
 		}
