@@ -437,6 +437,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- A review with specialists lists the learnings any of its reviewers applied. It listed only the
+  first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
@@ -501,6 +503,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+- On Windows, a file or folder that is replaced between being checked and being opened is now
+  noticed and refused, as on Linux. This covers the input files `yu` reads, such as a run plan, and
+  the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
+  Before, the check compared the opened object with whatever was at the path by then, so a
+  replacement passed.
 
 ### Security
 
