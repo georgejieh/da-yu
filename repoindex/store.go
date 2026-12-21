@@ -103,7 +103,7 @@ func (s *Store) prepare(create bool) (*fileauthority.DirectoryPin, error) {
 			return nil, fmt.Errorf("%w: cannot create %s", ErrUnavailable, s.dir)
 		}
 	}
-	info, err := os.Lstat(s.dir)
+	info, err := fileauthority.Lstat(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotIndexed
 	}

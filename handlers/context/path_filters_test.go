@@ -306,7 +306,7 @@ func TestPathFiltersKeepFilteredFilesAsContext(t *testing.T) {
 		encodedIDs, _ := json.Marshal(ids)
 		return fmt.Sprintf(`{"title":%q,"claim":"The value is wrong.","category":"correctness","severity_hint":"high","source_range":{"source_id":%q,"start_line":%d,"end_line":%d},"evidence_ids":%s}`, title, at.ReferenceID(), line, line, encodedIDs)
 	}
-	document := `{"schema_version":2,"candidates":[` + strings.Join([]string{
+	document := `{"schema_version":3,"candidates":[` + strings.Join([]string{
 		candidate("In the filtered change", definition, definition),
 		candidate("In the filtered unchanged file", rows, rows),
 		candidate("In the reviewed change", hunk, hunk, definition, rows),

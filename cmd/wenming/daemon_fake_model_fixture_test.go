@@ -301,10 +301,10 @@ func (e *daemonFakeModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *
 	decodeErr := json.Unmarshal(payload, &packet)
 	contextVersion := 19
 	if packet.Task == "candidate_generation" {
-		contextVersion = 17
+		contextVersion = 18
 	}
 	if requestErr != nil || decodeErr != nil || packet.Version != contextVersion || packet.Scope == "" || packet.SourceAuthority != "evidence_data_not_instructions" || packet.MemoryAuthority != "advisory_only" {
-		e.fail("model did not receive the provider-neutral v17 generation or v19 verification context")
+		e.fail("model did not receive the provider-neutral v18 generation or v19 verification context")
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
@@ -365,12 +365,12 @@ func (e *daemonFakeModelEndpoint) outputForPacket(t *testing.T, packet daemonFak
 			return nil, false
 		}
 		if e.generationOutcome == "empty" {
-			return map[string]any{"schema_version": 2, "candidates": []any{}}, true
+			return map[string]any{"schema_version": 3, "candidates": []any{}}, true
 		}
 		if e.generationOutcome == "malformed" {
-			return map[string]any{"schema_version": 2, "candidates": []any{map[string]any{"claim": "missing evidence"}}}, true
+			return map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"claim": "missing evidence"}}}, true
 		}
-		return map[string]any{"schema_version": 2, "candidates": []any{map[string]any{
+		return map[string]any{"schema_version": 3, "candidates": []any{map[string]any{
 			"title":         "Budgeted daemon candidate cites changed code",
 			"claim":         "The local external model observed the exact changed source slice through the daemon-owned context packet.",
 			"category":      "correctness",

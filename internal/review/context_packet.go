@@ -27,8 +27,8 @@ const (
 	maxContextMemoryItems    = 50
 	// ModelCandidateBatchSchemaIdentity is the SHA-256 identity of the canonical
 	// candidate batch JSON Schema that generation contexts request:
-	// model-candidate-batch-v2.
-	ModelCandidateBatchSchemaIdentity = "8939283915c552ae494fe0e54968637299233e422b18e2490fbd68ffee41a020"
+	// model-candidate-batch-v3.
+	ModelCandidateBatchSchemaIdentity = "92de3ef3ededaac3a0a3f84d61995b4d13e3cde44ab5c6765967ef08c0367ddd"
 )
 
 var (
@@ -1104,10 +1104,11 @@ type contextMemoryItemWire struct {
 }
 
 func encodeContextPacket(packet ContextPacket) ([]byte, error) {
-	// Every new generation context is version 16. The specialist block is present
-	// only when a packaged profile is bound. Instruction prose never enters the
-	// payload: the model receives it only through the trusted system channel,
-	// and the payload binds it by instructions_identity.
+	// Every new generation context is at modelGenerationContextVersion. The
+	// specialist block is present only when a packaged profile is bound.
+	// Instruction prose never enters the payload: the model receives it only
+	// through the trusted system channel, and the payload binds it by
+	// instructions_identity.
 	version := modelGenerationContextVersion
 	var specialist *contextSpecialistWire
 	if !packet.specialist.IsZero() {

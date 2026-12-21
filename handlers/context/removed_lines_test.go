@@ -70,7 +70,7 @@ func TestDeletionOnlyChangeSuppliesTheRemovedBaseLines(t *testing.T) {
 			found = source.SourceID == removed.ReferenceID() && source.Taint == "repository_controlled" && source.Path == "calc.go" && source.StartLine == 4 && source.EndLine == 6 && source.HeadLine == 3 && len(source.RiskFlags) == 0
 		}
 	}
-	if wire.SchemaVersion != 17 || !found {
+	if wire.SchemaVersion != 18 || !found {
 		t.Fatalf("generation request lacks the removed_lines source: version=%d", wire.SchemaVersion)
 	}
 	packet := result.assembly.Packet
@@ -81,7 +81,7 @@ func TestDeletionOnlyChangeSuppliesTheRemovedBaseLines(t *testing.T) {
 	// A candidate on the head lines that cites the removed guard is admitted,
 	// and so is one located in the removed lines, as a base-side finding that
 	// names the deletion point's head line.
-	document := `{"schema_version":2,"candidates":[` +
+	document := `{"schema_version":3,"candidates":[` +
 		`{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + window.ReferenceID() + `","start_line":3,"end_line":4},"evidence_ids":["` + window.ReferenceID() + `","` + removed.ReferenceID() + `"]},` +
 		`{"title":"Removed guard","claim":"The zero check is gone.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + removed.ReferenceID() + `","start_line":4,"end_line":4},"evidence_ids":["` + removed.ReferenceID() + `"]}]}`
 	part, _ := provider.NewResponsePart(provider.ResponsePartStructuredData, "application/json", []byte(document))

@@ -187,7 +187,7 @@ func (c *Client) prepare(create bool) (*fileauthority.DirectoryPin, bool, error)
 			return nil, false, fmt.Errorf("%w: cannot create %s", ErrUnavailable, c.dir)
 		}
 	}
-	info, err := os.Lstat(c.dir)
+	info, err := fileauthority.Lstat(c.dir)
 	if errors.Is(err, os.ErrNotExist) && !create {
 		return nil, false, nil
 	}
@@ -235,7 +235,7 @@ func (c *Client) lock(ctx context.Context, pin *fileauthority.DirectoryPin) (*fi
 // and must not change while it is read.
 func (c *Client) read(pin *fileauthority.DirectoryPin, name string, limit int) ([]byte, bool, error) {
 	path := filepath.Join(c.dir, name)
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

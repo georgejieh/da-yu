@@ -66,7 +66,7 @@ func (d countingLocalInferenceDispatcher) DispatchRoute(ctx context.Context, req
 	d.factory.budgets = append(d.factory.budgets, request.Authorization().CostBudget())
 	document := `{"schema_version":1,"verdicts":[]}`
 	if _, err := review.SanitizedCandidatePayload(request.Request(), request.Authorization().ReviewScopeIdentity()); err == nil || strings.Contains(string(request.Request().Payload()), "candidate_generation") {
-		document = `{"schema_version":2,"candidates":[]}`
+		document = `{"schema_version":3,"candidates":[]}`
 	}
 	part, _ := provider.NewResponsePart(provider.ResponsePartStructuredData, "application/json", []byte(document))
 	inputTokens, outputTokens := d.factory.inputTokens, d.factory.outputTokens
