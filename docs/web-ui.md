@@ -60,7 +60,9 @@ setup may be missing.
   with a severity filter. The selected finding shows its claim, its code from
   the reviewed commit with its lines highlighted, the suggested fix with a Copy
   button, and any model-written test that proves it, with its result on base and
-  on head. The order to read the changed files in and the test regressions of
+  on head. The order to read the changed files in, the
+  [change groups](local-model-review.md#change-groups), marked as grouped by
+  the model and not checked, and the test regressions of
   the repository's own checks are listed too, with the
   [custom checks](config.md#checks) and their answers,
   and so are the changed files that the [review config](config.md#excluded-files)

@@ -47,7 +47,7 @@ func checkAuthoringFixture(t *testing.T) (VerificationRequestContext, VerifiedFi
 		if err != nil {
 			t.Fatal(err)
 		}
-		document := `{"schema_version":2,"candidates":[` + v7Candidate("source-1", `["source-1"]`, ``) + `]}`
+		document := `{"schema_version":3,"candidates":[` + v7Candidate("source-1", `["source-1"]`, ``) + `]}`
 		if candidates, err = ParseContextCandidateBatch(v7Response(t, document), request.Payload(), snapshot, generation.EvidenceItems()); err != nil {
 			t.Fatal(err)
 		}

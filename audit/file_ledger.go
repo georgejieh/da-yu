@@ -62,14 +62,14 @@ func NewFileLedger(root string) (*FileLedger, error) {
 	if err := fileauthority.MkdirAllPrivate(absolute); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAuditPersistence, err)
 	}
-	information, err := os.Lstat(absolute)
+	information, err := fileauthority.Lstat(absolute)
 	if err != nil || !information.IsDir() || information.Mode()&os.ModeSymlink != 0 {
 		return nil, ErrInvalidAuditLedgerRoot
 	}
 	if err := os.Chmod(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAuditPersistence, err)
 	}
-	if protected, err := os.Lstat(absolute); err != nil || !fileauthority.PrivateDirectory(absolute, protected) || !os.SameFile(information, protected) {
+	if protected, err := fileauthority.Lstat(absolute); err != nil || !fileauthority.PrivateDirectory(absolute, protected) || !os.SameFile(information, protected) {
 		return nil, ErrInvalidAuditLedgerRoot
 	}
 	lock, err := filelock.Acquire(filepath.Join(absolute, auditWriterLockName))

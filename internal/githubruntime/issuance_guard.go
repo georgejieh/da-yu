@@ -84,7 +84,7 @@ func openLocalIssuanceGuard(ctx context.Context, directory string,
 	if fileauthority.CheckDirectory(directory) != nil {
 		return nil, github.ErrInvalidBrokerConfig
 	}
-	pin, err := os.Lstat(directory)
+	pin, err := fileauthority.Lstat(directory)
 	if err != nil {
 		return nil, github.ErrInvalidBrokerConfig
 	}
@@ -167,7 +167,7 @@ func (g *localIssuanceGuard) validateDirectory() error {
 	if fileauthority.CheckDirectory(s.directory) != nil {
 		return github.ErrIssuanceFenced
 	}
-	current, err := os.Lstat(s.directory)
+	current, err := fileauthority.Lstat(s.directory)
 	opened, statErr := s.directoryFile.Stat()
 	if err != nil || statErr != nil || !current.IsDir() || !opened.IsDir() ||
 		!os.SameFile(s.pin, current) || !os.SameFile(s.pin, opened) ||
@@ -176,7 +176,7 @@ func (g *localIssuanceGuard) validateDirectory() error {
 		return github.ErrIssuanceFenced
 	}
 	if s.ownerPin != nil {
-		owner, ownerErr := os.Lstat(filepath.Join(s.directory, s.ownerName))
+		owner, ownerErr := fileauthority.Lstat(filepath.Join(s.directory, s.ownerName))
 		if ownerErr != nil || !sameConfigurationFile(s.ownerPin, owner) || owner.Mode().Perm() != 0600 {
 			return github.ErrIssuanceFenced
 		}
@@ -216,7 +216,7 @@ func (g *localIssuanceGuard) writeExclusiveRecord(ctx context.Context, name stri
 	after, afterErr := file.Stat()
 	closeErr := file.Close()
 	directorySyncErr := g.state.directoryFile.Sync()
-	current, currentErr := os.Lstat(path)
+	current, currentErr := fileauthority.Lstat(path)
 	if writeErr != nil || written != len(content) || syncErr != nil || afterErr != nil || closeErr != nil ||
 		directorySyncErr != nil || currentErr != nil || !os.SameFile(info, after) || !os.SameFile(info, current) ||
 		!sameConfigurationFile(after, current) || after.Mode().Perm() != 0600 || after.Size() != int64(len(content)) {

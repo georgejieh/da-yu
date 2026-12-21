@@ -14,6 +14,7 @@ import (
 	"github.com/georgejieh/da-yu/client"
 	"github.com/georgejieh/da-yu/controlplane"
 	"github.com/georgejieh/da-yu/diagnostics"
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/webhook"
 )
 
@@ -213,7 +214,7 @@ func readRegularBoundedFile(path string, limit int64) ([]byte, error) {
 }
 
 func readRegularBoundedFileWithOpener(path string, limit int64, openFile func(string) (*os.File, error)) ([]byte, error) {
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +246,7 @@ func readRegularBoundedFileWithOpener(path string, limit int64, openFile func(st
 		return nil, errors.New("input exceeds size limit")
 	}
 
-	information, err = os.Lstat(path)
+	information, err = fileauthority.Lstat(path)
 	if err != nil {
 		return nil, err
 	}

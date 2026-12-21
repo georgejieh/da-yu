@@ -198,7 +198,7 @@ func (t *findingTracker) load(ctx context.Context) ([]findingtrack.Tracked, erro
 	if err := fileauthority.MkdirAllPrivate(t.folder); err != nil {
 		return nil, errors.New("its folder cannot be created")
 	}
-	if info, err := os.Lstat(t.folder); err != nil || !info.IsDir() || !fileauthority.PrivateDirectory(t.folder, info) {
+	if info, err := fileauthority.Lstat(t.folder); err != nil || !info.IsDir() || !fileauthority.PrivateDirectory(t.folder, info) {
 		return nil, errors.New("its folder is not a private folder of this account")
 	}
 	lock, err := acquireReviewStateLock(ctx, t.folder)

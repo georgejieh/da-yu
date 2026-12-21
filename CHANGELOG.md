@@ -6,6 +6,16 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- The walkthrough of `yu review` can group the changed files by purpose, each group with a short
+  title and a one-line purpose, after the reading order. The general review's finder may write the
+  groups in the same answer as its findings, so no request is added. They are labelled as grouped
+  by the model and not checked: they are never evidence, never reach the checker and do not change
+  the exit status. Paths that are not changed files are left out and counted, and changed files
+  that no group names are listed under Other changes. A grouping that breaks its schema is left out
+  with a note, and the review goes on. JSON has them as `walkthrough.change_groups`; text,
+  Markdown, the terminal app and the web UI show them. The finder now answers in
+  `model-candidate-batch-v3`, and the generation context moves to version 18. See
+  [change groups](docs/local-model-review.md#change-groups).
 - Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
   The checker sees which lines each file gained and lost, and the files the change removed.
   The GitHub Action reports them in its summary and in the new `checks-failed` output, and
@@ -423,6 +433,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - A discussion of a review that ran with `--ignore-config` now uses the defaults, as the review did,
   instead of reading the config file and possibly refusing the turn.
 - A review that runs as an investigation now says that `paths.exclude` is not applied.
+- A review with specialists lists the learnings any of its reviewers applied. It listed only the
+  first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
@@ -487,6 +499,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+- On Windows, a file or folder that is replaced between being checked and being opened is now
+  noticed and refused, as on Linux. This covers the input files `yu` reads, such as a run plan, and
+  the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
+  Before, the check compared the opened object with whatever was at the path by then, so a
+  replacement passed.
 
 ### Security
 
