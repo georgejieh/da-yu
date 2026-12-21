@@ -334,6 +334,12 @@ func TestHistoricalPacketInventoryFactBoundaryAndLateCorruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer j.Close()
+	// The product limit is 1024 facts; a limit of 8 walks the same boundary
+	// with three plans instead of 257 synced journals.
+	if got := j.historicalFactCap(); got != 1024 {
+		t.Fatalf("product limit: %d", got)
+	}
+	j.historicalFactLimit = 8
 	makePlan := func(run string) ReviewRunPlan {
 		base := inventoryPlan(t, "tenant", "repo", run)
 		tasks := []TaskDefinition{
@@ -350,7 +356,7 @@ func TestHistoricalPacketInventoryFactBoundaryAndLateCorruption(t *testing.T) {
 		}
 		return plan
 	}
-	plans := make([]ReviewRunPlan, 257)
+	plans := make([]ReviewRunPlan, 3)
 	for i := range plans {
 		plans[i] = makePlan(fmt.Sprintf("run-%d", i))
 	}
@@ -388,24 +394,24 @@ func TestHistoricalPacketInventoryFactBoundaryAndLateCorruption(t *testing.T) {
 			at = at.Add(time.Millisecond)
 		}
 	}
-	// 256 small independent plans remain below the 500-plan and 1024-entry
-	// old ceilings. Four v4s each reach exactly the new diagnostic ceiling.
-	for _, plan := range plans[:256] {
+	// Two plans with four facts each reach the limit exactly.
+	last := plans[len(plans)-1]
+	for _, plan := range plans[:len(plans)-1] {
 		openWithFacts(plan, 4)
 	}
 	facts, err := j.InspectHistoricalContextPackets(ctx)
-	if err != nil || len(facts) != 1024 {
-		t.Fatalf("at 1024: %d %v", len(facts), err)
+	if err != nil || len(facts) != 8 {
+		t.Fatalf("at the limit: %d %v", len(facts), err)
 	}
-	openWithFacts(plans[256], 1)
+	openWithFacts(last, 1)
 	facts, err = j.InspectHistoricalContextPackets(ctx)
 	if facts != nil || !errors.Is(err, ErrStartupInventoryLimit) {
-		t.Fatalf("at 1025: %d nil=%v %v", len(facts), facts == nil, err)
+		t.Fatalf("past the limit: %d nil=%v %v", len(facts), facts == nil, err)
 	}
 	var later ReviewRunPlan
-	for i := 257; i < 10000; i++ {
+	for i := len(plans); i < 10000; i++ {
 		candidate := inventoryPlan(t, "foreign", "repo", fmt.Sprintf("run-%d", i))
-		if candidate.Scope().Identity() > plans[256].Scope().Identity() {
+		if candidate.Scope().Identity() > last.Scope().Identity() {
 			later = candidate
 			break
 		}
