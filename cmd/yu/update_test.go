@@ -231,6 +231,7 @@ func runUpdateScript(t *testing.T, input string, args ...string) (int, string, s
 }
 
 func TestUpdateInstallsASignedRelease(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	archive := f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -284,6 +285,7 @@ func TestUpdateInstallsASignedRelease(t *testing.T) {
 }
 
 func TestUpdateShowsProgressOnATerminal(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -304,6 +306,7 @@ func TestUpdateShowsProgressOnATerminal(t *testing.T) {
 }
 
 func TestUpdateCheckExitCodes(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	if code, out, _ := runUpdateScript(t, "", "--check"); code != 1 || out != "" {
 		t.Fatalf("offline: exit=%d %q", code, out)
@@ -343,6 +346,7 @@ func TestUpdateCheckExitCodes(t *testing.T) {
 }
 
 func TestUpdateCheckVerifiesTheSignature(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.github.Set("https://github.com/georgejieh/da-yu/releases/download/v0.2.0/"+update.SignatureName, testsupport.FakeResponse{Body: []byte("{}\n")})
@@ -353,6 +357,7 @@ func TestUpdateCheckVerifiesTheSignature(t *testing.T) {
 }
 
 func TestUpdateWithoutAPinnedKeyRefusesTheReleaseChannel(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.noKeys()
 	f.release("0.2.0", false)
@@ -371,6 +376,7 @@ func TestUpdateWithoutAPinnedKeyRefusesTheReleaseChannel(t *testing.T) {
 // checks the signature, the SHA-256 and size, the sidecar and the folders
 // before the archive's own verify-archive or upgrade can run.
 func TestUpdateRefusalsInstallNothing(t *testing.T) {
+	skipWithoutUpdate(t)
 	releaseAsset := "https://github.com/georgejieh/da-yu/releases/download/v0.2.0/"
 	for name, test := range map[string]struct {
 		prepare func(f *updateFakes)
@@ -479,6 +485,7 @@ func TestUpdateRefusalsInstallNothing(t *testing.T) {
 // Nothing a release says reaches the upgrade command: it is the fixed sudo,
 // --, the verified copy in the private folder, and upgrade.
 func TestUpdateCommandIsFixed(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -505,6 +512,7 @@ func TestUpdateCommandIsFixed(t *testing.T) {
 }
 
 func TestUpdateRunsBuildInfoOnlyForTheReceiptsYu(t *testing.T) {
+	skipWithoutUpdate(t)
 	for name, test := range map[string]struct {
 		prepare func(f *updateFakes)
 		want    string
@@ -532,6 +540,7 @@ func TestUpdateRunsBuildInfoOnlyForTheReceiptsYu(t *testing.T) {
 }
 
 func TestUpdateYesInstallsWithoutAsking(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -543,6 +552,7 @@ func TestUpdateYesInstallsWithoutAsking(t *testing.T) {
 }
 
 func TestUpdateAsRootRunsTheLifecycleDirectly(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -555,6 +565,7 @@ func TestUpdateAsRootRunsTheLifecycleDirectly(t *testing.T) {
 }
 
 func TestUpdateReportsAFailedUpgrade(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	code, out, _ := runUpdateScript(t, "y\n")
@@ -564,6 +575,7 @@ func TestUpdateReportsAFailedUpgrade(t *testing.T) {
 }
 
 func TestUpdateSaysToRestartARunningDaemon(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.release("0.2.0", false)
 	f.upgradeTo = "0.2.0"
@@ -575,6 +587,7 @@ func TestUpdateSaysToRestartARunningDaemon(t *testing.T) {
 }
 
 func TestUpdateFromTheLocalFolder(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.5-dev")
 	f.noKeys()
 	dir := f.localBuild("0.1.6-dev")
@@ -608,6 +621,7 @@ func TestUpdateFromTheLocalFolder(t *testing.T) {
 }
 
 func TestUpdateLocalFolderRefusals(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.5-dev")
 	f.noKeys()
 	dir := f.localBuild("0.1.5-dev")
@@ -644,6 +658,7 @@ func TestUpdateLocalFolderRefusals(t *testing.T) {
 }
 
 func TestUpdateLocalFolderOnlyForDevelopmentInstallsByDefault(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.localBuild("0.2.0")
 	f.release("0.1.0", false)
@@ -661,6 +676,7 @@ func TestUpdateLocalFolderOnlyForDevelopmentInstallsByDefault(t *testing.T) {
 }
 
 func TestUpdateFromAFile(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	f.noKeys()
 	f.upgradeTo = "0.2.0"

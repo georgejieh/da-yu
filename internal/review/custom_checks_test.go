@@ -67,7 +67,7 @@ func TestCustomChecksRequestCarriesTheChecksAndTheirFiles(t *testing.T) {
 	if !slices.Equal(wire.Checks[0].SourceIDs, []string{"s1", "s2"}) || !slices.Equal(wire.Checks[1].SourceIDs, []string{"s2"}) || wire.Checks[1].Text != "Each migration is numbered." {
 		t.Fatalf("checks = %+v", wire.Checks)
 	}
-	if wire.SchemaVersion != 19 || wire.CheckAuthority != "repository_policy_data" || wire.ReviewScopeIdentity != verification.ReviewScopeIdentity() {
+	if wire.SchemaVersion != 20 || wire.CheckAuthority != "repository_policy_data" || wire.ReviewScopeIdentity != verification.ReviewScopeIdentity() {
 		t.Fatalf("wire = %+v", wire)
 	}
 	system, err := TrustedModelRequestInstructions(payload)

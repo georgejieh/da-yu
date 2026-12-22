@@ -290,9 +290,10 @@ type RecordedFinding struct {
 // RecordedCandidateBatch admits a saved finding as the one candidate of a
 // discussion, located on the source of the generation context that holds
 // its lines: a removed_lines source for base lines, otherwise a changed_hunk
-// source or, without one, another head source, a cited source before any
-// other. It is parsed as a finder's candidate is, and cites that source and
-// all the recorded evidence. An unknown category becomes correctness and fix
+// or review_target source or, without one, another head source, a cited
+// source before any other. It is parsed as a finder's candidate is, and
+// cites that source and all the recorded evidence. An unknown category
+// becomes correctness and fix
 // guidance that is not valid is left out; the checker receives neither. It
 // fails with ErrRecordedFindingUnavailable when no source holds the lines, or
 // the context does not hold every cited source.
@@ -376,7 +377,7 @@ func recordedCandidateDocument(sources []contextSourceWire, finding RecordedFind
 		if !slices.Contains(finding.Evidence, source.SourceID) {
 			rank += 2
 		}
-		if source.Stage != ContextStageChangedHunk.String() {
+		if source.Stage != ContextStageChangedHunk.String() && source.Stage != ContextStageReviewTarget.String() {
 			rank++
 		}
 		if rank < best {

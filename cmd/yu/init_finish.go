@@ -93,6 +93,18 @@ func initFolderStop(code int, problem, flag, page string, commands ...string) er
 	return &initStop{code: code, message: problem + " " + flag, reason: problem + " " + page + " and check again, or use another folder from a terminal:", commands: append(commands, initOtherFolder...)}
 }
 
+// nearestExisting is the closest ancestor of path that exists. Windows
+// reports a path below a file as absent, so the file in the way is found
+// here.
+func nearestExisting(path string) string {
+	for parent := filepath.Dir(path); parent != path; path, parent = parent, filepath.Dir(parent) {
+		if _, err := os.Stat(parent); err == nil {
+			return parent
+		}
+	}
+	return path
+}
+
 // existingSetup reports whether the chosen directory already holds a finished
 // setup. A folder with other content is never reused or cleaned up.
 func (w *initWizard) existingSetup() (bool, error) {
@@ -101,11 +113,17 @@ func (w *initWizard) existingSetup() (bool, error) {
 		return false, nil
 	}
 	info, err := os.Lstat(dir)
-	if os.IsNotExist(err) {
-		return false, nil
+	blocker := dir
+	if err != nil {
+		above := nearestExisting(dir)
+		if under, statErr := os.Stat(above); statErr == nil && !under.IsDir() {
+			blocker = above
+		} else if os.IsNotExist(err) {
+			return false, nil
+		}
 	}
 	if err != nil || !info.IsDir() {
-		return false, initFolderStop(initExitUsage, initDisplayPath(dir)+" exists but is not a folder.", "Pass --directory with another path.", "Move it away")
+		return false, initFolderStop(initExitUsage, initDisplayPath(blocker)+" exists but is not a folder.", "Pass --directory with another path.", "Move it away")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "bootstrap.json")); err == nil {
 		return true, nil

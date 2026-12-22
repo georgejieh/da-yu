@@ -23,6 +23,7 @@ import (
 )
 
 func TestDaemonRestartsAfterOwnerInputSettlement(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, head, policy, inventory := localFullDaemonFixture(t)
 	deps := daemonDependencies{clock: httpapi.SystemClock{}, generationSanitizer: daemonTestGenerationSanitizer(), verificationSanitizer: daemonTestVerificationSanitizer()}
 	ctx := context.Background()

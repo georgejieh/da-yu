@@ -466,9 +466,9 @@ func (p *customChecksPack) add(check customCheckEntry) {
 // whose sources is readable text, or whose sources fit no request, is
 // returned as could not evaluate. It fails when checks is empty or over
 // MaxCustomChecks, a name repeats, a check or how a source changed is not
-// valid, or verification cannot be read.
+// valid, or verification cannot be read or is a codebase review's.
 func CustomChecksRequests(verification VerificationRequestContext, checks []CustomCheckInput) ([]CustomChecksRequestContext, []CustomCheckOutcome, error) {
-	if len(checks) == 0 || len(checks) > MaxCustomChecks || verification.Validate() != nil || verification.discussed {
+	if len(checks) == 0 || len(checks) > MaxCustomChecks || verification.Validate() != nil || verification.discussed || verification.target {
 		return nil, nil, ErrInvalidCustomChecks
 	}
 	var packs []*customChecksPack

@@ -26,7 +26,7 @@ func recoveryAssetFlags(t *testing.T) []string {
 func recoveryRecordAssets() []localRecoveryAsset {
 	var assets []localRecoveryAsset
 	for _, role := range localRecoveryAssetRoles {
-		assets = append(assets, localRecoveryAsset{Role: role, Path: "/srv/" + role, SHA256: strings.Repeat("c", 64)})
+		assets = append(assets, localRecoveryAsset{Role: role, Path: filepath.Join(localOwnerFixtureRoot(), role), SHA256: strings.Repeat("c", 64)})
 	}
 	return assets
 }

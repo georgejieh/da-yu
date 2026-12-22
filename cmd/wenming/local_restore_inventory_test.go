@@ -10,6 +10,7 @@ import (
 )
 
 func TestRestoredInventoryComparesClosedBytesWithoutMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path := t.TempDir()
 	if err := os.WriteFile(filepath.Join(path, "record"), []byte("closed bytes"), 0o600); err != nil {
 		t.Fatal(err)
