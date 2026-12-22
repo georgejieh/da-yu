@@ -877,11 +877,11 @@ func NewInvestigationVerificationRequestContext(final InvestigationGenerationCon
 		return VerificationRequestContext{}, ErrInvestigationContext
 	}
 	identity := investigationContextDigest(payload)
-	summaries, err := summarizeContextSourceOmissions(wire.SourceOmissions, wire.SourceCoverage.Omitted-wire.SourceCoverage.PreselectionOmitted)
+	summaries, err := summarizeContextSourceOmissions(wire.SourceOmissions, wire.Sources, wire.SourceCoverage.Omitted-wire.SourceCoverage.PreselectionOmitted)
 	if err != nil {
 		return VerificationRequestContext{}, ErrInvestigationContext
 	}
-	analyzed, omitted, instruction := changedSourceCoverage(wire.SourceCoverage, wire.SourceOmissions)
+	analyzed, omitted, instruction := changedSourceCoverage(wire.SourceCoverage, wire.SourceOmissions, wire.Sources)
 	coverage, err := newContextSourceCoverage(identity, p.ReviewScopeIdentity(), final.snapshot.Identity(), candidates.Identity(), analyzed, wire.SourceCoverage.Selected, omitted, summaries)
 	coverage.instructionOmittedCount = instruction
 	if err != nil {

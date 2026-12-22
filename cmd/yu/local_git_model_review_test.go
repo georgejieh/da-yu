@@ -245,7 +245,7 @@ func TestRunLocalGitModelReviewInconclusiveAndPartialCoverage(t *testing.T) {
 		options localModelFixtureOptions
 	}{
 		{"verifier abstains", localModelFixtureOptions{verificationMode: "inconclusive"}},
-		{"removed file", localModelFixtureOptions{generationMode: "empty", partial: true}},
+		{"removed file that is not text", localModelFixtureOptions{generationMode: "empty", partial: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLocalModelFixture(t, tc.options)

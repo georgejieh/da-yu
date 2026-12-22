@@ -441,9 +441,9 @@ If the effects on the model are unknown, persistence fails or the usage is uncer
 
 ## Deletion-only changes
 
-A diff can contain deletions without any changed head lines, for example a removed guard. The change model records such a file as `no_changed_head_lines`. The analysis compares the exact base and head files. It gives the model the unchanged head lines on each side of every deletion point (as `changed_hunk` sources) and the removed lines themselves (as `removed_lines` sources, with base line numbers). Each deletion point is also recorded as a source omission, so a review of a deletion is never a full clearance. Removed text is bounded per deletion point and per file. When a bound is exceeded, the whole removed text of that point is recorded as an omission instead of being truncated.
+A diff can contain deletions without any changed head lines, for example a removed guard. The change model records such a file as `no_changed_head_lines`. The analysis compares the exact base and head files. It gives the model the unchanged head lines on each side of every deletion point (as `changed_hunk` sources) and the removed lines themselves (as `removed_lines` sources, with base line numbers). Each deletion point is also recorded in the request as `analysis_deleted_lines`. That record marks where lines were removed and does not count as omitted source. Removed text is bounded per deletion point and per file. When a bound is exceeded, the whole removed text of that point is recorded as an omission instead of being truncated, and that omission counts.
 
-A change that only removes files is reviewed from its removed text. If that text cannot be supplied, for example because the content is binary, the change is refused with `all_sources_omitted`. A file over the diff bound is an `analysis_resource_limit` omission, and the rest of the change is still reviewed.
+A change that only removes files is reviewed from its removed text, and a removed or emptied file whose removed text is sent does not count as omitted source. If that text cannot be supplied, for example because the content is binary, the change is refused with `all_sources_omitted`. A file over the diff bound is an `analysis_resource_limit` omission, and the rest of the change is still reviewed.
 
 ### Base-side findings
 

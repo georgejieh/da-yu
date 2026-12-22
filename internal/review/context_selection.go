@@ -161,8 +161,8 @@ func (c ContextSourceCoverage) InstructionContextOmittedCount() uint32 {
 }
 
 // coverageMatchesWire checks derived coverage against complete packet accounting.
-func coverageMatchesWire(c ContextSourceCoverage, wire contextSourceCoverageWire, records []contextSourceOmissionWire) bool {
-	analyzed, omitted, instruction := changedSourceCoverage(wire, records)
+func coverageMatchesWire(c ContextSourceCoverage, wire contextSourceCoverageWire, records []contextSourceOmissionWire, sources []contextSourceWire) bool {
+	analyzed, omitted, instruction := changedSourceCoverage(wire, records, sources)
 	return analyzed == int(c.analyzedCount) && wire.Selected == int(c.selectedCount) && omitted == int(c.omittedCount) && instruction == c.instructionOmittedCount
 }
 

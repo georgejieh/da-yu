@@ -77,8 +77,9 @@ func ParseRecordedContext(payload []byte, scope audit.ReviewScope, head sourceou
 	if ValidateContextPacketRequest(payload, identity, scope.Identity(), wire.MemoryScopeIdentity, memoryIdentity, snapshot, items) != nil {
 		return RecordedContext{}, ErrInvalidContextPacketRequest
 	}
-	if _, err := summarizeContextSourceOmissions(wire.SourceOmissions, wire.SourceCoverage.Omitted-wire.SourceCoverage.PreselectionOmitted); err != nil {
+	if _, err := summarizeContextSourceOmissions(wire.SourceOmissions, wire.Sources, wire.SourceCoverage.Omitted-wire.SourceCoverage.PreselectionOmitted); err != nil {
 		return RecordedContext{}, ErrInvalidContextPacketRequest
 	}
-	return RecordedContext{identity: identity, memoryScopeIdentity: wire.MemoryScopeIdentity, memoryIdentity: memoryIdentity, snapshot: snapshot, evidenceItems: items, analyzed: wire.SourceCoverage.Analyzed, selected: wire.SourceCoverage.Selected, omitted: wire.SourceCoverage.Omitted}, nil
+	analyzed, omitted, _ := changedSourceCoverage(wire.SourceCoverage, wire.SourceOmissions, wire.Sources)
+	return RecordedContext{identity: identity, memoryScopeIdentity: wire.MemoryScopeIdentity, memoryIdentity: memoryIdentity, snapshot: snapshot, evidenceItems: items, analyzed: analyzed, selected: wire.SourceCoverage.Selected, omitted: omitted}, nil
 }

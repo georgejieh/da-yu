@@ -128,11 +128,11 @@ func newVerificationRequestContext(
 	}
 	digest := sha256.Sum256(payload)
 	identity := hex.EncodeToString(digest[:])
-	summaries, err := summarizeContextSourceOmissions(generationWire.SourceOmissions, generationWire.SourceCoverage.Omitted-generationWire.SourceCoverage.PreselectionOmitted)
+	summaries, err := summarizeContextSourceOmissions(generationWire.SourceOmissions, generationWire.Sources, generationWire.SourceCoverage.Omitted-generationWire.SourceCoverage.PreselectionOmitted)
 	if err != nil {
 		return VerificationRequestContext{}, ErrInvalidVerificationRequestContext
 	}
-	analyzed, omitted, instruction := changedSourceCoverage(generationWire.SourceCoverage, generationWire.SourceOmissions)
+	analyzed, omitted, instruction := changedSourceCoverage(generationWire.SourceCoverage, generationWire.SourceOmissions, generationWire.Sources)
 	coverage, err := newContextSourceCoverage(identity, reviewScopeIdentity, snapshot.Identity(), candidates.Identity(), analyzed, generationWire.SourceCoverage.Selected, omitted, summaries)
 	coverage.instructionOmittedCount = instruction
 	if err != nil {
@@ -167,7 +167,7 @@ func decodeGenerationContextWire(payload []byte) (contextPacketWire, error) {
 	return wire, nil
 }
 
-func summarizeContextSourceOmissions(records []contextSourceOmissionWire, selectionOmitted int) ([]ContextSourceOmissionSummary, error) {
+func summarizeContextSourceOmissions(records []contextSourceOmissionWire, sources []contextSourceWire, selectionOmitted int) ([]ContextSourceOmissionSummary, error) {
 	if selectionOmitted < 0 {
 		return nil, ErrInvalidVerificationRequestContext
 	}
@@ -182,6 +182,9 @@ func summarizeContextSourceOmissions(records []contextSourceOmissionWire, select
 		category, err := contextSourceOmissionCategory(record.Reason)
 		if err != nil || record.Count == 0 {
 			return nil, ErrInvalidVerificationRequestContext
+		}
+		if evidenceGapOmission(record, sources) {
+			continue
 		}
 		counts[category] += uint64(record.Count)
 	}
@@ -299,7 +302,7 @@ func (c VerificationRequestContext) Validate() error {
 	}
 	wire, err := decodeVerificationContextWire([]byte(c.payload))
 	if err != nil || c.sourceCoverage.Validate() != nil || c.sourceCoverage.VerificationContextIdentity() != c.identity || c.sourceCoverage.ReviewScopeIdentity() != c.reviewScopeIdentity || c.sourceCoverage.SnapshotIdentity() != c.snapshot.Identity() || c.sourceCoverage.CandidateBatchIdentity() != c.candidates.Identity() ||
-		!coverageMatchesWire(c.sourceCoverage, wire.SourceCoverage, wire.SourceOmissions) ||
+		!coverageMatchesWire(c.sourceCoverage, wire.SourceCoverage, wire.SourceOmissions, wire.Sources) ||
 		wire.GenerationContextIdentity != c.generationContextIdentity || wire.ReviewScopeIdentity != c.reviewScopeIdentity || wire.SnapshotIdentity != c.snapshot.Identity() ||
 		wire.CandidateBatchIdentity != c.candidates.Identity() ||
 		c.discussed != (wire.Discussion != nil) || c.target != (wire.ReviewTarget != nil) || !validVerificationTask(wire) ||

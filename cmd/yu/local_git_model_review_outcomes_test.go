@@ -42,7 +42,7 @@ func TestLocalModelReviewReviewsDeletionOnlyChange(t *testing.T) {
 		t.Fatalf("deletion-only review status=%s run=%s calls=%d/%d findings=%d", result.Status, result.RunStatus, gc, vc, len(result.Diagnostics.Findings))
 	}
 	text := runLocalModelText(t, newLocalModelFixture(t, localModelFixtureOptions{chatCompletions: true, deletionOnly: true}), 4)
-	if !strings.Contains(text, "status: findings\n") || strings.Contains(text, "failure:") || !strings.Contains(text, "source omission: unsupported=1\n") {
+	if !strings.Contains(text, "status: findings\n") || strings.Contains(text, "failure:") || !strings.Contains(text, " omitted=0\n") {
 		t.Fatalf("deletion-only text=%q", text)
 	}
 }
