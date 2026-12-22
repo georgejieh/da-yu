@@ -39,6 +39,7 @@ func startupContextPlan(t *testing.T, scope audit.ReviewScope, identity string) 
 }
 
 func TestLocalFullStartupRejectsActiveOldContextPlanWithoutMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, _, _, _, _, _ := localFullDaemonFixture(t)
 	d, err := buildDaemon(context.Background(), args, getenv, &bytes.Buffer{})
 	if err != nil {
@@ -76,6 +77,7 @@ func TestLocalFullStartupRejectsActiveOldContextPlanWithoutMutation(t *testing.T
 }
 
 func TestLocalFullStartupAcceptsCurrentContextAndTerminalOldPlan(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, _, _, _, _, _ := localFullDaemonFixture(t)
 	d, err := buildDaemon(context.Background(), args, getenv, &bytes.Buffer{})
 	if err != nil {
@@ -165,6 +167,7 @@ func TestLocalFullStartupChecksLaterPage(t *testing.T) {
 }
 
 func TestLocalFullStartupRejectsActiveLegacyAnalysisWithoutMutatingOrBlockingTerminal(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, head, policy, inventory := localFullDaemonFixture(t)
 	d, err := buildDaemon(context.Background(), args, getenv, &bytes.Buffer{})
 	if err != nil {

@@ -71,9 +71,22 @@ func TestPublishedRouteInventoryIdentitySchemaIsStrictStructuralProjection(t *te
 	}
 }
 
+func bootstrapPrivateExample(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "local-model-review", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestLocalModelReviewExamplesBindThroughInventoryIdentityCommand(t *testing.T) {
-	routesPath := filepath.Join("..", "..", "examples", "local-model-review", "routes.json")
-	policyPath := filepath.Join("..", "..", "examples", "local-model-review", "runtime-policy.json")
+	routesPath := bootstrapPrivateExample(t, "routes.json")
+	policyPath := bootstrapPrivateExample(t, "runtime-policy.json")
 	metadata := bootstrapRunInventoryIdentity(t, routesPath)
 	if metadata.RouteCount < 1 || metadata.RouteCount > 64 || len(metadata.RouteRecordIdentities) != metadata.RouteCount {
 		t.Fatalf("identity metadata route count mismatch: %#v", metadata)
@@ -382,8 +395,8 @@ func bootstrapProtectedOwnershipSupported() bool {
 }
 
 func TestConfigInventoryIdentityBootstrapsUnboundPolicy(t *testing.T) {
-	routesPath := filepath.Join("..", "..", "examples", "local-model-review", "routes.json")
-	policyPath := filepath.Join("..", "..", "examples", "local-model-review", "runtime-policy.json")
+	routesPath := bootstrapPrivateExample(t, "routes.json")
+	policyPath := bootstrapPrivateExample(t, "runtime-policy.json")
 	policy := bootstrapReadObject(t, policyPath)
 	policy["inventory_identity"] = strings.Repeat("0", 64)
 	unbound := writeBoundBootstrapPolicy(t, policy, strings.Repeat("0", 64))

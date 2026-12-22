@@ -35,6 +35,7 @@ func (s countingGenerationSanitizer) SanitizeGeneration(ctx context.Context, req
 }
 
 func TestDaemonFullLocalReviewBuildsBoundContextWithoutGeneration(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, head, policy, inventory := localFullDaemonFixture(t)
 	sanitizerCalls := 0
 	deps := daemonDependencies{clock: httpapi.SystemClock{}, generationSanitizer: countingGenerationSanitizer{GenerationRequestSanitizer: testsupport.NewCleanGenerationSanitizer(), calls: &sanitizerCalls}, verificationSanitizer: reviewcore.NewFixedVerificationRequestSanitizer(nil)}

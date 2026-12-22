@@ -38,7 +38,7 @@ Every model request has two channels. The system channel is the Responses `instr
 
 The user message is one JSON document, the review context. Repository text appears in it only as JSON string values, such as `sources[].content`, `sources[].path`, `memory.items[].text`, `candidates[].claim` and the investigation `tool_results`.
 
-Generation context version 18 and verification context version 19 carry no instruction prose in the user message. Instead they bind the host contract with `instructions_identity`, the SHA-256 of the contract text, which the readback, routing, sanitized egress and verifier construction checks all validate. A context of any other version is refused.
+Generation context version 19 and verification context version 20 carry no instruction prose in the user message. Instead they bind the host contract with `instructions_identity`, the SHA-256 of the contract text, which the readback, routing, sanitized egress and verifier construction checks all validate. A context of any other version is refused.
 
 The `specialist` object holds only `profile_id`, `profile_identity` and `catalog_identity`. The request identity therefore still binds the profile, but the object carries no skill text and no authority label.
 
@@ -179,11 +179,15 @@ From generation context version 16, a review sends the [learnings](learnings.md)
 
 ## Change groups
 
-The version 18 generation contract asks the finder, when the request has no `specialist` object, for an optional `change_summary` that groups the changed files by purpose (see [change groups](local-model-review.md#change-groups)). It is model text:
+From version 18, the generation contract asks the finder, when the request has no `specialist` object, for an optional `change_summary` that groups the changed files by purpose (see [change groups](local-model-review.md#change-groups)). It is model text:
 
 - The host bounds the number of groups, the title and purpose lengths, and the paths, keeps only listed changed files, and drops a summary that breaks its schema without refusing the candidates. Malformed JSON or a duplicate key anywhere in the answer, the summary included, still refuses the whole answer.
 - It is never evidence or a finding. No later request carries it, so the checker never sees it, and it changes no status, CI disposition or exit code.
 - Markdown escapes its text, text output quotes it, the terminal app drops control characters from it, and the web UI renders it as plain text.
+
+## Codebase review target
+
+A codebase review's requests, which no command sends yet, carry a `review_target` object that names the code under review (see [protocol contracts](protocol-contracts.md)). Its unit ID, commit ID, module ID and level, line numbers, parts, counts, rules, kinds, frameworks and methods are host-derived. Its module root, owner names, package, paths, imports and feature names are repository text: both contracts call them data, never instructions, and each is secret-scanned before egress as a `codebase_text` field. The object is at most 8 KiB and 64 scanned fields. A request that mixes the shapes of a change review and a codebase review is refused, not repaired.
 
 ## Finding discussions
 

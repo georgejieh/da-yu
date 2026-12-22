@@ -386,7 +386,7 @@ func usagePlan(store *spending.Store) (line string, planned bool, err error) {
 		line += fmt.Sprintf(" (%d of them reasoning)", reasoning)
 	}
 	if !known {
-		line += "; some requests reported no token counts"
+		line += "; the token totals leave out requests that returned no counts"
 	}
 	return line + ". It counts against your ChatGPT plan's limits, not a spending limit.", true, nil
 }

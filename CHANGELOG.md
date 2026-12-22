@@ -356,6 +356,15 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Changed
 
+- The model request contracts gain the shape of a codebase review, a review of existing code as
+  a whole rather than of a change: a `review_target` source stage, a bounded `review_target`
+  object naming the unit under review, and the tasks `target_candidate_generation`,
+  `target_candidate_verification` and `target_finding_discussion` with their own contracts. A
+  finder's candidate located outside the unit is dropped and counted as
+  `outside_target_anchor_omitted`. The generation context moves to version 19 and the verification
+  context to version 20; the requests of a change review are unchanged apart from the version. No
+  command sends a codebase review yet. See
+  [protocol contracts](docs/protocol-contracts.md).
 - The project is renamed to Da Yu. The command is `yu` and the daemon is `wenming`; the Go module
   is `github.com/georgejieh/da-yu`. Settings live in `~/.config/da-yu`, a repository's files in
   `.da-yu/`, and environment variables start with `DA_YU_`. Contract names, the VS Code
@@ -428,11 +437,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
-- `yu local-git retained-memory-input` no longer refuses a saved review result that carries
-  fields added since its version 6, such as `ignored_findings`, `custom_checks` or `review_config`.
-- A discussion of a review that ran with `--ignore-config` now uses the defaults, as the review did,
-  instead of reading the config file and possibly refusing the turn.
-- A review that runs as an investigation now says that `paths.exclude` is not applied.
+- When a file sits where a parent of the setup folder should be, `yu init` and the web setup name
+  that file and say it is not a folder. Before, Windows said to make the parent folder writable,
+  and Linux named the setup folder itself.
 - A review with specialists lists the learnings any of its reviewers applied. It listed only the
   first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
@@ -446,6 +453,14 @@ All notable changes to released versions of Da Yu will be documented in this fil
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- `yu local-git retained-memory-input` no longer refuses a saved review result that carries
+  fields added since its version 6, such as `ignored_findings`, `custom_checks` or `review_config`.
+- A discussion of a review that ran with `--ignore-config` now uses the defaults, as the review did,
+  instead of reading the config file and possibly refusing the turn.
+- A review that runs as an investigation now says that `paths.exclude` is not applied.
+- Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
+  longer deletes a file someone put in place of an installed one, even an identical copy, and puts
+  back a file it had set aside when it stopped instead of refusing to continue.
 - `paths.exclude` can no longer leave out `pdm.lock`, `pylock.toml`, `gradle.lockfile`,
   `buildscript-gradle.lockfile`, `gems.locked`, `gems.rb`, `*.deps.json` or
   `gradle/verification-metadata.xml`. Every file the dependency advisory check reads is a

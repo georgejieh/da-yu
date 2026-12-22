@@ -29,6 +29,7 @@ func ownerReadFixture(t *testing.T) (string, *os.Root, []byte) {
 }
 
 func TestLocalSourceOwnerDiskReadMissingAndCanonical(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, root, raw := ownerReadFixture(t)
 	if _, err := readLocalSourceOwnerRecord(root, path); !errors.Is(err, ErrLocalSourceOwnerMissing) {
 		t.Fatalf("missing: %v", err)
@@ -48,6 +49,7 @@ func TestLocalSourceOwnerDiskReadMissingAndCanonical(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadUnsafeAndCorrupt(t *testing.T) {
+	skipWithoutLocalReview(t)
 	cases := map[string]struct {
 		makeLeaf func(string, []byte) error
 		want     error
@@ -97,6 +99,7 @@ func TestLocalSourceOwnerDiskReadUnsafeAndCorrupt(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadChangedRoot(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, root, _ := ownerReadFixture(t)
 	moved := path + "-moved"
 	if err := os.Rename(path, moved); err != nil {
@@ -114,6 +117,7 @@ func TestLocalSourceOwnerDiskReadChangedRoot(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadRootAndLeafPolicy(t *testing.T) {
+	skipWithoutLocalReview(t)
 	t.Run("root-public", func(t *testing.T) {
 		path, root, _ := ownerReadFixture(t)
 		if err := os.Chmod(path, 0755); err != nil {
@@ -155,6 +159,7 @@ func TestLocalSourceOwnerDiskReadRootAndLeafPolicy(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadDisappearingAndReadIO(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, stage := range []string{"before-open", "before-after-lookup"} {
 		t.Run(stage, func(t *testing.T) {
 			path, root, raw := ownerReadFixture(t)
@@ -196,6 +201,7 @@ func TestLocalSourceOwnerDiskReadDisappearingAndReadIO(t *testing.T) {
 
 // A checked opened root must not accept a pathname whose parent later becomes linked.
 func TestLocalSourceOwnerDiskReadLinkedAncestor(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, existingLeaf := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "record"}[existingLeaf], func(t *testing.T) {
 			base := t.TempDir()
@@ -236,6 +242,7 @@ func TestLocalSourceOwnerDiskReadLinkedAncestor(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadLinkedAncestorAfterInitialCheck(t *testing.T) {
+	skipWithoutLocalReview(t)
 	base := t.TempDir()
 	parent := filepath.Join(base, "parent")
 	path := filepath.Join(parent, "state")
@@ -274,6 +281,7 @@ func TestLocalSourceOwnerDiskReadLinkedAncestorAfterInitialCheck(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadStageTransitions(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, stage := range []string{"before-open", "before-after-lookup"} {
 		t.Run("unsafe-leaf-"+stage, func(t *testing.T) {
 			path, root, raw := ownerReadFixture(t)
@@ -323,6 +331,7 @@ func TestLocalSourceOwnerDiskReadStageTransitions(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskReadFailureIndependentOfClose(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, root, raw := ownerReadFixture(t)
 	if err := os.WriteFile(filepath.Join(path, localSourceOwnerLeaf), raw, 0600); err != nil {
 		t.Fatal(err)

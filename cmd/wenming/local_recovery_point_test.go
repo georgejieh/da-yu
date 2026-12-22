@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestLocalRecoveryPointCanonicalComparisonRecord(t *testing.T) {
-	point := localRecoveryPoint{Contract: localRecoveryPointContract, Version: 1, StatePath: "/srv/yu/state", SetupPath: "/srv/yu/state/setup/plan.json", RepositoryAuthority: "local.test", RepositoryNamespace: []string{"team"}, RepositoryName: "repo", OwnerIdentity: strings.Repeat("a", 64), SetupIdentity: strings.Repeat("b", 64), Entries: []localRecoveryEntry{{Path: ".run-writer.lock", Mode: 0o600, Size: 0, SHA256: localRecoveryBytesIdentity(nil)}}}
+	state := filepath.Join(localOwnerFixtureRoot(), "yu", "state")
+	point := localRecoveryPoint{Contract: localRecoveryPointContract, Version: 1, StatePath: state, SetupPath: filepath.Join(state, "setup", "plan.json"), RepositoryAuthority: "local.test", RepositoryNamespace: []string{"team"}, RepositoryName: "repo", OwnerIdentity: strings.Repeat("a", 64), SetupIdentity: strings.Repeat("b", 64), Entries: []localRecoveryEntry{{Path: ".run-writer.lock", Mode: 0o600, Size: 0, SHA256: localRecoveryBytesIdentity(nil)}}}
 	point.Assets = recoveryRecordAssets()
 	raw, err := encodeLocalRecoveryPoint(point)
 	if err != nil {

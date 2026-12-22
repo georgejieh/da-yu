@@ -107,7 +107,7 @@ func TestVerificationRequestOnlyJudges(t *testing.T) {
 	verification, _ := checkAuthoringFixture(t)
 	fields := modelContractFields(t, verification.Payload())
 	system, err := TrustedModelRequestInstructions(verification.Payload())
-	if err != nil || system != verificationOutputInstructions || string(fields["schema_version"]) != "19" || string(fields["output_schema_identity"]) != `"`+ModelVerificationBatchSchemaIdentity+`"` {
+	if err != nil || system != verificationOutputInstructions || string(fields["schema_version"]) != "20" || string(fields["output_schema_identity"]) != `"`+ModelVerificationBatchSchemaIdentity+`"` {
 		t.Fatalf("verification contract: %v", err)
 	}
 	for _, absent := range []string{"test_authoring", "check object", checkAuthoringTestSentence, "schema_version 2"} {
@@ -212,14 +212,15 @@ func TestCheckAuthoringRequestCarriesOnlyTheFindingItsCodeAndNearestTest(t *test
 		field string
 		value json.RawMessage
 	}{
-		"verification task":   {"task", json.RawMessage(`"candidate_verification"`)},
-		"verification schema": {"output_schema_identity", json.RawMessage(`"` + ModelVerificationBatchSchemaIdentity + `"`)},
-		"finding authority":   {"finding_authority", json.RawMessage(`"verified"`)},
-		"unknown example":     {"test", json.RawMessage(`{"frameworks":["go_test"],"max_bytes":12288,"example_source_id":"test-far"}`)},
-		"unknown framework":   {"test", json.RawMessage(`{"frameworks":["jest"],"max_bytes":12288}`)},
-		"other output limit":  {"test", json.RawMessage(`{"frameworks":["go_test"],"max_bytes":65536}`)},
-		"uncited reference":   {"finding", bytes.Replace(fields["finding"], []byte(`"source_reference":"source-1"`), []byte(`"source_reference":"caller-1"`), 1)},
-		"memory":              {"memory", json.RawMessage(`{}`)},
+		"verification task":    {"task", json.RawMessage(`"candidate_verification"`)},
+		"verification schema":  {"output_schema_identity", json.RawMessage(`"` + ModelVerificationBatchSchemaIdentity + `"`)},
+		"finding authority":    {"finding_authority", json.RawMessage(`"verified"`)},
+		"unknown example":      {"test", json.RawMessage(`{"frameworks":["go_test"],"max_bytes":12288,"example_source_id":"test-far"}`)},
+		"unknown framework":    {"test", json.RawMessage(`{"frameworks":["jest"],"max_bytes":12288}`)},
+		"other output limit":   {"test", json.RawMessage(`{"frameworks":["go_test"],"max_bytes":65536}`)},
+		"uncited reference":    {"finding", bytes.Replace(fields["finding"], []byte(`"source_reference":"source-1"`), []byte(`"source_reference":"caller-1"`), 1)},
+		"memory":               {"memory", json.RawMessage(`{}`)},
+		"review target source": {"sources", bytes.Replace(fields["sources"], []byte(`"stage":"changed_hunk"`), []byte(`"stage":"review_target"`), 1)},
 	} {
 		tampered, err := provider.NewRequest(provider.CapabilityReviewV1, "application/json", replaceModelContractField(t, payload, change.field, change.value))
 		if err != nil || ValidateVerificationModelRequest(tampered, verification.ReviewScopeIdentity()) == nil {

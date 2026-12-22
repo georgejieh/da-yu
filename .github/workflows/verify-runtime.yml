@@ -449,3 +449,37 @@ jobs:
         env:
           DA_YU_SCAN_HELPER_INTEGRATION: "1"
         run: go test -count=1 -timeout=30m -run='^(TestScanHelper|TestRemoteReviewScansThroughTheScanHelper)' ./internal/secretscan/ ./cmd/yu/
+
+  windows-packages:
+    name: Verify Windows packages
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: go1.27.5
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Use a temporary folder below the profile
+        run: |
+          $folder = Join-Path $env:USERPROFILE "da-yu-test-tmp"
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          "TMP=$folder" >> $env:GITHUB_ENV
+          "TEMP=$folder" >> $env:GITHUB_ENV
+      - name: Run every root package
+        run: go test -count=1 -timeout=120m ./...
