@@ -67,6 +67,14 @@ func NewDeterministicCheck(sourceCheckIdentity, analysisResultIdentity, changeId
 	return check, nil
 }
 
+// NewNotApplicableDeterministicCheck is the check of a review that ran no
+// deterministic analysis, such as one unit of a codebase review: not
+// applicable, with subject as its analysis result and change.
+func NewNotApplicableDeterministicCheck(subject string) (DeterministicCheck, error) {
+	source := deriveSourceDeterministicCheckIdentity(DeterministicCheck{changeIdentity: subject, state: CheckNotApplicable})
+	return NewDeterministicCheck(source, subject, subject, CheckNotApplicable, 0, 0, 0, 0, 0)
+}
+
 func (c DeterministicCheck) Identity() string               { return c.identity }
 func (c DeterministicCheck) SourceCheckIdentity() string    { return c.sourceCheckIdentity }
 func (c DeterministicCheck) AnalysisResultIdentity() string { return c.analysisResultIdentity }

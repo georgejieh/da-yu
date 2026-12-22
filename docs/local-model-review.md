@@ -991,4 +991,5 @@ Other optional counts give advisory accounting of the repository context without
 - `instruction_context_omitted`: base-tree instruction files and project intent documents that were not supplied.
 - `repository_context_anchor_candidates_omitted`: model candidates dropped because they were located in an instruction file or intent document instead of in reviewed code.
 - `excluded_path_candidates_omitted`: model candidates dropped because they were located in a file that a `paths.exclude` glob of the [review config](config.md#excluded-files) matches.
+- `outside_target_candidates_omitted`: in a [codebase review](commands.md#reviewing-existing-code), model candidates dropped because they were located outside the reviewed files.
 - `agent_configuration_sources` and `instruction_like_sources`: generation context sources flagged as repository AI material or instruction-like text.

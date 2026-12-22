@@ -37,6 +37,11 @@ func NewPipelineCatalog(mode controlplane.ReviewRunMode, handlers []controlplane
 	if mode == controlplane.ReviewRunLocal && len(handlers) == 7 {
 		expected = expected[:7]
 	}
+	// A local codebase review reviews one unit of the head: no base, no
+	// deterministic analysis, memory or publication readiness task.
+	if mode == controlplane.ReviewRunLocal && len(handlers) == 5 {
+		expected = []controlplane.TaskKind{controlplane.TaskAcquireSource, controlplane.TaskBuildChange, controlplane.TaskAssembleContext, controlplane.TaskGenerateCandidates, controlplane.TaskVerifyCandidates}
+	}
 	if mode == controlplane.ReviewRunRequired {
 		expected = append(expected, controlplane.TaskPublishResult)
 	}

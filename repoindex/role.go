@@ -27,6 +27,17 @@ func ClassifyPath(filePath string) Role {
 	return pathrole.Classify(filePath)
 }
 
+// ClassifyFile returns the role of a file as the index gives it: the role
+// its path implies, or generated when it carries a generator's marker near
+// its top. A vendored file stays vendored.
+func ClassifyFile(filePath string, content []byte) Role {
+	role := ClassifyPath(filePath)
+	if role != RoleVendored && isGeneratedContent(content) {
+		return RoleGenerated
+	}
+	return role
+}
+
 // generatedMarkerBytes is how far into a file a generator's marker counts.
 const generatedMarkerBytes = 2048
 

@@ -10,6 +10,7 @@ import (
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/controlplane"
 	sourcehandler "github.com/georgejieh/da-yu/handlers/source"
+	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"time"
 )
@@ -33,6 +34,8 @@ type PreparedReviewRequestOptions struct {
 type PreparedReviewRequest struct {
 	options  PreparedReviewRequestOptions
 	identity string
+	// unit is the unit of a codebase review; nil for a change review.
+	unit *targethandler.Unit
 }
 type PreparedReviewRun struct {
 	request PreparedReviewRequest
@@ -81,11 +84,18 @@ func NewPreparedReviewRequest(o PreparedReviewRequestOptions) (PreparedReviewReq
 		identityFields = append(identityFields, "bound-source-v1")
 	}
 	identity := preparedDigest(identityFields)
-	return PreparedReviewRequest{o, identity}, nil
+	return PreparedReviewRequest{options: o, identity: identity}, nil
 }
 func PrepareReviewRun(ctx context.Context, request PreparedReviewRequest) (PreparedReviewRun, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return PreparedReviewRun{}, ErrInvalidPreparedReview
+	}
+	if request.unit != nil {
+		canonical, err := NewPreparedTargetReviewRequest(request.options, *request.unit)
+		if err != nil || canonical.identity != request.identity {
+			return PreparedReviewRun{}, ErrInvalidPreparedReview
+		}
+		return buildPreparedTargetReview(ctx, canonical)
 	}
 	canonical, err := NewPreparedReviewRequest(request.options)
 	if err != nil || canonical.identity != request.identity {

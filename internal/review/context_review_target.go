@@ -275,13 +275,13 @@ func validReviewTargetWire(w *reviewTargetWire) bool {
 		return true
 	}
 	if w.Authority != codebaseAuthority || w.TextTaint != codebaseTextTaint || !validReviewTargetUnitID(w.UnitID) || !validIntentCommitID(w.CommitID) ||
-		w.Package != "" && !validCheckRunText(w.Package, maxCodebaseImportBytes) || len(w.Files) == 0 || len(w.Files) > MaxReviewTargetFiles ||
+		w.Package != "" && !ValidReviewTargetPackage(w.Package) || len(w.Files) == 0 || len(w.Files) > MaxReviewTargetFiles ||
 		len(w.Features) > maxReviewTargetFeatures || len(w.Breaches) > maxReviewTargetBreaches || !validCodebaseCount(w.FeaturesNotListed) || !validCodebaseCount(w.BreachesNotListed) ||
 		reviewTargetFields(w) > maxReviewTargetFields || reviewTargetBytes(w) > maxReviewTargetBytes {
 		return false
 	}
 	if m := w.Module; m != nil {
-		if _, ok := codebaseIndex('m', m.ID); !ok || !validCheckRunText(m.Root, maxCodebasePathBytes) || !validCodebaseCount(m.Level) ||
+		if _, ok := codebaseIndex('m', m.ID); !ok || !ValidReviewTargetPath(m.Root) || !validCodebaseCount(m.Level) ||
 			len(m.Owners) > maxReviewTargetOwners || !validCodebaseCount(m.OwnersNotListed) {
 			return false
 		}
@@ -292,7 +292,7 @@ func validReviewTargetWire(w *reviewTargetWire) bool {
 		}
 	}
 	for i, file := range w.Files {
-		if !validCheckRunText(file.Path, maxCodebasePathBytes) || file.StartLine < 1 || file.EndLine < file.StartLine || file.EndLine > maxCandidateSourceLine ||
+		if !ValidReviewTargetPath(file.Path) || file.StartLine < 1 || file.EndLine < file.StartLine || file.EndLine > maxCandidateSourceLine ||
 			file.Part < 1 || file.Parts < file.Part || file.Parts > maxCodebaseCount {
 			return false
 		}
@@ -313,6 +313,16 @@ func validReviewTargetWire(w *reviewTargetWire) bool {
 		}
 	}
 	return true
+}
+
+// ValidReviewTargetPath reports whether a file path or module root can be
+// named in a review_target object.
+func ValidReviewTargetPath(value string) bool { return validCheckRunText(value, maxCodebasePathBytes) }
+
+// ValidReviewTargetPackage reports whether a package directory can be named
+// in a review_target object.
+func ValidReviewTargetPackage(value string) bool {
+	return validCheckRunText(value, maxCodebaseImportBytes)
 }
 
 // validReviewTargetUnitID checks a host-issued unit ID: u and the unit's
