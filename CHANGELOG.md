@@ -453,6 +453,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- `yu local-git retained-memory-input` no longer refuses a saved review result that carries
+  fields added since its version 6, such as `ignored_findings`, `custom_checks` or `review_config`.
+- A discussion of a review that ran with `--ignore-config` now uses the defaults, as the review did,
+  instead of reading the config file and possibly refusing the turn.
+- A review that runs as an investigation now says that `paths.exclude` is not applied.
 - Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
   longer deletes a file someone put in place of an installed one, even an identical copy, and puts
   back a file it had set aside when it stopped instead of refusing to continue.
