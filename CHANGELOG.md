@@ -356,6 +356,15 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Changed
 
+- The model request contracts gain the shape of a codebase review, a review of existing code as
+  a whole rather than of a change: a `review_target` source stage, a bounded `review_target`
+  object naming the unit under review, and the tasks `target_candidate_generation`,
+  `target_candidate_verification` and `target_finding_discussion` with their own contracts. A
+  finder's candidate located outside the unit is dropped and counted as
+  `outside_target_anchor_omitted`. The generation context moves to version 19 and the verification
+  context to version 20; the requests of a change review are unchanged apart from the version. No
+  command sends a codebase review yet. See
+  [protocol contracts](docs/protocol-contracts.md).
 - The project is renamed to Da Yu. The command is `yu` and the daemon is `wenming`; the Go module
   is `github.com/georgejieh/da-yu`. Settings live in `~/.config/da-yu`, a repository's files in
   `.da-yu/`, and environment variables start with `DA_YU_`. Contract names, the VS Code

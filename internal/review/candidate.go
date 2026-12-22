@@ -244,6 +244,17 @@ type CandidateBatch struct {
 	// config excludes. It is bound into the identity like
 	// repositoryContextOmitted.
 	notReviewedOmitted uint8
+	// outsideTargetOmitted counts proposals of a codebase review dropped at
+	// admission because their source_range named a source other than a
+	// review_target source. It is bound into the identity like
+	// repositoryContextOmitted.
+	outsideTargetOmitted uint8
+}
+
+// OutsideTargetAnchorOmittedCount reports proposals of a codebase review
+// dropped because they were located outside the code it reviews.
+func (b CandidateBatch) OutsideTargetAnchorOmittedCount() int {
+	return int(b.outsideTargetOmitted)
 }
 
 // NotReviewedAnchorOmittedCount reports proposals dropped because they were
@@ -293,7 +304,8 @@ func (b CandidateBatch) Format(state fmt.State, verb rune) {
 
 // Validate verifies all candidate bindings, ordering, uniqueness, and identity.
 func (b CandidateBatch) Validate() error {
-	if !validCandidateDigest(b.responseIdentity) || !validCandidateDigest(b.snapshotIdentity) || len(b.findings)+int(b.repositoryContextOmitted)+int(b.notReviewedOmitted) > maxCandidateFindings || (b.repositoryContextOmitted > 0 || b.notReviewedOmitted > 0) && !b.categorized || b.sided && b.categorized {
+	if !validCandidateDigest(b.responseIdentity) || !validCandidateDigest(b.snapshotIdentity) || len(b.findings)+int(b.repositoryContextOmitted)+int(b.notReviewedOmitted)+int(b.outsideTargetOmitted) > maxCandidateFindings ||
+		(b.repositoryContextOmitted > 0 || b.notReviewedOmitted > 0 || b.outsideTargetOmitted > 0) && !b.categorized || b.outsideTargetOmitted > 0 && (b.repositoryContextOmitted > 0 || b.notReviewedOmitted > 0) || b.sided && b.categorized {
 		return ErrInvalidCandidateBatchIdentity
 	}
 	seen := make(map[string]struct{}, len(b.findings))
@@ -513,8 +525,10 @@ func validCandidateFix(value string) bool {
 // finding is on base lines, with that source's head line, exactly when it is
 // located in a removed_lines source; an evidence binding records base lines
 // exactly when it names a removed_lines source; and every named source is a
-// source of that context. Readback therefore cannot turn base lines into head
-// lines, or the reverse.
+// source of that context. A codebase review's finding is located in a
+// review_target source, and only its batch counts proposals dropped outside
+// the target. Readback therefore cannot turn base lines into head lines, or
+// the reverse.
 func CandidateBatchMatchesContext(contextPayload []byte, batch CandidateBatch) bool {
 	var header struct {
 		Contract      string `json:"contract"`
@@ -531,6 +545,10 @@ func CandidateBatchMatchesContext(contextPayload []byte, batch CandidateBatch) b
 	}
 	wire, err := decodeGenerationContextWire(contextPayload)
 	if err != nil {
+		return false
+	}
+	target := wire.Task == ContextTaskTargetCandidateGeneration.String()
+	if !target && batch.outsideTargetOmitted > 0 || target && (batch.repositoryContextOmitted > 0 || batch.notReviewedOmitted > 0) {
 		return false
 	}
 	stages := make(map[string]string, len(wire.Sources))
@@ -551,7 +569,8 @@ func CandidateBatchMatchesContext(contextPayload []byte, batch CandidateBatch) b
 	}
 	for _, finding := range batch.findings {
 		side, exists := sideOf(finding.sourceReferenceID)
-		if !exists || side != finding.side || finding.headLine != headLines[finding.sourceReferenceID] || stages[finding.sourceReferenceID] == ContextStageRepositoryContext.String() {
+		if !exists || side != finding.side || finding.headLine != headLines[finding.sourceReferenceID] || stages[finding.sourceReferenceID] == ContextStageRepositoryContext.String() ||
+			target && stages[finding.sourceReferenceID] != ContextStageReviewTarget.String() {
 			return false
 		}
 		for _, binding := range finding.evidenceBindings {
@@ -579,7 +598,9 @@ func ParseCandidateBatch(response provider.Response, snapshot ReviewSnapshot, ev
 // instruction lines are a separate changed_hunk source. It drops, and counts
 // apart, each candidate whose source_range names a not_reviewed source, from
 // a file the review config excludes; a candidate that only cites one as
-// evidence is kept. A candidate located
+// evidence is kept. In a codebase review it drops, and counts, each
+// candidate whose source_range names any source other than a review_target
+// source instead; evidence may cite any source. A candidate located
 // in a removed_lines source is a base-side finding: its
 // lines are base lines inside that source, it records the source's head line,
 // and only cited removed_lines evidence can cover it. Base and head lines
@@ -601,16 +622,23 @@ func ParseContextCandidateAnswer(response provider.Response, contextPayload []by
 		return CandidateBatch{}, ChangeSummary{}, ErrInvalidContextPacketRequest
 	}
 	wire, err := decodeGenerationContextWire(contextPayload)
-	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validModelOutputContract(wire.SchemaVersion, wire.Instructions, wire.InstructionsIdentity, wire.OutputSchema, false) {
+	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validGenerationContract(wire) {
 		return CandidateBatch{}, ChangeSummary{}, ErrInvalidContextPacketRequest
 	}
 	if len(wire.Sources) != len(evidenceItems) {
 		return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateEvidenceSet
 	}
-	rules := candidateAnchorRules{dropped: make(map[string]struct{}), notReviewed: make(map[string]struct{}), baseLines: make(map[string]struct{}), baseAnchors: make(map[string]int)}
+	target := wire.Task == ContextTaskTargetCandidateGeneration.String()
+	rules := candidateAnchorRules{dropped: make(map[string]struct{}), notReviewed: make(map[string]struct{}), outside: make(map[string]struct{}), baseLines: make(map[string]struct{}), baseAnchors: make(map[string]int)}
 	for index, source := range wire.Sources {
 		if source.SourceID != evidenceItems[index].ID() {
 			return CandidateBatch{}, ChangeSummary{}, ErrInvalidCandidateEvidenceSet
+		}
+		if target {
+			if source.Stage != ContextStageReviewTarget.String() {
+				rules.outside[source.SourceID] = struct{}{}
+			}
+			continue
 		}
 		if source.NotReviewed {
 			rules.notReviewed[source.SourceID] = struct{}{}
@@ -627,25 +655,25 @@ func ParseContextCandidateAnswer(response provider.Response, contextPayload []by
 	if err != nil {
 		return CandidateBatch{}, ChangeSummary{}, err
 	}
-	if wire.Specialist != nil {
+	if wire.Specialist != nil || target {
 		summary = ChangeSummary{}
 	}
 	return batch, summary, nil
 }
 
 // candidateAnchorRules names, by source ID, the sources a candidate cannot be
-// located in. A candidate located in a dropped or a notReviewed source is
-// dropped and counted, each set on its own count; one located in a refused
-// source refuses the whole batch, for an
-// uncategorized batch that cannot record a drop. A baseLines source carries
+// located in. A candidate located in a dropped, a notReviewed or an outside
+// source is dropped and counted, each set on its own count; one located in a
+// refused source refuses the whole batch, for an uncategorized batch that
+// cannot record a drop. A baseLines source carries
 // base line numbers: it covers only a base-side location, never head lines,
 // because base and head line numbers are different coordinates. A candidate
 // located in a baseAnchors source is a base-side finding with that source's
 // head line. All rules apply to the one strictly parsed document, never to a
 // second, lenient reading of the response.
 type candidateAnchorRules struct {
-	dropped, notReviewed, refused, baseLines map[string]struct{}
-	baseAnchors                              map[string]int
+	dropped, notReviewed, outside, refused, baseLines map[string]struct{}
+	baseAnchors                                       map[string]int
 }
 
 // removedLinesAnchorRules makes a candidate located in a removed_lines source
@@ -708,7 +736,7 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 	}
 	findings := make([]CandidateFinding, 0, len(document.Candidates))
 	seen := make(map[string]struct{}, len(document.Candidates))
-	omitted, notReviewed := uint8(0), uint8(0)
+	omitted, notReviewed, outside := uint8(0), uint8(0), uint8(0)
 	// A categorized batch always records sides. A v1 batch records them only
 	// when one of its candidates is located on removed base lines, so every
 	// other v1 batch keeps its historical bytes.
@@ -734,6 +762,10 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 			notReviewed++
 			continue
 		}
+		if _, beyond := rules.outside[candidate.SourceRange.SourceID]; beyond {
+			outside++
+			continue
+		}
 		finding, err := newCandidateFinding(response.Identity(), snapshot, uint8(len(findings)+1), candidate, allowedEvidence, rules, recordSides)
 		if err != nil {
 			return CandidateBatch{}, ChangeSummary{}, err
@@ -748,7 +780,8 @@ func parseCandidateDocument(response provider.Response, payload []byte, snapshot
 	if len(findings) == 0 {
 		findings = nil
 	}
-	batch := CandidateBatch{responseIdentity: response.Identity(), snapshotIdentity: snapshot.Identity(), findings: findings, categorized: version >= 2, sided: version == 1 && recordSides, repositoryContextOmitted: omitted, notReviewedOmitted: notReviewed}
+	batch := CandidateBatch{responseIdentity: response.Identity(), snapshotIdentity: snapshot.Identity(), findings: findings, categorized: version >= 2, sided: version == 1 && recordSides, repositoryContextOmitted: omitted, notReviewedOmitted: notReviewed,
+		outsideTargetOmitted: outside}
 	batch.identity = deriveCandidateBatchIdentity(batch)
 	if err := batch.Validate(); err != nil {
 		return CandidateBatch{}, ChangeSummary{}, err
@@ -1092,10 +1125,11 @@ func deriveCandidateBatchIdentity(batch CandidateBatch) string {
 		// their identities.
 		RepositoryContextOmitted uint8 `json:"repository_context_anchor_omitted,omitempty"`
 		NotReviewedOmitted       uint8 `json:"not_reviewed_anchor_omitted,omitempty"`
+		OutsideTargetOmitted     uint8 `json:"outside_target_anchor_omitted,omitempty"`
 	}{
 		Contract: "da-yu/candidate-batch", Version: batch.SchemaVersion(),
 		Response: batch.responseIdentity, Snapshot: batch.snapshotIdentity, Findings: findingIdentities,
-		RepositoryContextOmitted: batch.repositoryContextOmitted, NotReviewedOmitted: batch.notReviewedOmitted,
+		RepositoryContextOmitted: batch.repositoryContextOmitted, NotReviewedOmitted: batch.notReviewedOmitted, OutsideTargetOmitted: batch.outsideTargetOmitted,
 	}
 	encoded, _ := json.Marshal(preimage)
 	digest := sha256.Sum256(encoded)
