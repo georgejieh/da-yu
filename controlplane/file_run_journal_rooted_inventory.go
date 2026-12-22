@@ -283,7 +283,7 @@ func (j *FileRunJournal) rootedJournalValid(opened *os.Root) error {
 	if e != nil {
 		return fmt.Errorf("%w: %v", ErrRunJournalPersistence, e)
 	}
-	leaf, e := os.Lstat(j.root)
+	leaf, e := fileauthority.Lstat(j.root)
 	if e != nil {
 		return fmt.Errorf("%w: %v", ErrRunJournalPersistence, e)
 	}
@@ -422,7 +422,11 @@ func readRootedInventory(ctx context.Context, root *os.Root, collectReceipts boo
 		witnesses[name] = rootedLeaf{entry, hash}
 		return events, nil
 	}
-	result, e := walkInventoryPlansWithReceipts(ctx, !collectReceipts, collectReceipts, plans, streams, readPlan, load)
+	factLimit := 0
+	if !collectReceipts {
+		factLimit = maxStartupHistoricalPacketFacts
+	}
+	result, e := walkInventoryPlansWithReceipts(ctx, factLimit, collectReceipts, plans, streams, readPlan, load)
 	if e == nil && result.overflow {
 		e = ErrStartupInventoryLimit
 	}

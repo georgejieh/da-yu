@@ -75,6 +75,7 @@ func TestRunRemoteCommandsUseDaemonContracts(t *testing.T) {
 }
 
 func TestReadRegularBoundedFileRejectsDirectFIFOBeforeOpening(t *testing.T) {
+	skipWithoutFIFO(t)
 	mkfifo, err := exec.LookPath("mkfifo")
 	if err != nil {
 		t.Skip("mkfifo is unavailable")
@@ -115,6 +116,7 @@ func TestReadRegularBoundedFileRejectsReplacementAtOpen(t *testing.T) {
 			mkfifo := ""
 			switch replacement {
 			case "fifo":
+				skipWithoutFIFO(t)
 				var err error
 				mkfifo, err = exec.LookPath("mkfifo")
 				if err != nil {

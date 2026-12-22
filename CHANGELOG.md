@@ -444,6 +444,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
+- When a file sits where a parent of the setup folder should be, `yu init` and the web setup name
+  that file and say it is not a folder. Before, Windows said to make the parent folder writable,
+  and Linux named the setup folder itself.
+- A review with specialists lists the learnings any of its reviewers applied. It listed only the
+  first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
@@ -455,6 +460,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
+  longer deletes a file someone put in place of an installed one, even an identical copy, and puts
+  back a file it had set aside when it stopped instead of refusing to continue.
 - `paths.exclude` can no longer leave out `pdm.lock`, `pylock.toml`, `gradle.lockfile`,
   `buildscript-gradle.lockfile`, `gems.locked`, `gems.rb`, `*.deps.json` or
   `gradle/verification-metadata.xml`. Every file the dependency advisory check reads is a
@@ -508,6 +516,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+- On Windows, a file or folder that is replaced between being checked and being opened is now
+  noticed and refused, as on Linux. This covers the input files `yu` reads, such as a run plan, and
+  the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
+  Before, the check compared the opened object with whatever was at the path by then, so a
+  replacement passed.
 
 ### Security
 

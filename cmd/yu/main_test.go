@@ -10,12 +10,41 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
+func skipWithoutFIFO(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a FIFO")
+	}
+}
+
+func skipWithoutLongFileNames(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs long file names")
+	}
+}
+
+func skipWithoutUpdate(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("yu update is not supported on Windows")
+	}
+}
+
 func TestRunRejectsFIFOInputsWithoutBlocking(t *testing.T) {
+	skipWithoutFIFO(t)
 	mkfifo, err := exec.LookPath("mkfifo")
 	if err != nil {
 		t.Skip("mkfifo is unavailable")

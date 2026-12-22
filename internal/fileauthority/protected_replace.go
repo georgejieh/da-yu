@@ -17,7 +17,7 @@ import (
 // symbolic link, is refused. check, when set, runs just before the rename,
 // and its error stops the replace.
 func ReplaceProtectedFile(ctx context.Context, path string, content []byte, limit int, check func() error) error {
-	if info, err := os.Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || !PrivateFile(path, info)) {
+	if info, err := Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || !PrivateFile(path, info)) {
 		return ErrProtectedWriteRefused
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -63,7 +63,7 @@ func RemoveReplaceLeftovers(path string) error {
 			continue
 		}
 		name := filepath.Join(dir, entry.Name())
-		info, err := os.Lstat(name)
+		info, err := Lstat(name)
 		if err != nil || !info.Mode().IsRegular() || !PrivateFile(name, info) {
 			continue
 		}

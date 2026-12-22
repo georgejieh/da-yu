@@ -290,7 +290,7 @@ func changeLearnings(ctx context.Context, folder string, change func([]learning.
 	if err := fileauthority.MkdirAllPrivate(folder); err != nil {
 		return errors.New("the review state folder cannot be created")
 	}
-	if info, err := os.Lstat(folder); err != nil || !info.IsDir() || !fileauthority.PrivateDirectory(folder, info) {
+	if info, err := fileauthority.Lstat(folder); err != nil || !info.IsDir() || !fileauthority.PrivateDirectory(folder, info) {
 		return errors.New("the review state folder is not a private folder of this account")
 	}
 	lock, err := acquireReviewStateLock(ctx, folder)

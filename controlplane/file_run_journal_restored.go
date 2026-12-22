@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/filelock"
 	"github.com/georgejieh/da-yu/internal/localownerroot"
 )
@@ -53,7 +54,7 @@ func inspectRestoredJournalWith(ctx context.Context, path string, afterLock func
 	if err != nil || path == "" {
 		return nil, ErrInvalidRunJournalRoot
 	}
-	info, err := os.Lstat(absolute)
+	info, err := fileauthority.Lstat(absolute)
 	if err != nil {
 		return nil, ErrInvalidRunJournalRoot
 	}

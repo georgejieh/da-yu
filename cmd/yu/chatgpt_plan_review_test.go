@@ -689,7 +689,7 @@ func TestDoctorOnAChatGPTPlanSetup(t *testing.T) {
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
 	output := &bytes.Buffer{}
 	accounts, account := chatGPTSignedIn(t, output)
@@ -749,7 +749,7 @@ func TestDoctorReadsTheChatGPTSignInWithoutRenewingIt(t *testing.T) {
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
 	output := &bytes.Buffer{}
 	accounts, account := chatGPTSignedIn(t, output)
