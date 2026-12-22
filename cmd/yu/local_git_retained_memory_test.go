@@ -381,9 +381,7 @@ func TestLocalGitRetainedMemoryProtectedLoadBeforeSourceDisposition(t *testing.T
 			case "missing":
 				path = filepath.Join(filepath.Dir(path), "missing-input.json")
 			case "world writable file":
-				if e := os.Chmod(path, 0602); e != nil {
-					t.Fatal(e)
-				}
+				makeFileWritableByOthers(t, path, 0602)
 			case "wrong head":
 				w.Head.Digest = f.base
 				rmReseal(t, &w, true)

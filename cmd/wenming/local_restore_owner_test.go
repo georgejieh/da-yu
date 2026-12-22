@@ -11,6 +11,7 @@ import (
 )
 
 func TestRestoredOwnerChecksSameDirectoriesAndSetup(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, setupPath, plan := snapshotFixture(t)
 	writeSnapshotSetup(t, setupPath, plan)
 	artifactPath := filepath.Join(state, "artifacts")

@@ -70,6 +70,7 @@ func checkPostConstructor(t *testing.T, snap *localSourceOwnerSnapshot, pending 
 }
 
 func TestLocalSourceOwnerPostConstructorAcceptsOnlyExactConstructorDelta(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, shape := range []string{"missing", "empty", "setup-only", "setup-full"} {
 		t.Run(shape, func(t *testing.T) {
 			_, _, snap, pending, journal := postConstructorFixture(t, shape)
@@ -84,6 +85,7 @@ func TestLocalSourceOwnerPostConstructorAcceptsOnlyExactConstructorDelta(t *test
 }
 
 func TestLocalSourceOwnerPostConstructorRefusesMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, change := range []string{"state-inode", "artifact-inode", "unknown", "root-overbound", "owner-final", "owner-temp", "setup-child", "setup-inode", "setup-plan-size", "setup-receipt-size", "state-mode", "artifact-mode", "state-lock-mode", "artifact-lock-mode", "state-lock-symlink", "artifact-lock-symlink", "state-lock-hardlink", "artifact-lock-hardlink", "artifact-extra", "artifact-overbound"} {
 		t.Run(change, func(t *testing.T) {
 			shape := "empty"

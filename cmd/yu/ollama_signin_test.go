@@ -90,7 +90,7 @@ func TestMain(m *testing.M) {
 	// Setup folders, and the repository index a review builds in one, live
 	// under the home folder.
 	home, err := os.MkdirTemp("", "yu-test-home-")
-	if err != nil || os.Setenv("HOME", home) != nil {
+	if err != nil || os.Setenv("HOME", home) != nil || os.Setenv("USERPROFILE", home) != nil {
 		os.Exit(1)
 	}
 	code := m.Run()

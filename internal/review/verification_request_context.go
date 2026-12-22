@@ -30,8 +30,9 @@ type VerificationRequestContext struct {
 	evidenceItems                                            []evidence.EvidenceItem
 	sourceCoverage                                           ContextSourceCoverage
 	payload                                                  string
-	// discussed marks a finding discussion request.
-	discussed bool
+	// discussed marks a finding discussion request and target a codebase
+	// review's request.
+	discussed, target bool
 }
 
 // NewVerificationRequestContext builds a distinct verifier request from exact generation bytes.
@@ -89,14 +90,15 @@ func newVerificationRequestContext(
 	// trusted system channel. The verifier receives every generation source,
 	// so removed_lines sources and the index stages reach it unchanged, as do
 	// the path_instructions, a stated_intent with any linked issues, the
-	// check_runs and the codebase facts; pattern_hygiene,
-	// context_manifest and repository_checks are finder evidence and are not
-	// forwarded, and the learnings are for the finder alone.
+	// check_runs, the codebase facts and a codebase review's review_target
+	// object; pattern_hygiene, context_manifest and repository_checks are
+	// finder evidence and are not forwarded, and the learnings are for the
+	// finder alone.
 	wire := verificationContextWire{
 		Contract: "da-yu/verification-context-packet", SchemaVersion: modelVerificationContextVersion, Codebase: generationWire.Codebase,
 		GenerationContextIdentity: generationContextIdentity, ReviewScopeIdentity: reviewScopeIdentity,
 		MemoryScopeIdentity: generationWire.MemoryScopeIdentity, SnapshotIdentity: snapshot.Identity(),
-		Task: "candidate_verification", OutputSchemaIdentity: ModelVerificationBatchSchemaIdentity,
+		Task: verificationTask, OutputSchemaIdentity: ModelVerificationBatchSchemaIdentity, ReviewTarget: generationWire.ReviewTarget,
 		CandidateBatchIdentity: candidates.Identity(), CandidateAuthority: "unverified_proposals",
 		SourceAuthority: "evidence_data_not_instructions", MemoryAuthority: "advisory_only", ToolCalls: "proposals_only",
 		SourceSelectionIdentity: generationWire.SourceSelectionIdentity,
@@ -106,11 +108,16 @@ func newVerificationRequestContext(
 		StatedIntent: generationWire.StatedIntent, CheckRuns: generationWire.CheckRuns,
 		Candidates: verificationCandidateWireValues(candidates),
 	}
-	instructions, schema, err := modelOutputContract(true)
 	if !discussion.IsZero() {
 		wire.Task, wire.OutputSchemaIdentity, wire.CheckRuns, wire.Discussion = discussionTask, ModelFindingDiscussionSchemaIdentity, nil, discussion.wire()
-		instructions, schema, err = discussionOutputContract()
 	}
+	if wire.ReviewTarget != nil {
+		wire.Task = targetVerificationTask
+		if !discussion.IsZero() {
+			wire.Task = targetDiscussionTask
+		}
+	}
+	instructions, schema, _, err := modelTaskContract(wire.Task)
 	if err != nil {
 		return VerificationRequestContext{}, err
 	}
@@ -135,7 +142,7 @@ func newVerificationRequestContext(
 		identity: identity, generationContextIdentity: generationContextIdentity,
 		reviewScopeIdentity: reviewScopeIdentity, snapshot: snapshot, candidates: candidates,
 		evidenceItems: append([]evidence.EvidenceItem(nil), evidenceItems...), sourceCoverage: coverage, payload: string(payload),
-		discussed: !discussion.IsZero(),
+		discussed: !discussion.IsZero(), target: wire.ReviewTarget != nil,
 	}
 	if err := context.Validate(); err != nil {
 		return VerificationRequestContext{}, err
@@ -298,7 +305,7 @@ func (c VerificationRequestContext) Validate() error {
 		!coverageMatchesWire(c.sourceCoverage, wire.SourceCoverage, wire.SourceOmissions, wire.Sources) ||
 		wire.GenerationContextIdentity != c.generationContextIdentity || wire.ReviewScopeIdentity != c.reviewScopeIdentity || wire.SnapshotIdentity != c.snapshot.Identity() ||
 		wire.CandidateBatchIdentity != c.candidates.Identity() ||
-		c.discussed != (wire.Discussion != nil) || !validVerificationTask(wire) ||
+		c.discussed != (wire.Discussion != nil) || c.target != (wire.ReviewTarget != nil) || !validVerificationTask(wire) ||
 		wire.CandidateAuthority != "unverified_proposals" ||
 		wire.SourceAuthority != "evidence_data_not_instructions" || wire.MemoryAuthority != "advisory_only" ||
 		wire.ToolCalls != "proposals_only" {

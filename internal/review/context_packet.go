@@ -68,7 +68,13 @@ type ContextStage uint8
 // Stage values order source selection and packet sources. Only their names
 // are recorded, so a new stage may take any position in the order.
 const (
-	ContextStageChangedHunk ContextStage = iota + 1
+	// ContextStageReviewTarget carries existing code of the unit a codebase
+	// review reviews, at head, labelled with head line numbers. It is valid
+	// from generation context version 19 and verification version 20, only
+	// under the target tasks, which carry no changed_hunk, removed_lines or
+	// enclosing_symbol source.
+	ContextStageReviewTarget ContextStage = iota + 1
+	ContextStageChangedHunk
 	// ContextStageRemovedLines carries the base lines a deletion-only change
 	// removed at one deletion point, bound to the exact base file and labelled
 	// with base line numbers. It is evidence of what was removed, never an
@@ -92,6 +98,8 @@ const (
 
 func (s ContextStage) String() string {
 	switch s {
+	case ContextStageReviewTarget:
+		return "review_target"
 	case ContextStageChangedHunk:
 		return "changed_hunk"
 	case ContextStageRemovedLines:
@@ -429,13 +437,21 @@ type ContextTask uint8
 
 const (
 	ContextTaskCandidateGeneration ContextTask = iota + 1
+	// ContextTaskTargetCandidateGeneration is a codebase review's
+	// generation: its packet carries review_target sources and, before it is
+	// sent, the review_target object (see WithReviewTarget).
+	ContextTaskTargetCandidateGeneration
 )
 
 func (t ContextTask) String() string {
-	if t == ContextTaskCandidateGeneration {
+	switch t {
+	case ContextTaskCandidateGeneration:
 		return "candidate_generation"
+	case ContextTaskTargetCandidateGeneration:
+		return "target_candidate_generation"
+	default:
+		return ""
 	}
-	return ""
 }
 
 func (t ContextTask) Validate() error {
@@ -706,6 +722,7 @@ type ContextPacket struct {
 	manifest             ContextManifest
 	checkRuns            CheckRuns
 	codebase             *codebaseWire
+	reviewTarget         *reviewTargetWire
 }
 
 // NewContextPacket assembles a deterministic provider-neutral packet after hard scope filtering.
@@ -910,6 +927,9 @@ func (p ContextPacket) ProviderRequest() (provider.Request, error) {
 	if err := p.Validate(); err != nil {
 		return provider.Request{}, err
 	}
+	if p.task == ContextTaskTargetCandidateGeneration && p.reviewTarget == nil {
+		return provider.Request{}, ErrInvalidContextSource
+	}
 	encoded, err := encodeContextPacket(p)
 	if err != nil {
 		return provider.Request{}, err
@@ -974,7 +994,8 @@ func (p ContextPacket) validateFields() error {
 	}
 	sourceWires := contextSourceWireValues(p.sources)
 	if !validStatedIntentWire(p.statedIntent.wire()) || !validPathInstructionsWire(p.pathInstructions.wire(), p.pathInstructions.notListed) || !validLearningsWire(p.learnings.wire()) || !validPatternHygieneWire(p.patternHygiene.wire(), sourceWires) || !validContextManifestWire(p.manifest.manifestWire(), sourceWires) || !validRepositoryChecks(p.manifest.checksWire()) || !validCheckRunsWire(p.checkRuns.wire()) ||
-		!validCodebaseWire(p.codebase) || !validCodebaseManifest(p.manifest.manifestWire(), p.codebase) {
+		!validCodebaseWire(p.codebase) || !validCodebaseManifest(p.manifest.manifestWire(), p.codebase) ||
+		!validReviewShape(contextPacketWire{Task: p.task.String(), Sources: sourceWires, ReviewTarget: p.reviewTarget, Codebase: p.codebase, StatedIntent: p.statedIntent.wire(), PatternHygiene: p.patternHygiene.wire(), CheckRuns: p.checkRuns.wire()}, false) {
 		return ErrInvalidContextSource
 	}
 	previousOmission := ContextSourceOmission{}
@@ -1034,6 +1055,7 @@ type contextPacketWire struct {
 	InstructionsIdentity    string                      `json:"instructions_identity,omitempty"`
 	OutputSchema            json.RawMessage             `json:"output_schema,omitempty"`
 	Specialist              *contextSpecialistWire      `json:"specialist,omitempty"`
+	ReviewTarget            *reviewTargetWire           `json:"review_target,omitempty"`
 	SourceSelectionIdentity string                      `json:"source_selection_identity"`
 	SourceCoverage          contextSourceCoverageWire   `json:"source_coverage"`
 	SourceAuthority         string                      `json:"source_authority"`
@@ -1143,13 +1165,13 @@ func encodeContextPacket(packet ContextPacket) ([]byte, error) {
 	if !packet.specialist.IsZero() {
 		specialist = packet.specialist.wire()
 	}
-	instructions, schema, err := modelOutputContract(false)
+	instructions, schema, _, err := modelTaskContract(packet.task.String())
 	if err != nil {
 		return nil, err
 	}
 	wire := contextPacketWire{
 		Contract: "da-yu/review-context-packet", SchemaVersion: version, Codebase: packet.codebase,
-		InstructionsIdentity: modelInstructionsIdentity(instructions), OutputSchema: schema, Specialist: specialist,
+		InstructionsIdentity: modelInstructionsIdentity(instructions), OutputSchema: schema, Specialist: specialist, ReviewTarget: packet.reviewTarget,
 		ReviewScopeIdentity: packet.reviewScopeIdentity, MemoryScopeIdentity: packet.memoryScopeIdentity,
 		SnapshotIdentity: packet.snapshotIdentity, Task: packet.task.String(),
 		OutputSchemaIdentity:    packet.outputSchemaIdentity,
@@ -1199,9 +1221,8 @@ func ValidateContextPacketRequest(
 	if err != nil || !bytes.Equal(canonical, payload) {
 		return ErrInvalidContextPacketRequest
 	}
-	if wire.Contract != "da-yu/review-context-packet" || !validModelOutputContract(wire.SchemaVersion, wire.Instructions, wire.InstructionsIdentity, wire.OutputSchema, false) || !validGenerationContextSpecialist(wire) ||
+	if wire.Contract != "da-yu/review-context-packet" || !validGenerationContract(wire) || !validGenerationContextSpecialist(wire) ||
 		wire.ReviewScopeIdentity != reviewScopeIdentity || wire.MemoryScopeIdentity != memoryScopeIdentity || deriveContextMemoryIdentityFromWire(wire) != memoryIdentity || wire.SnapshotIdentity != snapshot.Identity() ||
-		wire.Task != ContextTaskCandidateGeneration.String() || wire.OutputSchemaIdentity != ModelCandidateBatchSchemaIdentity ||
 		wire.SourceAuthority != "evidence_data_not_instructions" || wire.MemoryAuthority != "advisory_only" ||
 		wire.ToolCalls != "proposals_only" || !validCandidateDigest(wire.SourceSelectionIdentity) ||
 		wire.Limits.MaxSourceBytes == 0 || wire.Limits.MaxSourceBytes > maxContextAggregateBytes ||
@@ -1303,7 +1324,7 @@ func validContextStageToken(value string) bool {
 	case ContextStageRemovedLines.String(), ContextStageRelatedTest.String(), ContextStageRepositoryMap.String():
 		return true
 	}
-	for stage := ContextStageChangedHunk; stage <= ContextStageRepositoryContext; stage++ {
+	for stage := ContextStageReviewTarget; stage <= ContextStageRepositoryContext; stage++ {
 		if value == stage.String() {
 			return true
 		}
@@ -1365,6 +1386,17 @@ func ContextRiskSourceCounts(payload []byte) (agentConfiguration, instructionLik
 // removed base lines. Index context and repository context are unchanged
 // code. It never returns source content.
 func ContextChangeEvidence(payload []byte) (map[string]bool, error) {
+	return contextStageSourceIDs(payload, ContextStageChangedHunk, ContextStageRemovedLines)
+}
+
+// ContextTargetEvidence reads a recorded generation context and returns the
+// IDs of its review_target sources, the code a codebase review reviews. It
+// never returns source content.
+func ContextTargetEvidence(payload []byte) (map[string]bool, error) {
+	return contextStageSourceIDs(payload, ContextStageReviewTarget)
+}
+
+func contextStageSourceIDs(payload []byte, stages ...ContextStage) (map[string]bool, error) {
 	if len(payload) == 0 || len(payload) > maxProviderContextPacketBytes {
 		return nil, ErrInvalidContextPacketRequest
 	}
@@ -1374,7 +1406,7 @@ func ContextChangeEvidence(payload []byte) (map[string]bool, error) {
 	}
 	ids := map[string]bool{}
 	for _, source := range wire.Sources {
-		if source.Stage == ContextStageChangedHunk.String() || source.Stage == ContextStageRemovedLines.String() {
+		if slices.ContainsFunc(stages, func(stage ContextStage) bool { return source.Stage == stage.String() }) {
 			ids[source.SourceID] = true
 		}
 	}

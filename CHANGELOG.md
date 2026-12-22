@@ -356,6 +356,15 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Changed
 
+- The model request contracts gain the shape of a codebase review, a review of existing code as
+  a whole rather than of a change: a `review_target` source stage, a bounded `review_target`
+  object naming the unit under review, and the tasks `target_candidate_generation`,
+  `target_candidate_verification` and `target_finding_discussion` with their own contracts. A
+  finder's candidate located outside the unit is dropped and counted as
+  `outside_target_anchor_omitted`. The generation context moves to version 19 and the verification
+  context to version 20; the requests of a change review are unchanged apart from the version. No
+  command sends a codebase review yet. See
+  [protocol contracts](docs/protocol-contracts.md).
 - The project is renamed to Da Yu. The command is `yu` and the daemon is `wenming`; the Go module
   is `github.com/georgejieh/da-yu`. Settings live in `~/.config/da-yu`, a repository's files in
   `.da-yu/`, and environment variables start with `DA_YU_`. Contract names, the VS Code
@@ -428,12 +437,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
-- A review no longer ends as `incomplete`, with one source counted as omitted, only because a
-  changed file is not Go (it has no semantic analysis), or because the change deletes lines or
-  removes a file. A file whose changed text was sent counts as covered, so such a review becomes
-  the branch's last review and `yu review --since-last` continues from it, and under
-  `--exit-code-policy strict` it exits `0` when nothing is found. Text that was not sent still
-  counts as omitted.
+- When a file sits where a parent of the setup folder should be, `yu init` and the web setup name
+  that file and say it is not a folder. Before, Windows said to make the parent folder writable,
+  and Linux named the setup folder itself.
 - A review with specialists lists the learnings any of its reviewers applied. It listed only the
   first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
@@ -447,6 +453,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
+  longer deletes a file someone put in place of an installed one, even an identical copy, and puts
+  back a file it had set aside when it stopped instead of refusing to continue.
 - `paths.exclude` can no longer leave out `pdm.lock`, `pylock.toml`, `gradle.lockfile`,
   `buildscript-gradle.lockfile`, `gems.locked`, `gems.rb`, `*.deps.json` or
   `gradle/verification-metadata.xml`. Every file the dependency advisory check reads is a
@@ -461,6 +470,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   which then went to the following question.
 - The command that `yu doctor` gives to set a spending limit names the provider with
   `--provider` when the key's variable does not have a provider's usual name.
+- A review no longer ends as `incomplete`, with one source counted as omitted, only because a
+  changed file is not Go (it has no semantic analysis), or because the change deletes lines or
+  removes a file. A file whose changed text was sent counts as covered, so such a review becomes
+  the branch's last review and `yu review --since-last` continues from it, and under
+  `--exit-code-policy strict` it exits `0` when nothing is found. Text that was not sent still
+  counts as omitted.
 - `yu init` also looks for a llama.cpp server on port 9931, the server's current default, as
   well as on 8080.
 - After "Change a setting", then "Provider and models", `yu init` no longer says in advance

@@ -849,6 +849,7 @@ func TestSinceLastNeedsABranch(t *testing.T) {
 // The record of a branch is kept under its full name: two branches whose
 // shown names are the same never share it.
 func TestReviewSinceTheLastReviewKeysTheBranchByItsFullName(t *testing.T) {
+	skipWithoutLongFileNames(t)
 	f := sinceLastCheckout(t)
 	f.transport.otherFiles = true
 	long := strings.Repeat("x", maxBranchCharacters+5)

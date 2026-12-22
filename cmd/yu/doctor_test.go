@@ -112,7 +112,7 @@ func TestDoctorPassesAHealthySetupAndChangesNothing(t *testing.T) {
 	if strings.Contains(out, "\x1b") {
 		t.Fatalf("control characters without a terminal:\n%q", out)
 	}
-	assertInOrder(t, out,
+	assertInOrder(t, filepath.ToSlash(out),
 		"Da Yu · doctor",
 		"Install", "✓ Version development build", "✓ Scanner found, and it matches the SHA-256", "✓ Platform linux/amd64, supported",
 		"Repository", "(on branch review)", "✓ Branch default branch main", "✓ History complete", "✓ Changes clean",
@@ -155,7 +155,7 @@ func TestDoctorNamesTheFixForAMissingKey(t *testing.T) {
 
 func TestDoctorOutsideARepositoryRunsTheRest(t *testing.T) {
 	keyStoreForTest(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	useDoctorSandbox(t, nil)
 	usePlatform(t, "linux/amd64")
 	code, out, _ := runDoctorIn(t, t.TempDir())
@@ -286,6 +286,7 @@ func TestDoctorRowsForEachState(t *testing.T) {
 		}
 	})
 	t.Run("update", func(t *testing.T) {
+		skipWithoutUpdate(t)
 		useUpdateFakes(t, "0.1.0")
 		if row := doctorUpdate(ctx); row.State != healthOptional || row.Value != "not checked yet" || row.Next[0] != "yu update --check" {
 			t.Fatalf("no cache: %+v", row)
