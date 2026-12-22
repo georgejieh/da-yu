@@ -429,10 +429,7 @@ func TestSetupBootstrapRemoteDirectPolicyApprovedReview(t *testing.T) {
 				t.Fatalf("missing credential did not stay pending: %+v", initial)
 			}
 			for _, name := range []string{"routes.json", "policy.json", "bootstrap.json"} {
-				info, err := os.Stat(filepath.Join(dir, name))
-				if err != nil || info.Mode().Perm() != 0600 {
-					t.Fatal("remote bootstrap did not protect", name, err)
-				}
+				requirePrivateFile(t, filepath.Join(dir, name))
 			}
 			// Re-running init with identical declarations is idempotent. An
 			// OpenRouter init records when it read the API, so a repeat in a

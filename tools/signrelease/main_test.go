@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,13 @@ import (
 
 // Every key here is generated for the test, written to its temporary folder
 // and thrown away with it.
+
+func skipWithoutPosixModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs POSIX file modes")
+	}
+}
 
 func writeKey(t *testing.T, dir string, key any, mode os.FileMode) string {
 	t.Helper()
@@ -58,6 +66,7 @@ func runTool(args ...string) (int, string, string) {
 }
 
 func TestSignWritesAVerifyingSignature(t *testing.T) {
+	skipWithoutPosixModes(t)
 	dir := t.TempDir()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -124,6 +133,7 @@ func mustPublicKey(t *testing.T, keyPath string) string {
 }
 
 func TestSignRefusals(t *testing.T) {
+	skipWithoutPosixModes(t)
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

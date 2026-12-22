@@ -23,9 +23,7 @@ func TestSetupBootstrapDirectReviewScopeAcceptsPackedCheckout(t *testing.T) {
 	checkout := args[slices.Index(args, "--checkout")+1]
 	objects := filepath.Join(checkout, ".git", "objects")
 	checkoutGit(t, checkout, "gc", "--quiet", "--prune=now")
-	if err := os.Chmod(objects, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	exposeDirectoryToOthers(t, objects)
 	if _, err := os.Lstat(filepath.Join(objects, f.head[:2], f.head[2:])); !os.IsNotExist(err) {
 		t.Fatal("the fixture head commit is still loose")
 	}
@@ -68,9 +66,7 @@ func TestSetupBootstrapDirectReviewScopeAcceptsPackedCheckout(t *testing.T) {
 	if code := runSetupBootstrap([]string{"check", "--directory", dir, "--approved-by", "owner", "--backup-directory", t.TempDir()}, &out, &errOut); code != 2 {
 		t.Fatalf("daemon backup in direct-review scope: code=%d", code)
 	}
-	if info, err := os.Stat(objects); err != nil || info.Mode().Perm() != 0o755 {
-		t.Fatal("bootstrap changed source permissions", err)
-	}
+	requireMode0755OnUnix(t, objects)
 
 	reviewArgs := replaceLocalGitChangeValue(append([]string(nil), ready.EphemeralReviewCommand[3:]...), "--format", "json")
 	out.Reset()

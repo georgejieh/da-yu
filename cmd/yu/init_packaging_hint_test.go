@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,9 @@ import (
 // prints between its introduction and its closing line.
 func initHintedCommands(t *testing.T) []string {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the packaged install is for Linux")
+	}
 	var out bytes.Buffer
 	(&initWizard{out: &out}).explainScannerBlock("development")
 	text := out.String()

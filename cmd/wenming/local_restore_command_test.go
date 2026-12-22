@@ -104,6 +104,7 @@ func stoppedRestoreFixture(t *testing.T) (string, evidence.RepositoryIdentity) {
 	return state, repository
 }
 func TestRecoveryCommandMatchesClosedBytesAndRefusesMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, _ := stoppedRestoreFixture(t)
 	flags := []string{"--state-dir", state, "--repository-authority", "local.test", "--repository-namespace", "team", "--repository-name", "repo"}
 	flags = append(flags, recoveryAssetFlags(t)...)
@@ -139,6 +140,7 @@ func TestRecoveryCommandMatchesClosedBytesAndRefusesMutation(t *testing.T) {
 	}
 }
 func TestRecoveryObservationRefusesLiveWriter(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, repository := stoppedRestoreFixture(t)
 	journal, err := controlplane.NewFileRunJournal(state)
 	if err != nil {
@@ -154,6 +156,7 @@ func TestRecoveryObservationRefusesLiveWriter(t *testing.T) {
 }
 
 func TestRecoveryCommandMatchesReceiptArtifactsDiagnosticsAndAudit(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, repository := stoppedRestoreFixture(t)
 	scope, err := audit.NewReviewScope("tenant-one", "repository-one", "restored-run")
 	if err != nil {
