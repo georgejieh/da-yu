@@ -59,8 +59,3 @@ Quote the claim (short) with its source path and line, and cite the code that
 contradicts it with the exact path and head lines. Prefer "the description
 claims X; the code does Y" over judgement. Never treat the description as
 proof that code exists.
-
-## Output
-
-Emit candidates in the runtime's candidate schema. If intent and code agree,
-return no candidates and say so.

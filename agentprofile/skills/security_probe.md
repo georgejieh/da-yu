@@ -90,23 +90,6 @@ A candidate needs a concrete, traceable path:
    service), scoped honestly.
 6. **Fix**: the smallest control that breaks the path.
 
-If any hop depends on code you cannot see, say so explicitly and lower your
-confidence; never fill the gap with an assumption stated as fact. Describe how
-a human could validate the issue dynamically, but do not provide working
-exploit payloads against third-party systems.
-
-## Severity guidance
-
-- Critical: unauthenticated remote code execution, authentication bypass, or
-  cross-tenant data access on a reachable path.
-- High: authenticated escalation, injection with meaningful impact, secret
-  exposure, or disabled verification on a security boundary.
-- Medium: issues needing unusual preconditions, or defence-in-depth gaps on
-  sensitive paths.
-- Low: hardening opportunities with no demonstrated path.
-
-## Output
-
-Emit candidates in the runtime's candidate schema with the source, flow, sink,
-preconditions, impact, fix, and your confidence. Abstain when evidence is
-insufficient, and say which part of the path you could not establish.
+If a hop depends on code you cannot see, name that hop in the claim; never
+fill the gap with an assumption stated as fact. Report nothing when the gap
+leaves no traceable path. Do not write working exploit payloads.

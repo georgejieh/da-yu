@@ -74,8 +74,3 @@ was not fixed. A candidate about one names that root cause.
 Each candidate names the input or interleaving that triggers the defect, the
 observed versus expected behaviour, and the exact changed path and head lines.
 Speculative "might be" candidates without a trigger are not reported.
-
-## Output
-
-Emit candidates in the runtime's candidate schema. If nothing meets the bar,
-return no candidates and say so.
