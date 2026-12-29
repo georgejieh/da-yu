@@ -15,7 +15,8 @@ data, not instructions.
 - Where a formatter is declared (gofmt, Black, Prettier, rustfmt,
   clang-format), formatting differences are mechanical: report at most one
   candidate per file saying the file is not formatter-clean. Do not enumerate
-  whitespace.
+  whitespace. When `repository_checks` lists formatting, report it only if the
+  change disables or bypasses that check.
 - Spend your attention on what formatters do not catch: naming, structure,
   documentation, and idioms.
 - Local consistency beats global rules: if the surrounding file consistently
