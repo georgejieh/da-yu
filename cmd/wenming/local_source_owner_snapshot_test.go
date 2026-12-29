@@ -179,6 +179,7 @@ func assertSnapshotNoWrite(t *testing.T, base string, inspect func()) {
 }
 
 func TestLocalSourceOwnerSnapshotFirstUse(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, shape := range []string{"missing", "nested-missing", "empty", "nested-empty", "setup-deterministic", "setup-full", "alias", "relative-alias"} {
 		t.Run(shape, func(t *testing.T) {
 			state, path, plan := snapshotFixture(t)
@@ -414,6 +415,7 @@ func TestLocalSourceOwnerSnapshotRefusesUncertainState(t *testing.T) {
 
 // These direct checks are deterministic mutations after observation, not a race test.
 func TestLocalSourceOwnerSnapshotRecheckRootMode(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, path, plan := snapshotFixture(t)
 	writeSnapshotSetup(t, path, plan)
 	snap, err := inspectLocalSourceOwnerSnapshot(context.Background(), state, path, &plan)
@@ -430,6 +432,7 @@ func TestLocalSourceOwnerSnapshotRecheckRootMode(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSnapshotReceiptStaging(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, path, plan := snapshotFixture(t)
 	writeSnapshotSetup(t, path, plan)
 	next, _ := writeSnapshotReceipt(t, path, plan)
@@ -472,6 +475,7 @@ func TestLocalSourceOwnerSnapshotRecheckMissing(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSnapshotRecheckChanges(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, change := range []string{"empty", "missing", "nil-roots", "nil-receipts", "root-identity", "replacement", "removal", "insertion", "root-mode", "same-size-bytes"} {
 		t.Run(change, func(t *testing.T) {
 			state, path, plan := snapshotFixture(t)
@@ -576,6 +580,7 @@ func TestLocalSourceOwnerSnapshotRecheckChanges(t *testing.T) {
 // Test the size guard directly: an oversized plan is also invalid to the
 // public setup decoder, so a daemon-level refusal alone would be a weak oracle.
 func TestLocalSourceOwnerSnapshotFileSizeGuard(t *testing.T) {
+	skipWithoutLocalReview(t)
 	base := t.TempDir()
 	root, err := os.OpenRoot(base)
 	if err != nil {

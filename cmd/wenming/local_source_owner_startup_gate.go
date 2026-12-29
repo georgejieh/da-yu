@@ -602,7 +602,7 @@ func captureLocalNoGitMissingBoundary(ctx context.Context, statePath string) (re
 		if parent == path {
 			return nil, errLocalNoGitPreflight
 		}
-		before, statErr := os.Lstat(parent)
+		before, statErr := fileauthority.Lstat(parent)
 		if errors.Is(statErr, os.ErrNotExist) {
 			path = parent
 			continue
@@ -626,12 +626,12 @@ func captureLocalNoGitMissingBoundary(ctx context.Context, statePath string) (re
 			}
 		}()
 		opened, openedErr := root.Stat(".")
-		after, afterErr := os.Lstat(parent)
+		after, afterErr := fileauthority.Lstat(parent)
 		if openedErr != nil || afterErr != nil || !os.SameFile(before, opened) || !os.SameFile(opened, after) || pin.Recheck() != nil {
 			return nil, errLocalNoGitPreflight
 		}
 		boundary.parentInfo, err = root.Stat(".")
-		named, namedErr := os.Lstat(parent)
+		named, namedErr := fileauthority.Lstat(parent)
 		if err != nil || namedErr != nil || !fileauthority.UnwritableDirectory(parent, boundary.parentInfo) || !os.SameFile(boundary.parentInfo, named) {
 			return nil, errLocalNoGitPreflight
 		}
@@ -671,7 +671,7 @@ func (b *localNoGitMissingBoundary) recheckParent(ctx context.Context) error {
 		return errLocalNoGitPreflight
 	}
 	opened, err := b.parentRoot.Stat(".")
-	named, namedErr := os.Lstat(b.parentPath)
+	named, namedErr := fileauthority.Lstat(b.parentPath)
 	if err != nil || namedErr != nil || !os.SameFile(opened, b.parentInfo) || !os.SameFile(named, b.parentInfo) || opened.Mode() != b.parentInfo.Mode() {
 		return errLocalNoGitPreflight
 	}
@@ -705,7 +705,7 @@ func (b *localNoGitMissingBoundary) RecheckConstructed(ctx context.Context, stat
 	var final os.FileInfo
 	for index, name := range b.suffix {
 		path = filepath.Join(path, name)
-		named, namedErr := os.Lstat(path)
+		named, namedErr := fileauthority.Lstat(path)
 		rooted, rootedErr := parent.Lstat(name)
 		if namedErr != nil || rootedErr != nil || !ownerPrivateDirectory(path, named) || !os.SameFile(named, rooted) {
 			return errLocalNoGitPreflight

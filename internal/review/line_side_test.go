@@ -15,7 +15,7 @@ import (
 func removedGuardCandidates(t *testing.T, cited string) (ContextPacket, ReviewSnapshot, []byte, ContextSource, ContextSource, CandidateBatch) {
 	t.Helper()
 	packet, snapshot, payload, window, removed := removedGuardPacket(t, removedGuardText)
-	document := `{"schema_version":2,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + window.ReferenceID() + `","start_line":3,"end_line":4},"evidence_ids":` + strings.NewReplacer("WINDOW", window.ReferenceID(), "REMOVED", removed.ReferenceID()).Replace(cited) + `}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Missing zero guard","claim":"Div no longer checks b before dividing.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + window.ReferenceID() + `","start_line":3,"end_line":4},"evidence_ids":` + strings.NewReplacer("WINDOW", window.ReferenceID(), "REMOVED", removed.ReferenceID()).Replace(cited) + `}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), payload, snapshot, packet.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)

@@ -221,7 +221,7 @@ func ignoreFinding(ctx context.Context, folder, key, reason string, stderr io.Wr
 // changeTrackedFindings changes the tracked findings in folder under the
 // store's lock and keeps them. A missing store has no finding to change.
 func changeTrackedFindings(ctx context.Context, folder string, change func([]findingtrack.Tracked) error) error {
-	info, err := os.Lstat(folder)
+	info, err := fileauthority.Lstat(folder)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return reviewapp.ErrUnknownFinding

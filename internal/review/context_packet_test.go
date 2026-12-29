@@ -202,7 +202,7 @@ func TestContextPacketRejectsScopeAndBudgetMismatch(t *testing.T) {
 
 func TestModelCandidateSchemaIdentityMatchesCanonicalPublicSchema(t *testing.T) {
 	for path, want := range map[string]string{
-		"../../schemas/review/model-candidate-batch-v2.schema.json": ModelCandidateBatchSchemaIdentity,
+		"../../schemas/review/model-candidate-batch-v3.schema.json": ModelCandidateBatchSchemaIdentity,
 	} {
 		encoded, err := os.ReadFile(path)
 		if err != nil {

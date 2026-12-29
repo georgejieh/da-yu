@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -303,7 +302,7 @@ func runRemoteSetupBootstrap(ctx context.Context, args []string, stdout, stderr 
 	if err != nil {
 		return writeRemoteBootstrapRefusal(stdout, stderr, "invalid --directory")
 	}
-	info, err := os.Lstat(directoryAbs)
+	info, err := fileauthority.Lstat(directoryAbs)
 	if err != nil || !fileauthority.PrivateDirectory(directoryAbs, info) || fileauthority.CheckDirectory(directoryAbs) != nil {
 		return writeRemoteBootstrapRefusal(stdout, stderr, "--directory must be an existing private (0700) directory owned by this account")
 	}

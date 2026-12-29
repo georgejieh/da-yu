@@ -24,7 +24,7 @@ func chatGPTInitSetup(t *testing.T, signOut bool) (string, string, string, *fake
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
 	accounts, account := chatGPTSignedIn(t, &bytes.Buffer{})
 	setup := runInitScriptAsIs(t, checkout, []string{"--no-input", "--provider", chatGPTPlanProvider, "--chatgpt-account", chatGPTAccountTag(account), "--generation-model", chatGPTFixtureFinder, "--verification-model", chatGPTFixtureChecker, "--context-tokens", "128000", "--output-tokens", "8192", "--declare-remote-route", "--declare-chatgpt-plan", "--specialists", "none"})

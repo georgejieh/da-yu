@@ -47,7 +47,7 @@ func (r *structuredTransport) RoundTrip(request *http.Request) (*http.Response, 
 	r.calls++
 	r.authorization = request.Header.Get("Authorization")
 	r.body, _ = io.ReadAll(request.Body)
-	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"local","object":"chat.completion","model":"1","choices":[{"index":0,"message":{"role":"assistant","content":"{\"schema_version\":2,\"candidates\":[]}"},"finish_reason":"stop"}]}`))}, nil
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"local","object":"chat.completion","model":"1","choices":[{"index":0,"message":{"role":"assistant","content":"{\"schema_version\":3,\"candidates\":[]}"},"finish_reason":"stop"}]}`))}, nil
 }
 
 func TestLocalStructuredOutputFactoriesBindOption(t *testing.T) {

@@ -60,10 +60,11 @@
       }
     },
     "output_schema_identity": {
-      "description": "Candidate batch schema requested by the bound context: model-candidate-batch-v1 for recorded contexts before version 7, v2 from version 7.",
+      "description": "Candidate batch schema requested by the bound context: model-candidate-batch-v1 for recorded contexts before version 7, v2 from version 7, v3 from version 18.",
       "enum": [
         "b79f43bd52cb67e18896dd053ab85c21efd11c4ba5a97234f3f4ce867109dc0e",
-        "8939283915c552ae494fe0e54968637299233e422b18e2490fbd68ffee41a020"
+        "8939283915c552ae494fe0e54968637299233e422b18e2490fbd68ffee41a020",
+        "92de3ef3ededaac3a0a3f84d61995b4d13e3cde44ab5c6765967ef08c0367ddd"
       ]
     },
     "snapshot_workspace": {

@@ -49,6 +49,7 @@ func localFullMultiFileRevision(t *testing.T, objects string, contents map[strin
 }
 
 func TestDaemonFullLocalReviewCountsOversizeSourceOmission(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, _, policy, inventory := localFullDaemonFixture(t)
 	objects := args[1]
 	for index := range args {

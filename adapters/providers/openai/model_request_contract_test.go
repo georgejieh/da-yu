@@ -248,7 +248,7 @@ func TestResponsesWireCarriesExactReadableReviewContracts(t *testing.T) {
 		request              provider.Request
 		schemaPath, identity string
 	}{
-		{"candidate", generationRequest, "../../../schemas/review/model-candidate-batch-v2.schema.json", review.ModelCandidateBatchSchemaIdentity},
+		{"candidate", generationRequest, "../../../schemas/review/model-candidate-batch-v3.schema.json", review.ModelCandidateBatchSchemaIdentity},
 		{"verifier", verificationRequest, "../../../schemas/review/model-verification-batch-v3.schema.json", review.ModelVerificationBatchSchemaIdentity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

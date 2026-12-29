@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 )
 
 var (
@@ -160,7 +162,7 @@ func CreateBackupSnapshot(ctx context.Context, primaryPath, backupPath, expected
 		}
 	}()
 	info, statErr := file.Stat()
-	pathInfo, pathErr := os.Lstat(backup)
+	pathInfo, pathErr := fileauthority.Lstat(backup)
 	if statErr != nil || pathErr != nil || !info.Mode().IsRegular() || !openPrivateToProcess(file, info, exactPermission(0o600)) || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, pathInfo) {
 		return Plan{}, ErrInvalidBackupSnapshot
 	}
@@ -179,7 +181,7 @@ func CreateBackupSnapshot(ctx context.Context, primaryPath, backupPath, expected
 	if ctx.Err() != nil {
 		return Plan{}, ErrInvalidBackupSnapshot
 	}
-	again, againErr := os.Lstat(backup)
+	again, againErr := fileauthority.Lstat(backup)
 	if againErr != nil || !again.Mode().IsRegular() || !privateToProcess(backup, again, exactPermission(0o600)) || !os.SameFile(info, again) || !stablePrivateDirectory(filepath.Dir(backup)) {
 		return Plan{}, ErrInvalidBackupSnapshot
 	}
@@ -303,7 +305,7 @@ func InspectBackupSnapshot(ctx context.Context, path string) (Plan, error) {
 	return second, nil
 }
 func readBackupSnapshot(path string) (Plan, error) {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !privateToProcess(path, info, exactPermission(0o600)) {
 		return Plan{}, ErrInvalidBackupSnapshot
 	}
@@ -318,7 +320,7 @@ func readBackupSnapshot(path string) (Plan, error) {
 	}
 	encoded, readErr := io.ReadAll(io.LimitReader(file, maxSetupStateBytes+1))
 	closeErr := file.Close()
-	again, againErr := os.Lstat(path)
+	again, againErr := fileauthority.Lstat(path)
 	if readErr != nil || closeErr != nil || len(encoded) == 0 || len(encoded) >= maxSetupStateBytes || againErr != nil || !os.SameFile(info, again) {
 		return Plan{}, ErrInvalidBackupSnapshot
 	}

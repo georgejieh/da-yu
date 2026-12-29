@@ -146,17 +146,30 @@ func chatGPTAuthorizationOf(t *testing.T, address string) url.Values {
 	return authorization.Query()
 }
 
-// requireClosed fails unless nothing listens at the address's host and port.
-func requireClosed(t *testing.T, address string) {
+// requireClosed fails unless nothing listens at the address's host and port,
+// or a sign-in started since listens there: the system may give a port just
+// closed to the next listener.
+func requireClosed(t *testing.T, address string, reopened ...string) {
+	t.Helper()
+	host := addressHost(t, address)
+	for _, later := range reopened {
+		if addressHost(t, later) == host {
+			return
+		}
+	}
+	if conn, err := net.DialTimeout("tcp4", host, time.Second); err == nil {
+		_ = conn.Close()
+		t.Fatalf("%s still listens", host)
+	}
+}
+
+func addressHost(t *testing.T, address string) string {
 	t.Helper()
 	parsed, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if conn, err := net.DialTimeout("tcp4", parsed.Host, time.Second); err == nil {
-		_ = conn.Close()
-		t.Fatalf("%s still listens", parsed.Host)
-	}
+	return parsed.Host
 }
 
 // requireNothingOfTheSignIn fails when an answer of the server holds a token,
@@ -248,9 +261,10 @@ func TestWebSetupChatGPTSignInEnds(t *testing.T) {
 	first := startChatGPT(t, page, fake, "")
 	callback := chatGPTCallbackOf(t, first)
 	second := startChatGPT(t, page, fake, "")
-	requireClosed(t, first)
-	requireClosed(t, callback)
-	callback = chatGPTCallbackOf(t, second)
+	secondCallback := chatGPTCallbackOf(t, second)
+	requireClosed(t, first, second, secondCallback)
+	requireClosed(t, callback, second, secondCallback)
+	callback = secondCallback
 	canceled := page.do("chatgpt/cancel", nil).ChatGPT
 	if canceled == nil || canceled.Status != "canceled" || canceled.Message != "the sign-in was stopped" || canceled.Open != "" {
 		t.Fatalf("cancel: %+v", canceled)

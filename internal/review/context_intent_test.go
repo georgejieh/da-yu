@@ -250,7 +250,7 @@ func TestVerifierReceivesTheGenerationStatedIntentUnchanged(t *testing.T) {
 	}
 	generationRequest, _ := generation.ProviderRequest()
 	_, _, snapshot, _, _ := contextPacketFixture(t, "line ten\n")
-	document := `{"schema_version":2,"candidates":[{"title":"Parser ignores empty input","claim":"The commit says it handles empty input, but the selected line returns before checking it.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"source-1","start_line":10,"end_line":10},"evidence_ids":["source-1"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Parser ignores empty input","claim":"The commit says it handles empty input, but the selected line returns before checking it.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"source-1","start_line":10,"end_line":10},"evidence_ids":["source-1"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), generationRequest.Payload(), snapshot, generation.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestVerifierReceivesTheGenerationStatedIntentUnchanged(t *testing.T) {
 		t.Fatalf("packet and durable verifier constructors disagree: %v", err)
 	}
 	fields := modelContractFields(t, request.Payload())
-	if string(fields["schema_version"]) != "19" || !bytes.Equal(fields["stated_intent"], modelContractFields(t, generationRequest.Payload())["stated_intent"]) {
+	if string(fields["schema_version"]) != "20" || !bytes.Equal(fields["stated_intent"], modelContractFields(t, generationRequest.Payload())["stated_intent"]) {
 		t.Fatal("the verifier does not receive the generation's stated intent unchanged")
 	}
 	system, err := TrustedModelRequestInstructions(request.Payload())

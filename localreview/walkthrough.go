@@ -86,6 +86,9 @@ type Walkthrough struct {
 	// are absent in walkthroughs recorded before they existed.
 	Risk         *WalkthroughRisk `json:"risk,omitempty"`
 	ReadingOrder []string         `json:"reading_order,omitempty"`
+	// ChangeGroups is the finder's grouping of the listed files by purpose:
+	// model text, not checked. Absent when the finder sent none.
+	ChangeGroups *WalkthroughChangeGroups `json:"change_groups,omitempty"`
 }
 
 // Stated-intent and pattern-hygiene listing bounds.
@@ -295,6 +298,8 @@ type walkthroughInputs struct {
 	ranked                  []MergedFinding
 	finished, sourceOmitted bool
 	imports                 map[string][]string
+	// changeSummary is the finder's, from the recorded generation result.
+	changeSummary review.ChangeSummary
 }
 
 // statedIntentWalkthrough lists a recorded stated intent's subjects.
@@ -417,6 +422,7 @@ func buildWalkthrough(in walkthroughInputs, readReceipt func(string) (review.Sca
 		paths = append(paths, file.Path)
 	}
 	w.ReadingOrder = readingOrder(paths, in.imports)
+	w.ChangeGroups = changeGroupsWalkthrough(in.changeSummary, w.Files, w.ReadingOrder)
 	return w
 }
 
@@ -681,6 +687,7 @@ func (w *Walkthrough) clone() *Walkthrough {
 	value.Verified.Tokens = w.Verified.Tokens.clone()
 	value.Risk = w.Risk.clone()
 	value.ReadingOrder = slices.Clone(w.ReadingOrder)
+	value.ChangeGroups = w.ChangeGroups.clone()
 	return &value
 }
 
@@ -728,7 +735,7 @@ func (w *Walkthrough) validate() error {
 			return errInvalidWalkthrough
 		}
 	}
-	if declarations > maxWalkthroughDeclarations || excluded > w.FilesExcluded || !validHygieneWalkthrough(w.Verified.PatternHygiene, text) || !validIntentWalkthrough(w.StatedIntent) || !validLinkedIssuesWalkthrough(w.LinkedIssues, w.LinkedIssuesNotListed) || !w.Risk.valid() || !validReadingOrder(w.ReadingOrder, w.Files) {
+	if declarations > maxWalkthroughDeclarations || excluded > w.FilesExcluded || !validHygieneWalkthrough(w.Verified.PatternHygiene, text) || !validIntentWalkthrough(w.StatedIntent) || !validLinkedIssuesWalkthrough(w.LinkedIssues, w.LinkedIssuesNotListed) || !w.Risk.valid() || !validReadingOrder(w.ReadingOrder, w.Files) || !w.ChangeGroups.valid(w.Files) {
 		return errInvalidWalkthrough
 	}
 	return nil

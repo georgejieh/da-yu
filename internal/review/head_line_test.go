@@ -87,7 +87,7 @@ func TestBaseSideFindingCarriesItsHeadLine(t *testing.T) {
 			windowID = source.ReferenceID()
 		}
 	}
-	document := `{"schema_version":2,"candidates":[{"title":"Removed zero guard","claim":"The removed check guarded the division by b.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + removedID + `","start_line":4,"end_line":6},"evidence_ids":["` + removedID + `","` + windowID + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Removed zero guard","claim":"The removed check guarded the division by b.","category":"correctness","severity_hint":"high","source_range":{"source_id":"` + removedID + `","start_line":4,"end_line":6},"evidence_ids":["` + removedID + `","` + windowID + `"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), payload, snapshot, packet.EvidenceItems())
 	if err != nil || len(candidates.Findings()) != 1 {
 		t.Fatalf("base-side candidate refused: %v", err)

@@ -205,7 +205,7 @@ func TestUsageShowsChatGPTPlanTokensWithoutDollars(t *testing.T) {
 		}
 	}
 	code, out, errText := runUsageCommand(t)
-	want := "  Using ChatGPT plan: 3 requests this month, 12000 input tokens, 900 output tokens (600 of them reasoning); some requests reported no token counts. It counts against your ChatGPT plan's limits, not a spending limit.\n  Manage usage: https://chatgpt.com/settings/usage\n"
+	want := "  Using ChatGPT plan: 3 requests this month, 12000 input tokens, 900 output tokens (600 of them reasoning); the token totals leave out requests that returned no counts. It counts against your ChatGPT plan's limits, not a spending limit.\n  Manage usage: https://chatgpt.com/settings/usage\n"
 	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "No spending limit is set and no spend is recorded this month.") {
 		t.Fatalf("usage exit=%d:\n%s%s", code, out, errText)
 	}

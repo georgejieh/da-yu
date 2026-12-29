@@ -431,6 +431,8 @@ export function Findings({
   const excluded = review.excluded ?? [];
   const readingOrder = review.reading_order ?? [];
   const readingMore = review.reading_order_more ?? 0;
+  const changeGroups = review.change_groups ?? [];
+  const changeGroupsNote = review.change_groups_note ?? "";
   const present = severities.filter((severity) =>
     reported.some((item) => item.severity === severity),
   );
@@ -485,6 +487,40 @@ export function Findings({
             <p className="caption muted">
               Then {plural(readingMore, "more file", "more files")}.
             </p>
+          )}
+        </section>
+      )}
+      {(changeGroups.length > 0 || changeGroupsNote !== "") && (
+        <section className="list-section" aria-labelledby="change-groups-title">
+          <h2
+            id="change-groups-title"
+            className="label muted"
+            data-align="findings"
+          >
+            Changes by purpose
+          </h2>
+          <p className="caption muted">Grouped by the model, not checked.</p>
+          <ul>
+            {changeGroups.map((group, index) => (
+              <li key={index}>
+                <span className={group.other ? "muted" : undefined}>
+                  {group.title}
+                </span>
+                {group.purpose && (
+                  <p className="caption muted">{group.purpose}</p>
+                )}
+                <ul>
+                  {group.files.map((path) => (
+                    <li key={path} className="mono-small">
+                      {path}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          {changeGroupsNote !== "" && (
+            <p className="caption muted">{changeGroupsNote}</p>
           )}
         </section>
       )}

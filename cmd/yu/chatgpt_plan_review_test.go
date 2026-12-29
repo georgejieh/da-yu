@@ -267,7 +267,7 @@ func (f *fakeChatGPTResponses) RoundTrip(request *http.Request) (*http.Response,
 		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil || wire.Model != chatGPTFixtureFinder {
 			return nil, errors.New("invalid generation request")
 		}
-		output = map[string]any{"schema_version": 2, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
+		output = map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
 	case "candidate_verification":
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil || wire.Model != chatGPTFixtureChecker {
 			return nil, errors.New("invalid verification request")
@@ -689,7 +689,7 @@ func TestDoctorOnAChatGPTPlanSetup(t *testing.T) {
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
 	output := &bytes.Buffer{}
 	accounts, account := chatGPTSignedIn(t, output)
@@ -749,7 +749,7 @@ func TestDoctorReadsTheChatGPTSignInWithoutRenewingIt(t *testing.T) {
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
 	output := &bytes.Buffer{}
 	accounts, account := chatGPTSignedIn(t, output)

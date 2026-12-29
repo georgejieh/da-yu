@@ -123,7 +123,7 @@ func orphanDiscussions(folder string) []string {
 // ensurePrivateFolder creates folder, or checks that it is a private folder
 // of this account.
 func ensurePrivateFolder(folder string) error {
-	info, err := os.Lstat(folder)
+	info, err := fileauthority.Lstat(folder)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileauthority.MkdirPrivate(folder)
 	}
@@ -156,7 +156,7 @@ func reviewRecordNames(folder string) []string {
 func readReviewHistory(dir string) []reviewapp.Record {
 	records := []reviewapp.Record{}
 	folder := filepath.Join(dir, "reviews")
-	if info, err := os.Lstat(folder); err != nil || !fileauthority.PrivateDirectory(folder, info) {
+	if info, err := fileauthority.Lstat(folder); err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return records
 	}
 	for _, name := range reviewRecordNames(folder) {

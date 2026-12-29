@@ -73,7 +73,7 @@ func findReviewRecord(dir, id string) (reviewapp.Record, bool) {
 		return reviewapp.Record{}, false
 	}
 	folder := filepath.Join(dir, "reviews")
-	if info, err := os.Lstat(folder); err != nil || !fileauthority.PrivateDirectory(folder, info) {
+	if info, err := fileauthority.Lstat(folder); err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return reviewapp.Record{}, false
 	}
 	record, ok := readReviewRecord(filepath.Join(folder, id+".json"))

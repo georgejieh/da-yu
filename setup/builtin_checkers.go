@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 )
 
 // StateStorageChecker validates one private local directory without writing to it.
@@ -63,7 +65,7 @@ func stablePrivateDirectory(path string) bool {
 	chain := []pinned{}
 	current := path
 	for {
-		info, err := os.Lstat(current)
+		info, err := fileauthority.Lstat(current)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return false
 		}
@@ -94,7 +96,7 @@ func stablePrivateDirectory(path string) bool {
 		return false
 	}
 	for i, value := range chain {
-		again, err := os.Lstat(value.path)
+		again, err := fileauthority.Lstat(value.path)
 		if err != nil || !again.IsDir() || again.Mode()&os.ModeSymlink != 0 || !os.SameFile(again, value.info) {
 			return false
 		}

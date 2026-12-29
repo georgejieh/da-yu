@@ -520,6 +520,22 @@ func (a *app) reviewNotes(width int) []string {
 			lines = append(lines, a.paragraph(fmt.Sprintf("then %d more file%s", more, map[bool]string{true: "", false: "s"}[more == 1]), a.theme.muted, width)...)
 		}
 	}
+	if len(review.ChangeGroups) > 0 || review.ChangeGroupsNote != "" {
+		section("Changes by purpose")
+		lines = append(lines, a.paragraph("Grouped by the model, not checked.", a.theme.muted, width)...)
+		for _, group := range review.ChangeGroups {
+			lines = append(lines, a.paragraph(printable(group.Title), a.theme.text, width)...)
+			if group.Purpose != "" {
+				lines = append(lines, a.paragraph(printable(group.Purpose), a.theme.muted, width)...)
+			}
+			for _, filePath := range group.Files {
+				lines = append(lines, "  "+a.plain(truncateLeft(printable(filePath), width-2)))
+			}
+		}
+		if note := review.ChangeGroupsNote; note != "" {
+			lines = append(lines, a.paragraph(printable(note), a.theme.muted, width)...)
+		}
+	}
 	if len(review.Regressions) > 0 {
 		section("Tests that passed on base and fail on head")
 		for _, regression := range review.Regressions {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
+	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -235,6 +236,17 @@ func pad(text string, width int) string {
 
 // fit cuts or pads text, which may be styled, to exactly width cells.
 func fit(text string, width int) string { return pad(truncate(text, width), width) }
+
+// printable drops control and format characters from model or repository
+// text, which could move the cursor or hide text.
+func printable(text string) string {
+	return strings.Map(func(character rune) rune {
+		if unicode.IsControl(character) || unicode.In(character, unicode.Cf) {
+			return -1
+		}
+		return character
+	}, text)
+}
 
 // window is where a list of total rows starts in a room of size rows, with
 // the row cursor in view.

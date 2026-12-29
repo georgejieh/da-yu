@@ -6,6 +6,16 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- The walkthrough of `yu review` can group the changed files by purpose, each group with a short
+  title and a one-line purpose, after the reading order. The general review's finder may write the
+  groups in the same answer as its findings, so no request is added. They are labelled as grouped
+  by the model and not checked: they are never evidence, never reach the checker and do not change
+  the exit status. Paths that are not changed files are left out and counted, and changed files
+  that no group names are listed under Other changes. A grouping that breaks its schema is left out
+  with a note, and the review goes on. JSON has them as `walkthrough.change_groups`; text,
+  Markdown, the terminal app and the web UI show them. The finder now answers in
+  `model-candidate-batch-v3`, and the generation context moves to version 18. See
+  [change groups](docs/local-model-review.md#change-groups).
 - Custom checks in `.da-yu/config.yaml` now run after the review; a failed `error` check blocks CI.
   The checker sees which lines each file gained and lost, and the files the change removed.
   The GitHub Action reports them in its summary and in the new `checks-failed` output, and
@@ -346,6 +356,15 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Changed
 
+- The model request contracts gain the shape of a codebase review, a review of existing code as
+  a whole rather than of a change: a `review_target` source stage, a bounded `review_target`
+  object naming the unit under review, and the tasks `target_candidate_generation`,
+  `target_candidate_verification` and `target_finding_discussion` with their own contracts. A
+  finder's candidate located outside the unit is dropped and counted as
+  `outside_target_anchor_omitted`. The generation context moves to version 19 and the verification
+  context to version 20; the requests of a change review are unchanged apart from the version. No
+  command sends a codebase review yet. See
+  [protocol contracts](docs/protocol-contracts.md).
 - The project is renamed to Da Yu. The command is `yu` and the daemon is `wenming`; the Go module
   is `github.com/georgejieh/da-yu`. Settings live in `~/.config/da-yu`, a repository's files in
   `.da-yu/`, and environment variables start with `DA_YU_`. Contract names, the VS Code
@@ -418,19 +437,27 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Fixed
 
-- In setup, clicking **Enter another key** right after the page loads now always opens the key
-  field; on a busy machine the click could be undone.
+- When a file sits where a parent of the setup folder should be, `yu init` and the web setup name
+  that file and say it is not a folder. Before, Windows said to make the parent folder writable,
+  and Linux named the setup folder itself.
+- A review with specialists lists the learnings any of its reviewers applied. It listed only the
+  first reviewer's, which missed a learning when that reviewer had less room for them.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
 - An investigation review no longer fails when the system clock is adjusted while it runs.
 - Setting the clock forward, or waking from sleep, no longer cancels reviews in progress.
+- In setup, clicking **Enter another key** right after the page loads now always opens the key
+  field; on a busy machine the click could be undone.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
   made in the same second as the last `git add` or commit.
 - An upgrade of the packaged Linux install that stops because someone replaced an installed file
   while it ran now puts every other file back to the installed version and leaves the replaced
   file alone. Before, files already switched stayed on the new version and the old copy was left
   under a temporary name.
+- Recovering an interrupted install, upgrade or version rollback of the packaged Linux install no
+  longer deletes a file someone put in place of an installed one, even an identical copy, and puts
+  back a file it had set aside when it stopped instead of refusing to continue.
 - `paths.exclude` can no longer leave out `pdm.lock`, `pylock.toml`, `gradle.lockfile`,
   `buildscript-gradle.lockfile`, `gems.locked`, `gems.rb`, `*.deps.json` or
   `gradle/verification-metadata.xml`. Every file the dependency advisory check reads is a
@@ -484,6 +511,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   [platforms](docs/platforms.md#what-works-today).
 - Changed and removed lines sent to a remote model are now scanned for secrets together with the
   file around them, so a key whose first and last lines did not change can still be found and masked.
+- On Windows, a file or folder that is replaced between being checked and being opened is now
+  noticed and refused, as on Linux. This covers the input files `yu` reads, such as a run plan, and
+  the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
+  Before, the check compared the opened object with whatever was at the path by then, so a
+  replacement passed.
 
 ### Security
 

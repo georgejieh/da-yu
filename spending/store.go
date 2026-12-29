@@ -87,7 +87,7 @@ func (s *Store) prepare(create bool) (*fileauthority.DirectoryPin, bool, error) 
 			return nil, false, fmt.Errorf("%w: cannot create %s", ErrUnavailable, s.dir)
 		}
 	}
-	info, err := os.Lstat(s.dir)
+	info, err := fileauthority.Lstat(s.dir)
 	if errors.Is(err, os.ErrNotExist) && !create {
 		return nil, false, nil
 	}
@@ -233,7 +233,7 @@ func (s *Store) SetLimit(ctx context.Context, limit Limit) error {
 // rename, then syncs the folder.
 func (s *Store) replace(ctx context.Context, pin *fileauthority.DirectoryPin, name string, content []byte) error {
 	target := filepath.Join(s.dir, name)
-	if info, err := os.Lstat(target); err == nil && !fileauthority.PrivateFile(target, info) {
+	if info, err := fileauthority.Lstat(target); err == nil && !fileauthority.PrivateFile(target, info) {
 		return fmt.Errorf("%w: %s is not a protected file", ErrUnavailable, name)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return ErrUnavailable
@@ -255,7 +255,7 @@ func (s *Store) replace(ctx context.Context, pin *fileauthority.DirectoryPin, na
 	if n, err := temp.Write(content); err != nil || n != len(content) || temp.Sync() != nil || temp.Close() != nil {
 		return fmt.Errorf("%w: cannot write in %s", ErrUnavailable, s.dir)
 	}
-	staged, err := os.Lstat(temporary)
+	staged, err := fileauthority.Lstat(temporary)
 	if err != nil || !os.SameFile(opened, staged) || !fileauthority.PrivateFile(temporary, staged) || ctx.Err() != nil || pin.Recheck() != nil {
 		return ErrUnavailable
 	}

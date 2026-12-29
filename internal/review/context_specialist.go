@@ -133,9 +133,7 @@ func RecordedContextSpecialist(payload []byte) (ContextSpecialist, bool, error) 
 		return ContextSpecialist{}, false, ErrInvalidContextPacketRequest
 	}
 	wire, err := decodeGenerationContextWire(payload)
-	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validGenerationContextSpecialist(wire) ||
-		!validModelOutputContract(wire.SchemaVersion, wire.Instructions, wire.InstructionsIdentity, wire.OutputSchema, false) ||
-		wire.OutputSchemaIdentity != ModelCandidateBatchSchemaIdentity {
+	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validGenerationContextSpecialist(wire) || !validGenerationContract(wire) {
 		return ContextSpecialist{}, false, ErrInvalidContextPacketRequest
 	}
 	if wire.Specialist == nil {

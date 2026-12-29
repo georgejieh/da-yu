@@ -3,8 +3,8 @@ package reviewschema
 
 import _ "embed"
 
-//go:embed model-candidate-batch-v2.schema.json
-var candidateBatchV2 string
+//go:embed model-candidate-batch-v3.schema.json
+var candidateBatchV3 string
 
 //go:embed model-verification-batch-v3.schema.json
 var verificationBatchV3 string
@@ -18,7 +18,7 @@ var checkAuthoringV1 string
 //go:embed model-custom-check-v1.schema.json
 var customCheckV1 string
 
-// CandidateBatchV2 returns model-candidate-batch-v2, the output schema of
+// CandidateBatch returns model-candidate-batch-v3, the output schema of
 // generation contexts; VerificationBatch returns model-verification-batch-v3,
 // that of verification contexts; FindingDiscussion returns
 // model-finding-discussion-v1, that of a verification context that carries a
@@ -26,7 +26,7 @@ var customCheckV1 string
 // verification context whose task is check_authoring; CustomCheck returns
 // model-custom-check-v1, that of a verification context whose task is
 // custom_checks.
-func CandidateBatchV2() []byte  { return []byte(candidateBatchV2) }
+func CandidateBatch() []byte    { return []byte(candidateBatchV3) }
 func VerificationBatch() []byte { return []byte(verificationBatchV3) }
 func FindingDiscussion() []byte { return []byte(findingDiscussionV1) }
 func CheckAuthoring() []byte    { return []byte(checkAuthoringV1) }

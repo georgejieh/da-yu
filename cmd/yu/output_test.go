@@ -199,6 +199,7 @@ func TestSpendingStateNeverDependsOnColorAlone(t *testing.T) {
 }
 
 func TestChecksStatusAndUpdateCheckOnATerminal(t *testing.T) {
+	skipWithoutUpdate(t)
 	checkout := latestChangeCheckout(t)
 	t.Chdir(checkout)
 	dir := checksTestDir(t)
@@ -242,7 +243,7 @@ func TestRefusalsNameTheNextCommand(t *testing.T) {
 		t.Fatalf("review: exit=%d %q", code, errText)
 	}
 	checkout := latestChangeCheckout(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	code, _, errText := runReviewCommand(t, checkout)
 	if first, rest, _ := strings.Cut(errText, "\n"); code != 3 || !strings.HasPrefix(first, "yu review: this repository has no Da Yu setup yet (looked in ") || !strings.HasSuffix(first, "). Nothing was sent.") || rest != "  -> yu init\n" {
 		t.Fatalf("review without a setup: exit=%d %q", code, errText)

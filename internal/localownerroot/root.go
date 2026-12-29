@@ -52,7 +52,7 @@ func ExistingRoot(absolute string, policyErr error) (*os.Root, error) {
 			continue
 		}
 		path = filepath.Join(path, component)
-		before, err := os.Lstat(path)
+		before, err := fileauthority.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			// The rooted lookup distinguishes a missing child from a changed or
 			// inaccessible absolute pathname at this instant.
@@ -73,7 +73,7 @@ func ExistingRoot(absolute string, policyErr error) (*os.Root, error) {
 			return nil, err
 		}
 		opened, openErr := child.Stat(".")
-		after, afterErr := os.Lstat(path)
+		after, afterErr := fileauthority.Lstat(path)
 		rootedAfter, rootedErr := parent.Lstat(component)
 		if openErr != nil || afterErr != nil || rootedErr != nil || !os.SameFile(before, opened) || !os.SameFile(before, after) || !os.SameFile(before, rootedAfter) || before.Mode() != opened.Mode() || before.Mode() != after.Mode() || before.Mode() != rootedAfter.Mode() {
 			_ = child.Close()

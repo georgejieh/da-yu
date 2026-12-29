@@ -5,11 +5,26 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/georgejieh/da-yu/internal/testsupport"
 )
+
+func skipWithoutUpdate(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("yu update is not supported on Windows")
+	}
+}
+
+func skipWithoutPosixPaths(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs POSIX paths")
+	}
+}
 
 func writeFile(t *testing.T, path string, content []byte, mode os.FileMode) {
 	t.Helper()
@@ -40,6 +55,7 @@ func goodReceipt() map[string]any {
 }
 
 func TestReadReceipt(t *testing.T) {
+	skipWithoutUpdate(t)
 	self := uint32(os.Getuid())
 	installed, err := ReadReceipt(writeReceipt(t, goodReceipt(), 0o444), self)
 	if err != nil || installed.Version.String() != "0.1.5-dev" || installed.ArchiveSHA256 != strings.Repeat("2", 64) {
@@ -90,6 +106,7 @@ func TestReadReceipt(t *testing.T) {
 }
 
 func TestReadReceiptNamesTheInstalledYu(t *testing.T) {
+	skipWithoutUpdate(t)
 	fields := goodReceipt()
 	fields["files"] = []any{
 		map[string]any{"elf": true, "mode": 365, "path": "usr/local/bin/wenming", "sha256": strings.Repeat("3", 64), "size": 10},
@@ -105,6 +122,7 @@ func TestReadReceiptNamesTheInstalledYu(t *testing.T) {
 }
 
 func TestLocalDirectory(t *testing.T) {
+	skipWithoutPosixPaths(t)
 	env := func(values map[string]string) func(string) string {
 		return func(key string) string { return values[key] }
 	}
@@ -139,6 +157,7 @@ func localFolder(t *testing.T, version string) string {
 }
 
 func TestFindLocal(t *testing.T) {
+	skipWithoutUpdate(t)
 	dir := localFolder(t, "0.1.6-dev")
 	build, found, err := FindLocal(dir)
 	if err != nil || !found || build.Version.String() != "0.1.6-dev" || build.Archive != filepath.Join(dir, ArchiveName) || build.Sidecar != filepath.Join(dir, SidecarName) || build.Signature != "" {
@@ -197,6 +216,7 @@ func TestFindLocal(t *testing.T) {
 }
 
 func TestFindFile(t *testing.T) {
+	skipWithoutUpdate(t)
 	dir := t.TempDir()
 	archive := testsupport.UpdateArchive("0.2.0", Target)
 	path := filepath.Join(dir, "da-yu-linux-amd64-new.pyz")

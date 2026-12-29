@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,9 @@ func runExampleJQ(t *testing.T, jq, dir string, args ...string) []byte {
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
 		t.Fatalf("jq %v: %v\n%s", args, err, stderr.String())
+	}
+	if runtime.GOOS == "windows" {
+		return bytes.ReplaceAll(stdout.Bytes(), []byte("\r\n"), []byte("\n"))
 	}
 	return stdout.Bytes()
 }

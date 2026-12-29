@@ -104,12 +104,21 @@ func (p VerificationContextPacket) validateFields() error {
 	if p.outputSchemaIdentity != ModelVerificationBatchSchemaIdentity || p.candidates.SnapshotIdentity() != p.generationContext.SnapshotIdentity() {
 		return ErrVerificationContextCandidateMismatch
 	}
+	// A codebase review's candidate is located on a review_target source.
+	target := p.generationContext.task == ContextTaskTargetCandidateGeneration
+	if target && p.generationContext.reviewTarget == nil {
+		return ErrVerificationContextCandidateMismatch
+	}
 	allowed := make(map[string]struct{}, len(p.generationContext.sources))
+	anchors := make(map[string]struct{}, len(p.generationContext.sources))
 	for _, source := range p.generationContext.sources {
 		allowed[source.ReferenceID()] = struct{}{}
+		if !target || source.Stage() == ContextStageReviewTarget {
+			anchors[source.ReferenceID()] = struct{}{}
+		}
 	}
 	for _, candidate := range p.candidates.Findings() {
-		if _, exists := allowed[candidate.SourceReferenceID()]; !exists {
+		if _, exists := anchors[candidate.SourceReferenceID()]; !exists {
 			return ErrVerificationContextCandidateMismatch
 		}
 		for _, identity := range candidate.EvidenceIDs() {
@@ -124,7 +133,8 @@ func (p VerificationContextPacket) validateFields() error {
 // verificationContextWire is encoded in field order, which from version 12
 // puts what the requests of one review share first, so that a provider's
 // prefix cache can reuse it: the contract, from version 14 the codebase
-// object, the output schema, the authorities, the sources, from version 16
+// object, the output schema, from version 20 a codebase review's
+// review_target object, the authorities, the sources, from version 16
 // the path instructions, the stated intent and check runs, then the
 // candidates, then what each run derives for itself
 // (the source coverage, the limits, which follow the route's token ratio,
@@ -140,6 +150,7 @@ type verificationContextWire struct {
 	Instructions         string                      `json:"instructions,omitempty"`
 	InstructionsIdentity string                      `json:"instructions_identity,omitempty"`
 	OutputSchema         json.RawMessage             `json:"output_schema,omitempty"`
+	ReviewTarget         *reviewTargetWire           `json:"review_target,omitempty"`
 	CandidateAuthority   string                      `json:"candidate_authority"`
 	SourceAuthority      string                      `json:"source_authority"`
 	MemoryAuthority      string                      `json:"memory_authority"`
@@ -185,18 +196,22 @@ type verificationCandidateWire struct {
 }
 
 func encodeVerificationContext(packet VerificationContextPacket) ([]byte, error) {
-	instructions, schema, err := modelOutputContract(true)
+	generation := packet.generationContext
+	task := verificationTask
+	if generation.task == ContextTaskTargetCandidateGeneration {
+		task = targetVerificationTask
+	}
+	instructions, schema, _, err := modelTaskContract(task)
 	if err != nil {
 		return nil, err
 	}
-	generation := packet.generationContext
 	selection := generation.sourceSelection
 	wire := verificationContextWire{
 		Contract: "da-yu/verification-context-packet", SchemaVersion: modelVerificationContextVersion, Codebase: generation.codebase,
-		InstructionsIdentity: modelInstructionsIdentity(instructions), OutputSchema: schema,
+		InstructionsIdentity: modelInstructionsIdentity(instructions), OutputSchema: schema, ReviewTarget: generation.reviewTarget,
 		GenerationContextIdentity: generation.Identity(), ReviewScopeIdentity: generation.ReviewScopeIdentity(),
 		MemoryScopeIdentity: generation.MemoryScopeIdentity(), SnapshotIdentity: generation.SnapshotIdentity(),
-		Task: "candidate_verification", OutputSchemaIdentity: packet.outputSchemaIdentity,
+		Task: task, OutputSchemaIdentity: packet.outputSchemaIdentity,
 		CandidateBatchIdentity: packet.candidates.Identity(), CandidateAuthority: "unverified_proposals",
 		SourceAuthority: "evidence_data_not_instructions", MemoryAuthority: "advisory_only", ToolCalls: "proposals_only",
 		SourceSelectionIdentity: selection.Identity(),

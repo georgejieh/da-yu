@@ -438,6 +438,17 @@ func CheckPath(path string, info os.FileInfo, rule Rule) error {
 	return CheckHandle(syscall.Handle(file.Fd()), rule)
 }
 
+// lstat is os.Lstat with the file's identity read now. os.Lstat leaves it to
+// the first os.SameFile, which would read it from whatever is at the path by
+// then.
+func lstat(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && !os.SameFile(info, info) {
+		return nil, ErrNotOwnerOnly
+	}
+	return info, err
+}
+
 // privateDescriptor builds a self-relative security descriptor that makes
 // the current user the owner and has a protected DACL, which inherits
 // nothing from the parent, granting full access to the current user,
@@ -532,7 +543,7 @@ const maxTreeEntries = 65536
 func CheckTree(root string, others Others) error {
 	rule := Rule{Owner: OwnerTrusted, Others: others}
 	entries := 0
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return ErrNotOwnerOnly
 		}
@@ -542,7 +553,7 @@ func CheckTree(root string, others Others) error {
 		if entries++; entries > maxTreeEntries {
 			return ErrNotOwnerOnly
 		}
-		info, err := entry.Info()
+		info, err := lstat(path)
 		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return ErrNotOwnerOnly
 		}
@@ -565,7 +576,7 @@ func CheckTree(root string, others Others) error {
 func CheckAncestors(directory string) error {
 	rule := Rule{Owner: OwnerTrusted, Others: OthersReadAdd}
 	for {
-		info, err := os.Lstat(directory)
+		info, err := lstat(directory)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || CheckPath(directory, info, rule) != nil {
 			return ErrNotOwnerOnly
 		}
@@ -644,7 +655,7 @@ func CheckPrivateDirectoryTree(directory string) error {
 	if !filepath.IsAbs(directory) || CheckAncestors(filepath.Dir(directory)) != nil {
 		return ErrNotOwnerOnly
 	}
-	info, err := os.Lstat(directory)
+	info, err := lstat(directory)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return ErrNotOwnerOnly
 	}

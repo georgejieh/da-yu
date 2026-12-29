@@ -109,6 +109,12 @@ export interface Review {
   risk?: Risk;
   reading_order?: string[];
   reading_order_more?: number;
+  // change_groups are the finder's groups of the changed files by purpose,
+  // grouped by the model and not checked; change_groups_note says why the
+  // grouping, or some of its paths, were left out. Both are absent without
+  // a grouping.
+  change_groups?: ChangeGroup[];
+  change_groups_note?: string;
   // since, carried, carried_not_listed and recheck are set for a review of
   // the commits since your last review of the branch; recheck is one line on
   // the checker's second look at the carried findings whose lines changed.
@@ -131,6 +137,15 @@ export interface CarriedFinding {
   end_line: number;
   pre_existing: boolean;
   state: "open" | "ignored" | "not_rechecked" | "no_longer_found";
+}
+
+// ChangeGroup is one group of changed files. title and purpose are model
+// text; other marks the group of the files no group names.
+export interface ChangeGroup {
+  title: string;
+  purpose?: string;
+  files: string[];
+  other?: boolean;
 }
 
 // Risk says how carefully to read a change; summary gives every reason.

@@ -226,11 +226,12 @@ func (h *GenerationHandler) Execute(ctx context.Context, task controlplane.TaskE
 		return dispatchAuthorizedSanitizedRouteFromCatalog(ctx, h.catalog, authorization, providerRequest, dispatchProof)
 	}
 	var candidates review.CandidateBatch
+	var summary review.ChangeSummary
 	parse := func(attempt routeAttempt) error {
 		// The context version selects the candidate schema and identifies
 		// repository_context sources that cannot anchor a candidate.
 		var err error
-		candidates, err = review.ParseContextCandidateBatch(
+		candidates, summary, err = review.ParseContextCandidateAnswer(
 			attempt.result.Response(), contextArtifact.Payload(), input.Snapshot(), input.EvidenceItems(),
 		)
 		if errors.Is(err, review.ErrInvalidCandidateDocumentShape) {
@@ -259,7 +260,7 @@ func (h *GenerationHandler) Execute(ctx context.Context, task controlplane.TaskE
 		return generationFailure(controlplane.RunFailureInternal)
 	}
 	result, err := newGenerationResult(
-		inputArtifact.Identity(), contextArtifact.Identity(), input.ContextIdentity(), candidates, routeExecution,
+		inputArtifact.Identity(), contextArtifact.Identity(), input.ContextIdentity(), candidates, summary, routeExecution,
 	)
 	if err != nil {
 		return generationFailure(controlplane.RunFailureInternal)

@@ -29,6 +29,9 @@ type encodedCandidateBatchWire struct {
 	// NotReviewedOmitted counts v2 proposals dropped for naming a
 	// not_reviewed source; omitted when zero.
 	NotReviewedOmitted uint8 `json:"not_reviewed_anchor_omitted,omitempty"`
+	// OutsideTargetOmitted counts a codebase review's proposals dropped for
+	// naming a source other than a review_target source; omitted when zero.
+	OutsideTargetOmitted uint8 `json:"outside_target_anchor_omitted,omitempty"`
 }
 
 type encodedCandidateFindingWire struct {
@@ -161,7 +164,7 @@ func ParseEncodedCandidateBatch(encoded []byte) (CandidateBatch, error) {
 	batch := CandidateBatch{
 		identity: wire.Identity, responseIdentity: wire.ResponseIdentity,
 		snapshotIdentity: wire.SnapshotIdentity, findings: findings, categorized: wire.SchemaVersion == 2, sided: wire.SchemaVersion == 3,
-		repositoryContextOmitted: wire.RepositoryContextOmitted, notReviewedOmitted: wire.NotReviewedOmitted,
+		repositoryContextOmitted: wire.RepositoryContextOmitted, notReviewedOmitted: wire.NotReviewedOmitted, outsideTargetOmitted: wire.OutsideTargetOmitted,
 	}
 	if err := batch.Validate(); err != nil {
 		return CandidateBatch{}, ErrInvalidCandidateBatchEncoding
@@ -218,6 +221,6 @@ func encodedCandidateBatchWireValue(batch CandidateBatch) encodedCandidateBatchW
 		Contract: "da-yu/candidate-batch", SchemaVersion: candidateBatchEncodingVersion(batch),
 		Identity: batch.Identity(), ResponseIdentity: batch.ResponseIdentity(),
 		SnapshotIdentity: batch.SnapshotIdentity(), Findings: findings,
-		RepositoryContextOmitted: batch.repositoryContextOmitted, NotReviewedOmitted: batch.notReviewedOmitted,
+		RepositoryContextOmitted: batch.repositoryContextOmitted, NotReviewedOmitted: batch.notReviewedOmitted, OutsideTargetOmitted: batch.outsideTargetOmitted,
 	}
 }

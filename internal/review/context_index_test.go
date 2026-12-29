@@ -161,7 +161,7 @@ func TestVerifierReceivesIndexSourcesWithoutTheManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	generationRequest, _ := generation.ProviderRequest()
-	document := `{"schema_version":2,"candidates":[{"title":"Caller breaks","claim":"The caller passes a value the change no longer accepts.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"` + changed.ReferenceID() + `","start_line":10,"end_line":10},"evidence_ids":["` + changed.ReferenceID() + `","` + caller.ReferenceID() + `"]}]}`
+	document := `{"schema_version":3,"candidates":[{"title":"Caller breaks","claim":"The caller passes a value the change no longer accepts.","category":"correctness","severity_hint":"medium","source_range":{"source_id":"` + changed.ReferenceID() + `","start_line":10,"end_line":10},"evidence_ids":["` + changed.ReferenceID() + `","` + caller.ReferenceID() + `"]}]}`
 	candidates, err := ParseContextCandidateBatch(v7Response(t, document), generationRequest.Payload(), snapshot, generation.EvidenceItems())
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestVerifierReceivesIndexSourcesWithoutTheManifest(t *testing.T) {
 	}
 	request, _ := verification.ProviderRequest()
 	fields := modelContractFields(t, request.Payload())
-	if string(fields["schema_version"]) != "19" || fields["context_manifest"] != nil || fields["repository_checks"] != nil {
+	if string(fields["schema_version"]) != "20" || fields["context_manifest"] != nil || fields["repository_checks"] != nil {
 		t.Fatalf("verifier fields: version=%s manifest=%s checks=%s limits=%s", fields["schema_version"], fields["context_manifest"], fields["repository_checks"], fields["limits"])
 	}
 	var wire verificationContextWire

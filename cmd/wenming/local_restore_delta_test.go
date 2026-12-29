@@ -10,6 +10,7 @@ import (
 )
 
 func TestRecoveryCommandDetectsGitBytesAndInPlaceRestore(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, repository := stoppedRestoreFixture(t)
 	stateRoot, err := os.OpenRoot(state)
 	if err != nil {

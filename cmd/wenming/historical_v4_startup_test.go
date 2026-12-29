@@ -172,6 +172,7 @@ func TestBuildDaemonRejectsHistoricalTerminalPacketFromOtherScope(t *testing.T) 
 }
 
 func TestBuildDaemonRejectsHistoricalPacketInDeterministicAndFullLocalModes(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, full := range []bool{false, true} {
 		name := "deterministic"
 		if full {
@@ -343,6 +344,7 @@ func TestLocalStartupLayoutAndValidJournal(t *testing.T) {
 	}
 }
 func TestLocalStartupSetupStateLayout(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, location := range []string{"direct-plan", "direct-setup-json", "direct-masquerade", "nested", "outside"} {
 		t.Run(location, func(t *testing.T) {
 			args, getenv, _, _, _, _, _ := localFullDaemonFixture(t)
@@ -412,6 +414,7 @@ func TestLocalStartupSetupStateLayout(t *testing.T) {
 }
 
 func TestLocalFullStartupAcceptsNestedSetupState(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, _, _, _, _, _ := localFullDaemonFixture(t)
 	root := daemonTestFlagValue(t, args, "--state-dir")
 	original := daemonTestFlagValue(t, args, "--setup-state")

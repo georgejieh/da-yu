@@ -170,6 +170,24 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 				} `json:"features"`
 			} `json:"change"`
 		} `json:"codebase"`
+		ReviewTarget *struct {
+			Module *struct {
+				Root   string   `json:"root"`
+				Owners []string `json:"owners"`
+			} `json:"module"`
+			Package string `json:"package"`
+			Files   []struct {
+				Path string `json:"path"`
+			} `json:"files"`
+			Features []struct {
+				Path string `json:"path"`
+				Name string `json:"name"`
+			} `json:"features"`
+			Breaches []struct {
+				Path   string `json:"path"`
+				Import string `json:"import"`
+			} `json:"breaches"`
+		} `json:"review_target"`
 		Candidates []struct {
 			Title string `json:"title"`
 			Claim string `json:"claim"`
@@ -284,6 +302,30 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 			if feature.Name != "" {
 				appendField(review.FieldRoleCodebaseText, feature.Name)
 			}
+		}
+	}
+	if target := wire.ReviewTarget; target != nil {
+		if target.Module != nil {
+			appendField(review.FieldRoleCodebaseText, target.Module.Root)
+			for _, owner := range target.Module.Owners {
+				appendField(review.FieldRoleCodebaseText, owner)
+			}
+		}
+		if target.Package != "" {
+			appendField(review.FieldRoleCodebaseText, target.Package)
+		}
+		for _, file := range target.Files {
+			appendField(review.FieldRoleCodebaseText, file.Path)
+		}
+		for _, feature := range target.Features {
+			appendField(review.FieldRoleCodebaseText, feature.Path)
+			if feature.Name != "" {
+				appendField(review.FieldRoleCodebaseText, feature.Name)
+			}
+		}
+		for _, breach := range target.Breaches {
+			appendField(review.FieldRoleCodebaseText, breach.Path)
+			appendField(review.FieldRoleCodebaseText, breach.Import)
 		}
 	}
 	for _, candidate := range wire.Candidates {

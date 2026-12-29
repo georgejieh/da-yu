@@ -31,6 +31,7 @@ func noticeCachePath(t *testing.T) string {
 }
 
 func TestUpdateNoticeChecksAtMostOnceADay(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	now := useNoticeClock(t)
 	f.release("0.2.0", false)
@@ -73,6 +74,7 @@ func TestUpdateNoticeChecksAtMostOnceADay(t *testing.T) {
 }
 
 func TestUpdateNoticeIsSilentOfflineAndKeepsWhatItKnew(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.0")
 	now := useNoticeClock(t)
 	if got := updateNotice(context.Background()); got != "" {
@@ -133,6 +135,7 @@ func TestUpdateNoticeNeedsAPackageAndAKey(t *testing.T) {
 }
 
 func TestUpdateNoticeForALocalBuild(t *testing.T) {
+	skipWithoutUpdate(t)
 	f := useUpdateFakes(t, "0.1.5-dev")
 	useNoticeClock(t)
 	f.noKeys()
@@ -151,6 +154,7 @@ func TestUpdateNoticeForALocalBuild(t *testing.T) {
 }
 
 func TestReviewShowsTheUpdateNoticeOnlyOnATerminal(t *testing.T) {
+	skipWithoutUpdate(t)
 	checkout := latestChangeCheckout(t)
 	latestChangeSetup(t, checkout)
 	f := useUpdateFakes(t, "0.1.0")

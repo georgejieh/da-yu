@@ -467,7 +467,7 @@ func pricedChange(t *testing.T) (string, *remoteModelTransport, reviewapp.Record
 	clearSessionKeys(t)
 	store := spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("DA_YU_PROVIDER_REMOTE_TEST", remoteTestKey)
 	setup := runInitScriptAsIs(t, checkout, []string{"--no-input", "--provider", "ollama-cloud", "--generation-model", "gemma4:31b", "--verification-model", "qwen3.5:397b", "--context-tokens", "128000", "--output-tokens", "8192", "--input-micro-usd-per-million-tokens", "1000000", "--output-micro-usd-per-million-tokens", "2000000", "--max-cost-micro-usd", "1000000", "--credential-env", "DA_YU_PROVIDER_REMOTE_TEST", "--declare-remote-route", "--specialists", "none"})
 	if setup.code != initExitDone {

@@ -174,7 +174,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid generation request")
 		}
-		output = map[string]any{"schema_version": 2, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
+		output = map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
 	case "candidate_verification":
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid verification request")
@@ -269,11 +269,11 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		return &http.Response{StatusCode: failure, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
 	}
 	if packet.Task == "candidate_generation" && r.generation == "empty" {
-		output = map[string]any{"schema_version": 2, "candidates": []any{}}
+		output = map[string]any{"schema_version": 3, "candidates": []any{}}
 	}
 	text, _ := json.Marshal(output)
 	if packet.Task == "candidate_generation" && r.generation == "malformed" {
-		text = []byte(`{"schema_version":2,"candidates":[`)
+		text = []byte(`{"schema_version":3,"candidates":[`)
 	}
 	if packet.Task == "candidate_verification" && (verifications <= r.invalidVerifications || r.invalidVerificationsFrom > 0 && verifications >= r.invalidVerificationsFrom) {
 		text = append([]byte("<|message|>"), text...)
@@ -429,10 +429,7 @@ func TestSetupBootstrapRemoteDirectPolicyApprovedReview(t *testing.T) {
 				t.Fatalf("missing credential did not stay pending: %+v", initial)
 			}
 			for _, name := range []string{"routes.json", "policy.json", "bootstrap.json"} {
-				info, err := os.Stat(filepath.Join(dir, name))
-				if err != nil || info.Mode().Perm() != 0600 {
-					t.Fatal("remote bootstrap did not protect", name, err)
-				}
+				requirePrivateFile(t, filepath.Join(dir, name))
 			}
 			// Re-running init with identical declarations is idempotent. An
 			// OpenRouter init records when it read the API, so a repeat in a

@@ -235,7 +235,7 @@ func (s *FileStore) loadRefusal(path string, scope RepositoryScope, source Sourc
 }
 
 func loadRefusalFile(path string) (RefusalRecord, bool, error) {
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return RefusalRecord{}, false, nil
 	}

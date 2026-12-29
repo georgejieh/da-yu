@@ -90,6 +90,7 @@ func localFullDaemonFixture(t *testing.T) ([]string, func(string) string, eviden
 }
 
 func TestDaemonFullLocalAdmissionPersistsPendingPlanWithoutModelDispatch(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, head, policy, inventory := localFullDaemonFixture(t)
 	d, err := buildDaemon(context.Background(), args, getenv, &bytes.Buffer{})
 	if err != nil {

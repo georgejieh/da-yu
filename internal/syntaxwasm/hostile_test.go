@@ -267,10 +267,10 @@ func TestVeryLongLines(t *testing.T) {
 
 // TestWideInputsScaleLinearly checks that the host's work after the guest
 // call grows in proportion to the number of records. It compares the
-// cheapest of three alternating runs at n and at 4n units, in the test
-// thread's CPU work rather than wall time, which other load on the machine
-// stretches: linear work costs about four times as much, quadratic work
-// sixteen times.
+// cheapest of alternating runs at n and at 4n units, three of each and up
+// to nine while the ratio is over the bound, in the test thread's CPU work
+// rather than wall time, which other load on the machine stretches: linear
+// work costs about four times as much, quadratic work sixteen times.
 func TestWideInputsScaleLinearly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("measures the host's work over large inputs")
@@ -321,11 +321,16 @@ func TestWideInputsScaleLinearly(t *testing.T) {
 		}
 		smallRun, largeRun := run(n), run(4*n)
 		small, large := uint64(math.MaxUint64), uint64(math.MaxUint64)
-		for range 3 {
-			small = min(small, smallRun())
-			large = min(large, largeRun())
+		ratio := func() float64 { return float64(large) / float64(max(small, 1)) }
+		// Other load on the machine slows the larger run more, through the
+		// caches both share, so a ratio over the bound is measured again.
+		for round := 0; round < 3 && (round == 0 || ratio() > 10); round++ {
+			for range 3 {
+				small = min(small, smallRun())
+				large = min(large, largeRun())
+			}
 		}
-		if ratio := float64(large) / float64(max(small, 1)); ratio > 10 {
+		if ratio() > 10 {
 			t.Errorf("%s: work %d for %d units, %d for %d", path, small, n, large, 4*n)
 		}
 	}

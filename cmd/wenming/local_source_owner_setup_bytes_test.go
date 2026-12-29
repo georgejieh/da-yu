@@ -87,6 +87,7 @@ func compareSetupBytesInLease(t *testing.T, snap *localSourceOwnerSnapshot, pend
 }
 
 func TestLocalSourceOwnerSetupBytesFixedOriginalLeaves(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, tc := range []struct {
 		name             string
 		receipt, staging bool
@@ -142,6 +143,7 @@ func TestLocalSourceOwnerSetupBytesFixedOriginalLeaves(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSetupBytesRejectsSameInodeSameSizeMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, kind := range []string{"plan", "lock", "committed-receipt", "staged-receipt"} {
 		t.Run(kind, func(t *testing.T) {
 			receipt := strings.Contains(kind, "receipt")
@@ -220,6 +222,7 @@ func recheckLocalSourceOwnerPostConstructorViaLease(snap *localSourceOwnerSnapsh
 }
 
 func TestLocalSourceOwnerSetupBytesRejectsContextAndDigestSetChanges(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, _, snap, pending, journal := setupBytesFixture(t, false, false, false, false)
 	before := snapshotTree(t, filepath.Dir(state))
 	canceled, cancel := context.WithCancel(context.Background())
@@ -239,6 +242,7 @@ func TestLocalSourceOwnerSetupBytesRejectsContextAndDigestSetChanges(t *testing.
 }
 
 func TestLocalSourceOwnerSetupBytesRejectsChangedOriginalShape(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, change := range []string{"plan-replacement", "lock-symlink", "lock-size", "receipt-directory-replacement", "setup-directory-replacement", "unexpected-receipt", "unexpected-setup", "setup-symlink", "receipts-symlink", "plan-mode"} {
 		t.Run(change, func(t *testing.T) {
 			receipt := change == "receipt-directory-replacement" || change == "unexpected-receipt"
@@ -316,6 +320,7 @@ func TestLocalSourceOwnerSetupBytesRejectsChangedOriginalShape(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSnapshotRehashesAfterSemanticInspection(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, path, plan := snapshotFixture(t)
 	writeSnapshotSetup(t, path, plan)
 	before, err := os.Lstat(path)
@@ -361,6 +366,7 @@ func TestLocalSourceOwnerSnapshotRehashesAfterSemanticInspection(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSetupLeafByteLimitAndClosedRoots(t *testing.T) {
+	skipWithoutLocalReview(t)
 	dir := t.TempDir()
 	name := "leaf"
 	content := []byte(strings.Repeat("a", 1<<20))
@@ -404,6 +410,7 @@ func TestLocalSourceOwnerSetupLeafByteLimitAndClosedRoots(t *testing.T) {
 }
 
 func TestLocalSourceOwnerSetupBytesRejectsNilAndClosedBorrowedRoots(t *testing.T) {
+	skipWithoutLocalReview(t)
 	_, _, snap, pending, journal := setupBytesFixture(t, false, false, false, false)
 	if err := recheckLocalSourceOwnerSetupBytes(context.Background(), snap, nil, nil); err == nil {
 		t.Fatal("nil roots accepted")
@@ -501,6 +508,7 @@ type setupFaultReader struct {
 func (r setupFaultReader) Close() error { return r.closeError }
 
 func TestLocalSourceOwnerSetupLeafRejectsReadAndCloseFaults(t *testing.T) {
+	skipWithoutLocalReview(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "leaf"), []byte("abcd"), 0600); err != nil {
 		t.Fatal(err)

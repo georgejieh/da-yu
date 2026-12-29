@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +24,14 @@ import (
 func daemonEnvironment(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }
+
+func skipWithoutLocalReview(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the daemon's local Git review is not supported on Windows")
+	}
+}
+
 func TestBuildDaemonUsesPrivateDurableStateAndLoopback(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	daemon, err := buildDaemon(context.Background(), []string{"--listen", "127.0.0.1:0", "--state-dir", root, "--tenant", "tenant-a", "--repository", "repo-a"}, daemonEnvironment(map[string]string{"DA_YU_API_TOKEN": "01234567890123456789012345678901"}), os.Stderr)
@@ -33,10 +42,10 @@ func TestBuildDaemonUsesPrivateDurableStateAndLoopback(t *testing.T) {
 	if daemon.server.Addr != "127.0.0.1:0" || daemon.tlsCertificate != "" || daemon.tlsKey != "" {
 		t.Fatalf("daemon=%#v", daemon)
 	}
-	information, err := os.Stat(root)
-	if err != nil || information.Mode().Perm() != 0o700 {
-		t.Fatalf("state=(%v,%v)", information, err)
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal(err)
 	}
+	requirePrivateDirectory(t, root)
 	live := httptest.NewRecorder()
 	daemon.server.Handler.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if live.Code != http.StatusOK || !strings.Contains(live.Body.String(), `"status":"live"`) {
@@ -225,9 +234,7 @@ func TestOpenRuntimeConfigurationFileRejectsMutableOrIndirectAuthority(t *testin
 	if err := os.WriteFile(writable, []byte(`{}`), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(writable, 0o666); err != nil {
-		t.Fatal(err)
-	}
+	makeFileWritableByOthers(t, writable, 0o666)
 	link := filepath.Join(root, "link.json")
 	if err := os.Symlink(private, link); err != nil {
 		t.Fatal(err)

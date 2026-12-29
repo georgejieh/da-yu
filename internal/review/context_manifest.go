@@ -442,7 +442,7 @@ func (p ContextPacket) WithEstimatedTokens(tokens uint32) (ContextPacket, error)
 }
 
 func stageByName(name string) ContextStage {
-	for stage := ContextStageChangedHunk; stage <= ContextStageRepositoryContext; stage++ {
+	for stage := ContextStageReviewTarget; stage <= ContextStageRepositoryContext; stage++ {
 		if stage.String() == name {
 			return stage
 		}

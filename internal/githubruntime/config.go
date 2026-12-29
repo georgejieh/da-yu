@@ -101,7 +101,7 @@ func readBrokerConfiguration(ctx context.Context, path string) ([]byte, error) {
 		content, readErr := io.ReadAll(io.LimitReader(file, maxBrokerConfigurationBytes+1))
 		after, afterErr := file.Stat()
 		closeErr := file.Close()
-		current, currentErr := os.Lstat(path)
+		current, currentErr := fileauthority.Lstat(path)
 		if readErr != nil || afterErr != nil || closeErr != nil || currentErr != nil ||
 			len(content) < 1 || len(content) > maxBrokerConfigurationBytes ||
 			!sameConfigurationFile(before, after) || !sameConfigurationFile(after, current) ||

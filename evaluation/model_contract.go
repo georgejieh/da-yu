@@ -38,8 +38,10 @@ type modelContractReport struct {
 
 type modelContractFixture struct {
 	ID, Candidates, Verdict, Expected string
-	// Schema is the candidate batch schema: 1 for the recorded-readback
-	// contract, 2 for the executable version 7 generation contract.
+	// Schema is the shape of the admitted candidates: 1 for the
+	// recorded-readback contract, 2 for the categorized candidates of the
+	// executable generation contract, whose answers are
+	// model-candidate-batch-v3.
 	Schema int
 }
 
@@ -128,12 +130,12 @@ func EvaluateModelContractCandidate() ([]byte, error) {
 		{"missing-verdict-evidence", candidate, verdict("verified", "high", `["absent"]`), "verification_refused", 1},
 		{"missing-verdict", candidate, `{"schema_version":1,"verdicts":[]}`, "verification_refused", 1},
 	}
-	candidateV2 := `{"schema_version":2,"candidates":[{"title":"Unchecked write error","claim":"The write error is discarded.","category":"correctness","fix":"Return the write error.","severity_hint":"high","source_range":{"source_id":"evidence-1","start_line":12,"end_line":13},"evidence_ids":["evidence-1"]}]}`
+	candidateV3 := `{"schema_version":3,"candidates":[{"title":"Unchecked write error","claim":"The write error is discarded.","category":"correctness","fix":"Return the write error.","severity_hint":"high","source_range":{"source_id":"evidence-1","start_line":12,"end_line":13},"evidence_ids":["evidence-1"]}]}`
 	fixtures = append(fixtures,
-		modelContractFixture{"v2-verified", candidateV2, verdict("verified", "high", `["evidence-1"]`), "verified", 2},
-		modelContractFixture{"v2-empty", `{"schema_version":2,"candidates":[]}`, `{"schema_version":1,"verdicts":[]}`, "empty", 2},
-		modelContractFixture{"v2-unknown-category", strings.Replace(candidateV2, `"category":"correctness"`, `"category":"bug"`, 1), "", "candidate_refused", 2},
-		modelContractFixture{"v2-repository-context-anchor", strings.Replace(candidateV2, `"source_id":"evidence-1","start_line":12,"end_line":13},"evidence_ids":["evidence-1"]`, `"source_id":"instructions-1","start_line":1,"end_line":1},"evidence_ids":["instructions-1"]`, 1), `{"schema_version":1,"verdicts":[]}`, "repository_context_omitted", 2},
+		modelContractFixture{"v3-verified", candidateV3, verdict("verified", "high", `["evidence-1"]`), "verified", 2},
+		modelContractFixture{"v3-empty", `{"schema_version":3,"candidates":[]}`, `{"schema_version":1,"verdicts":[]}`, "empty", 2},
+		modelContractFixture{"v3-unknown-category", strings.Replace(candidateV3, `"category":"correctness"`, `"category":"bug"`, 1), "", "candidate_refused", 2},
+		modelContractFixture{"v3-repository-context-anchor", strings.Replace(candidateV3, `"source_id":"evidence-1","start_line":12,"end_line":13},"evidence_ids":["evidence-1"]`, `"source_id":"instructions-1","start_line":1,"end_line":1},"evidence_ids":["instructions-1"]`, 1), `{"schema_version":1,"verdicts":[]}`, "repository_context_omitted", 2},
 	)
 	v7, err := newModelContractV7()
 	if err != nil {

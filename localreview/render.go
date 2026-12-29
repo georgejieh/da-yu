@@ -319,6 +319,7 @@ func walkthroughText(w *Walkthrough, set *setScanCounts) []string {
 	if text := readingOrderText(w, plain); text != "" {
 		lines = append(lines, "reading order: "+text+"\n")
 	}
+	lines = append(lines, changeGroupsText(w.ChangeGroups)...)
 	for _, text := range walkthroughVerifiedTexts(w, plain, set) {
 		lines = append(lines, "verified: "+text+"\n")
 	}
@@ -588,6 +589,7 @@ func walkthroughMarkdown(w *Walkthrough, set *setScanCounts) string {
 		}
 		buffer.WriteString("\n")
 	}
+	buffer.WriteString(changeGroupsMarkdown(w.ChangeGroups))
 	buffer.WriteString("### What was verified\n\n")
 	for _, text := range walkthroughVerifiedTexts(w, MarkdownCode, set) {
 		buffer.WriteString("- " + strings.ToUpper(text[:1]) + text[1:] + ".\n")

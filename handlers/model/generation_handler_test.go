@@ -310,10 +310,10 @@ func storeSanitizedGeneration(t *testing.T, store artifact.Store, scope audit.Re
 	return inputArtifact, authorization, expected
 }
 
-// successfulProviderResult answers a version 7 generation context with candidate batch v2.
+// successfulProviderResult answers a generation context with candidate batch v3.
 func successfulProviderResult(t *testing.T) gateway.RouteDispatchResult {
 	t.Helper()
-	return providerDocumentResult(t, `{"schema_version":2,"candidates":[{"title":"Issue","claim":"The value is not checked.","category":"correctness","fix":"Check the value before use.","severity_hint":"high","source_range":{"source_id":"source-1","start_line":1,"end_line":1},"evidence_ids":["source-1"]}]}`)
+	return providerDocumentResult(t, `{"schema_version":3,"candidates":[{"title":"Issue","claim":"The value is not checked.","category":"correctness","fix":"Check the value before use.","severity_hint":"high","source_range":{"source_id":"source-1","start_line":1,"end_line":1},"evidence_ids":["source-1"]}]}`)
 }
 
 func providerDocumentResult(t *testing.T, document string) gateway.RouteDispatchResult {

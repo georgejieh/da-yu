@@ -76,7 +76,7 @@ func inspectLocalSourceOwnerRecordedSnapshotWithOpen(ctx context.Context, stateD
 		}
 		return nil, fmt.Errorf("%w: state ancestry: %v", errLocalSourceOwnerRecordedSnapshot, pinErr)
 	}
-	stateBefore, beforeErr := os.Lstat(statePath)
+	stateBefore, beforeErr := fileauthority.Lstat(statePath)
 	if beforeErr != nil || statePin.Recheck() != nil {
 		return nil, errLocalSourceOwnerRecordedSnapshot
 	}
@@ -92,7 +92,7 @@ func inspectLocalSourceOwnerRecordedSnapshotWithOpen(ctx context.Context, stateD
 		}
 	}()
 	snap.StateInfo, err = root.Stat(".")
-	stateAfter, afterErr := os.Lstat(statePath)
+	stateAfter, afterErr := fileauthority.Lstat(statePath)
 	if err != nil || afterErr != nil || !ownerDirectoryInfo(snap.StateInfo) || !recordedEqual(stateBefore, snap.StateInfo) || !recordedEqual(stateAfter, snap.StateInfo) || statePin.Recheck() != nil {
 		return nil, errLocalSourceOwnerRecordedSnapshot
 	}
@@ -112,7 +112,7 @@ func inspectLocalSourceOwnerRecordedSnapshotWithOpen(ctx context.Context, stateD
 	if err != nil {
 		return nil, fmt.Errorf("%w: artifact ancestry: %v", errLocalSourceOwnerRecordedSnapshot, err)
 	}
-	artifactBefore, beforeErr := os.Lstat(artifactPath)
+	artifactBefore, beforeErr := fileauthority.Lstat(artifactPath)
 	if beforeErr != nil || snap.artifactPin.Recheck() != nil || !recordedEqual(snap.StateEntries["artifacts"], artifactBefore) {
 		return nil, errLocalSourceOwnerRecordedSnapshot
 	}
@@ -121,7 +121,7 @@ func inspectLocalSourceOwnerRecordedSnapshotWithOpen(ctx context.Context, stateD
 		return nil, errLocalSourceOwnerRecordedSnapshot
 	}
 	snap.ArtifactInfo, err = snap.ArtifactRoot.Stat(".")
-	artifactOpenedAfter, afterErr := os.Lstat(artifactPath)
+	artifactOpenedAfter, afterErr := fileauthority.Lstat(artifactPath)
 	if err != nil || afterErr != nil || !ownerDirectoryInfo(snap.ArtifactInfo) || !recordedEqual(snap.StateEntries["artifacts"], snap.ArtifactInfo) || !recordedEqual(artifactBefore, snap.ArtifactInfo) || !recordedEqual(artifactOpenedAfter, snap.ArtifactInfo) || snap.artifactPin.Recheck() != nil {
 		return nil, errLocalSourceOwnerRecordedSnapshot
 	}

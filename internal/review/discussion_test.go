@@ -141,7 +141,7 @@ func TestDiscussionRequestCarriesTheFindingAndTheMessage(t *testing.T) {
 		t.Fatalf("discussion instructions identity = %s", got)
 	}
 	schema, err := TrustedModelRequestOutputSchema(request.Payload())
-	_, expected, _ := discussionOutputContract()
+	_, expected, _, _ := modelTaskContract(discussionTask)
 	if err != nil || !bytes.Equal(schema, expected) || ValidateVerificationModelRequest(request, generation.ReviewScopeIdentity()) != nil {
 		t.Fatal("the discussion request does not ask for model-finding-discussion-v1")
 	}
