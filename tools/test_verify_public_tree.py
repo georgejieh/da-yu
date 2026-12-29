@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import subprocess
 import tempfile
 import unittest
@@ -47,6 +48,9 @@ class TrackedBoundaryTest(unittest.TestCase):
             "pkg/CLAUDE.md",
             "GEMINI.md",
             ".cursorrules",
+            ".windsurfrules",
+            ".clinerules",
+            ".clinerules/go.md",
             ".claude/settings.json",
             ".claude/commands/review.md",
             ".cursor/rules/go.mdc",
@@ -63,6 +67,14 @@ class TrackedBoundaryTest(unittest.TestCase):
                     boundary.find_violations((*boundary.REQUIRED_PATHS, path)),
                     [f"tracked agent-tool configuration: {path}"],
                 )
+
+    def test_agent_tool_lists_match_the_go_rules(self):
+        source = Path(__file__).parents[1] / "internal/review/context_packet.go"
+        function = source.read_text(encoding="utf-8").split("func agentConfigurationPath(", 1)[1]
+        cases = re.findall(r"case (.+):\n", function.split("\n}\n", 1)[0])
+        file_names, directories = (frozenset(re.findall(r'"([^"]+)"', case)) for case in cases[:2])
+        self.assertEqual(boundary.AGENT_CONFIGURATION_FILE_NAMES, file_names)
+        self.assertEqual(boundary.AGENT_CONFIGURATION_DIRECTORIES, directories)
 
     def test_shipped_product_profiles_and_product_paths_are_accepted(self):
         accepted = (
