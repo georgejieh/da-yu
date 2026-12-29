@@ -2,6 +2,9 @@
 
 This page shows how to install `yu`, update it, and remove it.
 
+No release under the name Da Yu is out yet, so the scripts stop without
+installing anything. Until then, [build from source](#build-from-source).
+
 ## Install with one command
 
 On Linux (amd64):
