@@ -9,7 +9,7 @@ import (
 // Constants shared with shim/analyze.c.
 const (
 	shimABIVersion = 1
-	resultMagic    = 0x3153544f
+	resultMagic    = 0x31535559
 
 	statusOK             = 0
 	statusBadLanguage    = 1
@@ -186,7 +186,7 @@ type analysisResult struct {
 	regions []region
 }
 
-// decodeAnalysis decodes an ot_analyze result. Every count is checked
+// decodeAnalysis decodes an yu_analyze result. Every count is checked
 // against the bytes that remain before anything is allocated, and every
 // capture index and byte offset against the query and the source size.
 func decodeAnalysis(data []byte, info queryInfo, sourceSize int) (analysisResult, uint32, error) {

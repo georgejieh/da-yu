@@ -401,7 +401,7 @@ def languages_header(family: dict[str, object], grammars: dict[str, dict[str, ob
     """The X-macro list the shim expands into its language table."""
     lines = []
     for language in family["languages"]:
-        lines.append(f'OT_LANGUAGE("{language}", {grammars[language]["symbol"]})')
+        lines.append(f'YU_LANGUAGE("{language}", {grammars[language]["symbol"]})')
     return "\n".join(lines) + "\n"
 
 
@@ -454,7 +454,7 @@ def build_modules(repository: Path, manifest: dict[str, object], toolchain: Path
     for family in manifest["families"]:
         family_dir = build / family["name"]
         family_dir.mkdir()
-        (family_dir / "ot_languages.h").write_text(languages_header(family, grammars), encoding="ascii")
+        (family_dir / "yu_languages.h").write_text(languages_header(family, grammars), encoding="ascii")
         runtime = sources[manifest["runtime"]["source"]]
         jobs.append((f"{family['name']}/shim.o", ["-I", str(runtime / "lib/include"), "-I", str(family_dir), "-c", str(shim)]))
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:

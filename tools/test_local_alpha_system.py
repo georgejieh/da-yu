@@ -142,20 +142,20 @@ class LocalAlphaSystemTest(unittest.TestCase):
             revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
             marker = Path(candidate_directory) / "child.json"
             script = ("import json,os,pathlib,sys\n"
-                      f"pathlib.Path({str(marker)!r}).write_text(json.dumps({{'cwd':os.getcwd(),'home':os.environ.get('HOME'),'tmp':os.environ.get('TMPDIR'),'ambient':os.environ.get('OT_AMBIENT_CANARY')}}))\n"
+                      f"pathlib.Path({str(marker)!r}).write_text(json.dumps({{'cwd':os.getcwd(),'home':os.environ.get('HOME'),'tmp':os.environ.get('TMPDIR'),'ambient':os.environ.get('YU_AMBIENT_CANARY')}}))\n"
                       "if sys.argv[1] in ('verify-archive','recover'): raise SystemExit(0)\n"
                       "raise SystemExit(17)\n")
             candidate = self.marker_candidate(Path(candidate_directory), revision, marker, script=script)
             output = Path(output_parent) / "fresh"
             arguments = ["local_alpha_system.py", "--candidate", str(candidate), "--source-root", str(root), "--skip-browser", "--output", str(output)]
-            with patch.dict(os.environ, {"OT_AMBIENT_CANARY": "must-not-leak"}), patch.object(sys, "argv", arguments), self.assertRaisesRegex(RuntimeError, "command failed"):
+            with patch.dict(os.environ, {"YU_AMBIENT_CANARY": "must-not-leak"}), patch.object(sys, "argv", arguments), self.assertRaisesRegex(RuntimeError, "command failed"):
                 local_alpha_system.main()
             child = json.loads(marker.read_text())
             self.assertEqual(child['cwd'], str(output / 'sandbox'))
             self.assertEqual(child['home'], str(output / 'home'))
             self.assertNotEqual(child['tmp'], os.environ.get('TMPDIR'))
             self.assertEqual(Path(child['tmp']).parent, Path('/dev/shm'))
-            self.assertTrue(Path(child['tmp']).name.startswith('ot-'))
+            self.assertTrue(Path(child['tmp']).name.startswith('yu-'))
             self.assertFalse(Path(child['tmp']).is_symlink())
             self.assertIsNone(child['ambient'])
 

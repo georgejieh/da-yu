@@ -182,10 +182,10 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(
             build.languages_header(web, grammars).splitlines(),
             [
-                'OT_LANGUAGE("javascript", tree_sitter_javascript)',
-                'OT_LANGUAGE("typescript", tree_sitter_typescript)',
-                'OT_LANGUAGE("tsx", tree_sitter_tsx)',
-                'OT_LANGUAGE("html", tree_sitter_html)',
+                'YU_LANGUAGE("javascript", tree_sitter_javascript)',
+                'YU_LANGUAGE("typescript", tree_sitter_typescript)',
+                'YU_LANGUAGE("tsx", tree_sitter_tsx)',
+                'YU_LANGUAGE("html", tree_sitter_html)',
             ],
         )
 

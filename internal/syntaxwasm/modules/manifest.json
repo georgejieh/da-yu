@@ -25,12 +25,12 @@
       "-Wl,--strip-all"
     ],
     "shim": "internal/syntaxwasm/shim/analyze.c",
-    "shim_sha256": "59607d75110dce2603f7ad322d25e66fbafa3d9a1fc2a7ce2b644056e2072e7d"
+    "shim_sha256": "7552ba86b343e4aec8c09e2e1190572f1b28aaee917606ac115729f92f29a979"
   },
   "families": [
     {
-      "gzip_sha256": "96bd654c0845d01f9e19420f210dbba65170a175568b0f173874811b7913d4c8",
-      "gzip_size": 115367,
+      "gzip_sha256": "e3dee858fe4e9af46bf6bf9a48e8c22f8a094c05563da2f4ef682e73e7d93110",
+      "gzip_size": 115368,
       "languages": [
         "java"
       ],
@@ -99,12 +99,12 @@
       ],
       "module": "jvm.wasm.gz",
       "name": "jvm",
-      "wasm_sha256": "86caaff955acdb8f683db77162101f2f715a70a454cda0da55b0ab37c6d909f7",
+      "wasm_sha256": "a985c93e08926e6c07f64dc53b2987fef0f9ca94469557dcc1b70a462ddd30d2",
       "wasm_size": 598120
     },
     {
-      "gzip_sha256": "6afbf1b4452ce44a22c206d31c16fd230054bce5acffb24663e4d4776a675c76",
-      "gzip_size": 388280,
+      "gzip_sha256": "70d2b6e37060848cf31a7f858226bc8d6d7306a00d7056917ce7589c618008b6",
+      "gzip_size": 388281,
       "languages": [
         "javascript",
         "typescript",
@@ -179,12 +179,12 @@
       ],
       "module": "web.wasm.gz",
       "name": "web",
-      "wasm_sha256": "1010a8d7c535119677e31986986865961d01d1a5ccc22a5bf769aca55c9993a2",
+      "wasm_sha256": "7954df131db180bfc8553604a2661cdc24ab6c3b7c2e35c7fdcd578310445ae2",
       "wasm_size": 3498164
     },
     {
-      "gzip_sha256": "8318485742ff1495fbf60a3767ec95c60d2472f55ef0ae154329e66c4a8eceaa",
-      "gzip_size": 128421,
+      "gzip_sha256": "aff15d4286982d18daccfebc3006ac45b9b8a00039fbcbc7a80d4a406d0b3300",
+      "gzip_size": 128423,
       "languages": [
         "python"
       ],
@@ -253,12 +253,12 @@
       ],
       "module": "python.wasm.gz",
       "name": "python",
-      "wasm_sha256": "5c9a01cb45ae7a90158cf1d4f7786b02349505a9adc36b64579ca786bd766625",
+      "wasm_sha256": "1a8297a5b8e95698c71ae1f3a65ed41286dc0b85be8f361b27389c02317878dd",
       "wasm_size": 634763
     },
     {
-      "gzip_sha256": "3d7bccc3c65953723c0c37ad5c1ff4e48dd4fdda570dfdf64f468590277691a6",
-      "gzip_size": 405745,
+      "gzip_sha256": "f2b08b5c9c58c317ee40b92767df5108edadf0d4e55ea0b0954d832262fd1f06",
+      "gzip_size": 405746,
       "languages": [
         "c",
         "cpp"
@@ -328,12 +328,12 @@
       ],
       "module": "native.wasm.gz",
       "name": "native",
-      "wasm_sha256": "1c7a498459e44cf31c972569479cf49c6923265b6175d6f23b97c71fdab6f184",
+      "wasm_sha256": "14f3615e628ad108b9e826f0d6ffdd27c8a4af1bc0d0584015c42dc081533a7e",
       "wasm_size": 4264536
     },
     {
-      "gzip_sha256": "fa5b8351bb3e9f2f5a40beac3231b765667f625d11089ccd011a433f6751a7bd",
-      "gzip_size": 376203,
+      "gzip_sha256": "131c5fd8d9bf4acc8ff8bfb26c18abcf261b08ba86d5ec3f8c1941c114d75ab6",
+      "gzip_size": 376205,
       "languages": [
         "csharp"
       ],
@@ -402,12 +402,12 @@
       ],
       "module": "dotnet.wasm.gz",
       "name": "dotnet",
-      "wasm_sha256": "00db3ce4e677825b5f44430575785dc9f6b39f3ceca3b8903fe8cb40c60ef1eb",
+      "wasm_sha256": "c69917940c0c3ed53f1eab2a69ff95afe23a53af6a828979f57d2c180017215b",
       "wasm_size": 5516608
     },
     {
-      "gzip_sha256": "1a0723dc0a95a22457a82c936b6ff76d2dfc4fa376a1c4c8679bd2ddc5203baa",
-      "gzip_size": 420381,
+      "gzip_sha256": "df817dd59a7a8cc23c8910b9df809cc3b2ba95efecd067fb37f92c9bff922cb4",
+      "gzip_size": 420382,
       "languages": [
         "swift"
       ],
@@ -478,12 +478,12 @@
       ],
       "module": "swift.wasm.gz",
       "name": "swift",
-      "wasm_sha256": "3fa360950ea461ae8af01cd771fe1cc1a2f62fab7bf567752d5fa1d857b82a1e",
+      "wasm_sha256": "7adca0b1131a431cf002f9b05a084b118f90a1d798447b467e4f562789e255c7",
       "wasm_size": 4412479
     },
     {
-      "gzip_sha256": "d7942ab08d7ad7198c346bdfdbb7947c38c4047c87035597a6a00163b838328b",
-      "gzip_size": 181489,
+      "gzip_sha256": "5b68ca5a0511e5cdc02f05489f81c38894163b04c207c9c79bda7f9c2a70c467",
+      "gzip_size": 181490,
       "languages": [
         "rust"
       ],
@@ -552,11 +552,11 @@
       ],
       "module": "rust.wasm.gz",
       "name": "rust",
-      "wasm_sha256": "64af5d87f5fd5bbe1a6b2244407558623295d317b7a24c5d0871c48fd5eee0de",
+      "wasm_sha256": "bcf937c6cb85edc115e46765b212db26f926edeaf76ded35f10889625d1147fe",
       "wasm_size": 1308747
     },
     {
-      "gzip_sha256": "41fee9e5bd07d42681acf64a37f6e18e4fdb5dd5db13ee9621c05a1d7f40739e",
+      "gzip_sha256": "88ad92cfb51db40a192d4c5af4f733ba2f12f07e9b725d66fcce89806746aa11",
       "gzip_size": 173027,
       "languages": [
         "php"
@@ -627,11 +627,11 @@
       ],
       "module": "php.wasm.gz",
       "name": "php",
-      "wasm_sha256": "69422fd1524c60b1704ddb97fe167da0e95f6dda100cb860940c31628c889e80",
+      "wasm_sha256": "7e262d3fd87a1e0bf82a1712272324840985fcb6fcb48149008a40d36e13499c",
       "wasm_size": 1274122
     },
     {
-      "gzip_sha256": "5b3c5042eb92d35bd7c4208f2b1021d4b3c956bdd11d3b96c2f1acad6aab4884",
+      "gzip_sha256": "2a8b40357cf9e888862de827537743ce59d5db39716fb350fae448535a81f289",
       "gzip_size": 228187,
       "languages": [
         "ruby"
@@ -704,7 +704,7 @@
       ],
       "module": "ruby.wasm.gz",
       "name": "ruby",
-      "wasm_sha256": "f7c507cc1cf7df4c25b9208bf397e9ad395527ddeb559b11a1326cf6f8be62ea",
+      "wasm_sha256": "0b7e8a6c1b40312d086dbef1d0c1d835da0f177fa0954c1e2b25c3e52be3a60c",
       "wasm_size": 2300146
     }
   ],

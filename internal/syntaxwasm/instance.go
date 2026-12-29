@@ -41,8 +41,8 @@ func newInstance(ctx context.Context, runtime wazero.Runtime, compiled wazero.Co
 	inst := &instance{
 		mode:   mode,
 		module: module, memory: module.Memory(),
-		alloc: module.ExportedFunction("ot_alloc"), free: module.ExportedFunction("ot_free"),
-		loadQuery: module.ExportedFunction("ot_load_query"), analyze: module.ExportedFunction("ot_analyze"),
+		alloc: module.ExportedFunction("yu_alloc"), free: module.ExportedFunction("yu_free"),
+		loadQuery: module.ExportedFunction("yu_load_query"), analyze: module.ExportedFunction("yu_analyze"),
 		queries:  map[int]loadedQuery{},
 		pristine: true,
 	}
@@ -55,7 +55,7 @@ func newInstance(ctx context.Context, runtime wazero.Runtime, compiled wazero.Co
 
 func (inst *instance) check(ctx context.Context, languages []string) error {
 	m := inst.module
-	abi, describe, flag := m.ExportedFunction("ot_abi_version"), m.ExportedFunction("ot_describe"), m.ExportedFunction("ot_failure_flag_address")
+	abi, describe, flag := m.ExportedFunction("yu_abi_version"), m.ExportedFunction("yu_describe"), m.ExportedFunction("yu_failure_flag_address")
 	if inst.memory == nil || inst.alloc == nil || inst.free == nil || inst.loadQuery == nil || inst.analyze == nil || abi == nil || describe == nil || flag == nil {
 		return errModule
 	}

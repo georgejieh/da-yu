@@ -142,7 +142,7 @@ def create_private_tmp_alias(target: Path) -> Path:
         raise RuntimeError("private temporary target must be an owned mode-0700 directory")
     target = target.resolve()
     for _ in range(8):
-        alias = root / ("ot-" + secrets.token_hex(8))
+        alias = root / ("yu-" + secrets.token_hex(8))
         try:
             alias.symlink_to(target, target_is_directory=True)
             return alias
