@@ -198,12 +198,9 @@ type Session struct {
 	// customChecks, set with CustomChecks, sends EvaluateCustomChecks's
 	// requests.
 	customChecks *modelhandler.CustomCheckEvaluator
-	// summaryWriter, set in a codebase session, sends SummarizeCodebase's
-	// requests.
-	summaryWriter *modelhandler.CodebaseSummaryWriter
-	// questionWriter, set in a codebase session, sends AskCodebase's
-	// requests.
-	questionWriter *modelhandler.CodebaseQuestionWriter
+	// codebaseWriter, set in a codebase session, sends SummarizeCodebase's
+	// and AskCodebase's requests.
+	codebaseWriter *modelhandler.CodebaseWriter
 	// discussing marks a finding discussion session, whose runs Discuss
 	// reads, and rechecking a recheck session, whose runs Recheck reads.
 	discussing, rechecking bool
@@ -499,8 +496,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	var catalog runtimecatalog.PipelineCatalog
 	var checkWriter *modelhandler.CheckWriter
 	var customChecks *modelhandler.CustomCheckEvaluator
-	var summaryWriter *modelhandler.CodebaseSummaryWriter
-	var questionWriter *modelhandler.CodebaseQuestionWriter
+	var codebaseWriter *modelhandler.CodebaseWriter
 	if investigationPolicy == nil {
 		policyGenerationAuthority, err := runtimecatalog.NewGenerationPolicyAuthorizerFromRuntimePolicy(o.Policy, o.Inventory, ledger)
 		if err != nil {
@@ -702,15 +698,11 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 				}); ok {
 					answers = scanner.AnswerSecretScanner()
 				}
-				if summaryWriter, err = modelhandler.NewCodebaseSummaryWriter(store, dispatchers, ledger, generationAuthority, o.Clock, sanitizer, answers, o.Policy.ReviewPolicyIdentity(), classification, o.Retention); err != nil {
-					return nil, ErrInvalidSession
-				}
-				if questionWriter, err = modelhandler.NewCodebaseQuestionWriter(store, dispatchers, ledger, generationAuthority, o.Clock, sanitizer, answers, o.Policy.ReviewPolicyIdentity(), classification, o.Retention); err != nil {
+				if codebaseWriter, err = modelhandler.NewCodebaseWriter(store, dispatchers, ledger, generationAuthority, o.Clock, sanitizer, answers, o.Policy.ReviewPolicyIdentity(), classification, o.Retention); err != nil {
 					return nil, ErrInvalidSession
 				}
 				if retry != nil {
-					summaryWriter = summaryWriter.WithAnswerRetry(retry)
-					questionWriter = questionWriter.WithAnswerRetry(retry)
+					codebaseWriter = codebaseWriter.WithAnswerRetry(retry)
 				}
 			} else {
 				readiness, err := publicationhandler.NewReadinessHandler(store, diagnosticStore, o.Clock, o.Policy.ReviewPolicyIdentity(), o.Policy.Publication(), publicationScanner)
@@ -739,7 +731,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	}
 	// This nonce binds a live opened root capability, not a pathname or Git origin.
 	rootID := digest("da-yu/local-root-session/v1:" + hex.EncodeToString(nonce))
-	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, summaryWriter: summaryWriter, questionWriter: questionWriter, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil, codebase: codebase}
+	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, codebaseWriter: codebaseWriter, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil, codebase: codebase}
 	if investigationPolicy != nil {
 		profile, err := runtimecatalog.NewInvestigationProfileFromRuntimePolicy(o.Policy, o.Inventory, *investigationPolicy, dispatchers.Identity())
 		if err != nil {

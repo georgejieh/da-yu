@@ -110,8 +110,8 @@ func TestSummarizeCodebaseScansItsRequestAndItsAnswer(t *testing.T) {
 		secrets   int
 	}{
 		"a secret in the answer":    {sanitizer: summaryTestSanitizer{answers: summaryAnswerScan{}}, sent: 1, secrets: 1},
-		"an answer scan that fails": {sanitizer: summaryTestSanitizer{answers: summaryAnswerScan{err: scanFailed}}, want: modelhandler.ErrCodebaseSummaryAnswerUnchecked, sent: 1},
-		"a refused request":         {sanitizer: summaryTestSanitizer{answers: testsupport.CleanAnswerScanner{}, refused: refused}, want: modelhandler.ErrCodebaseSummaryRefused},
+		"an answer scan that fails": {sanitizer: summaryTestSanitizer{answers: summaryAnswerScan{err: scanFailed}}, want: modelhandler.ErrCodebaseAnswerUnchecked, sent: 1},
+		"a refused request":         {sanitizer: summaryTestSanitizer{answers: testsupport.CleanAnswerScanner{}, refused: refused}, want: modelhandler.ErrCodebaseRequestRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRmModelFixture(t, rmModelFixtureOptions{})

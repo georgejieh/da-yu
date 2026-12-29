@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,10 +21,10 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/codebaseplan"
-	modelhandler "github.com/georgejieh/da-yu/handlers/model"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/gateway"
+	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
@@ -167,57 +166,32 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	if err != nil {
 		return codebaseFail(stderr, 2, "--commit: %v", err)
 	}
-	graph, err := s.ensureIndexed(ctx, revision, stderr)
+	source, err := readCommitFacts(ctx, s, revision, stderr)
+	var ignored *codebaseplan.IgnoreNotAppliedError
+	if errors.As(err, &ignored) {
+		return refuse(2, ignored.Error()+" Nothing was sent.")
+	}
 	if err != nil {
 		return codebaseFail(stderr, 1, "%v", err)
 	}
-	limits := repoarch.DefaultLimits()
-	in, err := commitMapInput(ctx, s, graph, limits)
-	if err != nil {
-		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
-	}
-	m := repoarch.Build(in, limits)
-	kinds, notApplied := repoarch.AreaKinds(in, limits)
-	if len(notApplied) > 0 {
-		return refuse(2, (&codebaseplan.IgnoreNotAppliedError{Reasons: notApplied}).Error()+" Nothing was sent.")
-	}
-	conventions, err := commitConventions(ctx, s, graph)
-	if err != nil {
-		return codebaseFail(stderr, 1, "a file of the commit could not be read: %v", err)
-	}
 	commit := revision.Digest()
-	steeringFiles, err := summarySteeringFiles(ctx, checkout, commit)
+	steering, err := readSummarySteering(ctx, checkout, commit)
 	if err != nil {
 		return refuse(2, err.Error()+". Nothing was sent.")
 	}
-	steeringContent, _, err := readCommitBlob(ctx, checkout, commit, summarySteeringPath)
+	record, err := newSummaryRecord(commit, source.facts, steering)
 	if err != nil {
-		return refuse(2, fmt.Sprintf("%s cannot be read at %s: %v. Nothing was sent.", summarySteeringPath, initShort(commit), err))
+		return codebaseFail(stderr, 1, "%v", err)
 	}
-	steering, steeringCut, ok := summarySteeringText(steeringContent)
-	if !ok {
-		return refuse(2, summarySteeringPath+" is not plain text: it holds a control character or is not UTF-8. Nothing was sent.")
-	}
-	mapFacts := reviewcontext.SummaryFacts(m, conventions)
-	factsDigest, err := reviewcontext.FactsDigest(mapFacts)
-	if err != nil {
-		return codebaseFail(stderr, 1, "the facts of the commit could not be encoded: %v", err)
-	}
-	modulesDigest, err := reviewcontext.ModulesDigest(mapFacts)
-	if err != nil {
-		return codebaseFail(stderr, 1, "the modules of the commit could not be encoded: %v", err)
-	}
-	facts := rankedSummaryFacts(mapFacts, repoarch.RankModules(m))
+	facts := source.ranked()
 
-	command := latestReviewCommand(repo.template, "HEAD", "HEAD", latestReviewOptions{})
-	parsed, repository, _, _, err := parseLocalModelReview(command[3:])
-	if err != nil {
+	parsed, repository, err := codebaseRequestOptions(repo.template)
+	switch {
+	case errors.Is(err, errReviewInvestigates):
+		return refuse(2, "This setup's review runs as an investigation or with retained memory, which a summary does not support. Nothing was sent.")
+	case err != nil:
 		return refuse(2, "This setup's review settings cannot be used for a summary (for example a --timeout over 15m). Nothing was sent.")
 	}
-	if parsed.investigation != "" || parsed.retainedMemory != "" {
-		return refuse(2, "This setup's review runs as an investigation or with retained memory, which a summary does not support. Nothing was sent.")
-	}
-	parsed.codebase, parsed.summary, parsed.repositoryChecks, parsed.modelChecks = true, true, false, false
 	prepare, cancel := wallclock.WithTimeout(ctx, parsed.timeout)
 	defer cancel()
 	inputs, status := prepareLocalModelReview(prepare, &parsed, repository, evidence.RevisionIdentity{}, evidence.RevisionIdentity{}, stderr)
@@ -228,34 +202,23 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	case status != "":
 		return refuse(summaryUnstartedCode(status), "The summary could not be prepared. Nothing was sent.")
 	}
-	routes := localreview.EstimateFinderRoutes(inputs.inventory, inputs.policy, inputs.budgetTokens)
-	budget := summaryBudget{bytes: summaryCeiling(routes), transport: inputs.policy.ModelRequestTransport(inputs.inventory.Candidates())}
-	if len(routes.Routes) == 0 || budget.bytes == 0 {
+	routes, budget, ok := finderRequestBudget(inputs)
+	if !ok {
 		return refuse(1, "This setup has no finder route to send the summary to. Nothing was sent.")
 	}
 
-	files := newSummaryFiles(ctx, s, graph, kinds, steeringContent)
-	lists := readSummaryLists(files, m)
+	files := newSummaryFiles(ctx, s, source.graph, source.kinds, steering.content)
+	lists := readSummaryLists(files, source.repository)
 	moduleOf := summaryModuleOf(facts.Modules)
-	newScope := func() (audit.ReviewScope, error) { return newSummaryScope(parsed) }
-	requests, scope, err := planSummary(facts, lists, moduleOf, summaryCodebaseInput{steering: steering, note: o.note}, budget, newScope)
+	newScope := func() (audit.ReviewScope, error) { return newRunScope(parsed, "local-") }
+	requests, scope, err := planSummary(facts, lists, moduleOf, summaryCodebaseInput{steering: steering.text, note: o.note}, budget, newScope)
 	switch {
 	case errors.Is(err, errSummaryDoesNotFit):
 		return refuse(1, "The facts of the codebase alone do not fit the context of the smallest finder route, so no summary can be asked for. Nothing was sent.")
 	case err != nil:
 		return refuse(1, "The summary request could not be built. Nothing was sent.")
 	}
-	record := reviewcontext.SummaryRecord{
-		Contract:       reviewcontext.SummaryRecordContract,
-		SchemaVersion:  reviewcontext.SummaryRecordVersion,
-		Commit:         commit,
-		FactsDigest:    factsDigest,
-		ModulesDigest:  modulesDigest,
-		SteeringDigest: reviewcontext.SteeringDigest(steeringFiles),
-		Scope:          scope,
-		Cut:            reviewcontext.SummaryRecordCut{SteeringBytes: steeringCut},
-		Sections:       []reviewcontext.SummaryRecordSection{},
-	}
+	record.Scope = scope
 	for _, r := range requests {
 		addSummaryCut(&record.Cut.CodebaseSummaryCounts, r.cut)
 	}
@@ -263,13 +226,7 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		return refuse(1, "The summary would be too large to keep, so it was not asked for. Nothing was sent.")
 	}
 
-	declared := inputs.policy.Budget()
-	var estimate spending.Estimate
-	for i := range requests {
-		requests[i].cost = spending.PriceRequest(routes.Routes, requests[i].size, declared)
-		estimate.Add(requests[i].cost, true)
-		estimate.LargestRunMicroUSD = max(estimate.LargestRunMicroUSD, requests[i].cost.Reserved)
-	}
+	estimate := priceSummary(requests, routes, inputs.policy.Budget())
 	costCap := spending.CapFor(estimate, o.maxCostMicroUSD, o.maxCostSet)
 	w.say("  Summarizing the codebase at %s. A summary sends the codebase facts, signatures, documents and entry points to %s.", initShort(commit), repo.setup.destination())
 	for _, line := range (spending.EstimateView{Subject: summarySubject(requests, record.Scope), Estimate: estimate, Cap: costCap, Given: o.maxCostSet, CapFlag: "--max-cost"}).Lines() {
@@ -296,26 +253,15 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	inputs.chatGPT = newPlanReview(inputs, stderr)
 	var retried atomic.Uint64
 	var retryRefused atomic.Bool
-	retry := codebaseAnswerRetry(costCap, inputs.spending, &retried)
-	inputs.answerRetry = func(reserved uint64) bool {
-		allowed := retry(reserved)
-		retryRefused.Store(!allowed)
-		return allowed
-	}
-	sessionOptions, closeScan, status := memberSessionOptions(ctx, parsed, inputs)
+	inputs.answerRetry = notingRefusal(codebaseAnswerRetry(costCap, inputs.spending, &retried), &retryRefused)
+	session, closeSession, status, err := openCodebaseSession(ctx, parsed, inputs)
 	if status != "" {
 		return refuse(summaryUnstartedCode(status), "The summary could not be prepared. Nothing was sent.")
 	}
-	session, err := localreview.NewTargetSession(sessionOptions, review.ContextSpecialist{})
 	if err != nil {
-		_ = errors.Join(sessionOptions.ObjectsRoot.Close(), closeScan())
 		return refuse(1, "The model session could not be opened. Nothing was sent.")
 	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), localModelCleanupTimeout(parsed.timeout))
-		defer stop()
-		_ = errors.Join(session.Close(cleanup), closeScan())
-	}()
+	defer closeSession()
 
 	var parts []review.CodebaseSummaryPart
 	var final localreview.CodebaseSummaryResult
@@ -335,36 +281,21 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 			if len(parts) == 0 {
 				return stopped(1, i, fmt.Sprintf("No module summary kept a statement (%s), so the merge was not sent.", summaryDropReasons(record.DroppedStatements, record.SecretStatements)))
 			}
-			input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryMerge, Facts: summaryMergeFacts(facts), Parts: parts, SteeringFile: steering, Note: o.note}
+			input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryMerge, Facts: summaryMergeFacts(facts), Parts: parts, SteeringFile: steering.text, Note: o.note}
 			if r.request, err = composeMerge(r.scope.Identity(), input, budget); err != nil {
 				return stopped(1, i, "The merge request could not be built.")
 			}
 			record.Cut.Statements += r.request.NotListed().Statements
 		}
 		reservation := r.cost.Reserved
-		if !costCap.Reserve(reservation) {
-			limit, _ := costCap.Limit()
-			spent, _ := costCap.Spent()
-			need := strings.TrimPrefix(spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation)), "$")
-			return stopped(3, i, fmt.Sprintf("The next request may cost up to %s, which could pass the cost cap of %s; run it again with --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), need))
-		}
-		if !inputs.spending.reserve(reservation) {
-			costCap.Settle(reservation, 0, true)
-			return stopped(3, i, "The next request could reach a key's spending limit.")
-		}
-		if inputs.chatGPT.refuse(ctx) {
-			costCap.Settle(reservation, 0, true)
-			inputs.spending.release(reservation)
-			return stopped(3, i, "The ChatGPT plan is paused.")
+		if why := reserveSummaryRequest(ctx, inputs, costCap, reservation); why != "" {
+			return stopped(3, i, why)
 		}
 		before := retried.Load()
 		retryRefused.Store(false)
 		result, sendErr := session.SummarizeCodebase(ctx, r.scope, r.request, files.lines, files)
 		held := spending.Sum(reservation, retried.Load()-before)
-		spent, spentKnown := result.Spend.UpperBoundMicroUSD, result.Spend.AllKnown
-		if result.Spend.RequestsSent == 0 {
-			spent, spentKnown = 0, true
-		}
+		spent, spentKnown := codebaseRequestCost(result.Spend)
 		costCap.Settle(held, spent, spentKnown)
 		inputs.spending.recordCost(r.scope.ReviewRunID(), result.Spend, spent, spentKnown)
 		inputs.spending.release(held)
@@ -412,7 +343,69 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	if err != nil {
 		return refuse(1, fmt.Sprintf("The summary could not be kept: %v.", err))
 	}
-	switch o.format {
+	return writeSummary(stdout, stderr, o.format, record)
+}
+
+// newSummaryRecord is the record of a summary of commit before its requests
+// are planned.
+func newSummaryRecord(commit string, facts review.CodebaseSummaryFacts, steering summarySteering) (reviewcontext.SummaryRecord, error) {
+	factsDigest, err := reviewcontext.FactsDigest(facts)
+	if err != nil {
+		return reviewcontext.SummaryRecord{}, fmt.Errorf("the facts of the commit could not be encoded: %w", err)
+	}
+	modulesDigest, err := reviewcontext.ModulesDigest(facts)
+	if err != nil {
+		return reviewcontext.SummaryRecord{}, fmt.Errorf("the modules of the commit could not be encoded: %w", err)
+	}
+	return reviewcontext.SummaryRecord{
+		Contract:       reviewcontext.SummaryRecordContract,
+		SchemaVersion:  reviewcontext.SummaryRecordVersion,
+		Commit:         commit,
+		FactsDigest:    factsDigest,
+		ModulesDigest:  modulesDigest,
+		SteeringDigest: reviewcontext.SteeringDigest(steering.files),
+		Cut:            reviewcontext.SummaryRecordCut{SteeringBytes: steering.cut},
+		Sections:       []reviewcontext.SummaryRecordSection{},
+	}, nil
+}
+
+// priceSummary prices each request on routes and returns the estimate of
+// them all.
+func priceSummary(requests []summaryRequest, routes localreview.EstimatedRoutes, declared provider.ModelCostBudget) spending.Estimate {
+	var estimate spending.Estimate
+	for i := range requests {
+		requests[i].cost = spending.PriceRequest(routes.Routes, requests[i].size, declared)
+		estimate.Add(requests[i].cost, true)
+		estimate.LargestRunMicroUSD = max(estimate.LargestRunMicroUSD, requests[i].cost.Reserved)
+	}
+	return estimate
+}
+
+// reserveSummaryRequest reserves a request's most cost against the cost cap
+// and the keys' spending limits. It returns why the request cannot be sent,
+// with nothing left reserved, or "".
+func reserveSummaryRequest(ctx context.Context, inputs localModelReviewInputs, costCap *spending.Cap, reservation uint64) string {
+	if !costCap.Reserve(reservation) {
+		limit, _ := costCap.Limit()
+		spent, _ := costCap.Spent()
+		need := strings.TrimPrefix(spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation)), "$")
+		return fmt.Sprintf("The next request may cost up to %s, which could pass the cost cap of %s; run it again with --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
+	}
+	if !inputs.spending.reserve(reservation) {
+		costCap.Settle(reservation, 0, true)
+		return "The next request could reach a key's spending limit."
+	}
+	if inputs.chatGPT.refuse(ctx) {
+		costCap.Settle(reservation, 0, true)
+		inputs.spending.release(reservation)
+		return "The ChatGPT plan is paused."
+	}
+	return ""
+}
+
+// writeSummary prints a kept summary in format.
+func writeSummary(stdout, stderr io.Writer, format string, record reviewcontext.SummaryRecord) int {
+	switch format {
 	case "json":
 		return writeIndexJSON(stdout, stderr, record)
 	case "markdown":
@@ -450,7 +443,7 @@ func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf
 		return nil, reviewcontext.SummaryRecordScope{}, err
 	}
 	base := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryWhole, Facts: facts, SteeringFile: shared.steering, Note: shared.note}
-	whole, _, full, err := composeSummary(scope.Identity(), base, lists, budget)
+	whole, full, err := composeSummary(scope.Identity(), base, lists, budget)
 	listed := summaryListedModules(facts)
 	if err != nil && !errors.Is(err, errSummaryDoesNotFit) {
 		return nil, reviewcontext.SummaryRecordScope{}, err
@@ -482,7 +475,7 @@ func planSummary(facts review.CodebaseSummaryFacts, lists summaryLists, moduleOf
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
 		input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryModule, Module: module, Facts: summaryModuleFacts(facts, module, moduleOf), SteeringFile: shared.steering, Note: shared.note}
-		request, _, _, err := composeSummary(scope.Identity(), input, lists.within(module, moduleOf), budget)
+		request, _, err := composeSummary(scope.Identity(), input, lists.within(module, moduleOf), budget)
 		if err != nil {
 			return nil, reviewcontext.SummaryRecordScope{}, err
 		}
@@ -590,11 +583,6 @@ func addSummaryCut(total *review.CodebaseSummaryCounts, c review.CodebaseSummary
 	total.Statements += c.Statements
 }
 
-// newSummaryScope is the scope of one summary request.
-func newSummaryScope(options localModelReviewOptions) (audit.ReviewScope, error) {
-	return newRunScope(options, "local-")
-}
-
 // newRunScope is a scope whose run ID is prefix and a random nonce.
 func newRunScope(options localModelReviewOptions, prefix string) (audit.ReviewScope, error) {
 	nonce := make([]byte, 32)
@@ -631,24 +619,18 @@ func summarySteeringText(content []byte) (string, int, bool) {
 // summaryFailure is the exit status of a request that did not end with a
 // summary, and why.
 func summaryFailure(ctx context.Context, err error) (int, string) {
-	if _, over := gateway.RouteContextShortfallOf(err); over {
-		return 3, "The request does not fit the context of the route it was sent to."
-	}
+	_, over := gateway.RouteContextShortfallOf(err)
+	var secret review.CodebaseSecretError
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && !over:
 		return 3, "The summary was stopped."
-	case errors.Is(err, review.ErrCodebaseSummarySecret):
-		return 3, fmt.Sprintf("The secret scan found a secret in the %s; that request was not sent.", strings.Join(review.CodebaseSummarySecretKinds(err), ", "))
-	case errors.Is(err, modelhandler.ErrCodebaseSummaryRefused):
-		return 3, "The request was refused before it was sent: the secret scan could not finish, or no route was allowed to take it."
-	case errors.Is(err, modelhandler.ErrCodebaseSummaryNotAnswered):
-		return 3, "The provider did not answer the request."
+	case errors.As(err, &secret):
+		return 3, fmt.Sprintf("The secret scan found a secret in the %s; that request was not sent.", strings.Join(secret.Kinds, ", "))
 	case errors.Is(err, review.ErrInvalidCodebaseSummaryAnswer):
 		return 1, "The model's answer was not a usable summary, also when asked again."
-	case errors.Is(err, modelhandler.ErrCodebaseSummaryAnswerUnchecked):
-		return 1, "The model's answer came back, but the answer scan could not check its statements for secrets."
 	}
-	return 1, "The request could not be sent."
+	code, why := codebaseRequestFailure(err)
+	return code, strings.ToUpper(why[:1]) + why[1:]
 }
 
 // summaryDropReasons words the statements dropped from an answer.
@@ -698,6 +680,33 @@ func summaryCutText(cut reviewcontext.SummaryRecordCut) string {
 	return strings.Join(parts, ", ")
 }
 
+// summarySteering is what steers a summary of a commit: the files, the
+// steering file's content, its text as a request carries it and the bytes
+// cut off that text.
+type summarySteering struct {
+	files   []reviewcontext.SteeringFile
+	content []byte
+	text    string
+	cut     int
+}
+
+// readSummarySteering reads what steers a summary of commit.
+func readSummarySteering(ctx context.Context, checkout, commit string) (summarySteering, error) {
+	files, err := summarySteeringFiles(ctx, checkout, commit)
+	if err != nil {
+		return summarySteering{}, err
+	}
+	content, _, err := readCommitBlob(ctx, checkout, commit, summarySteeringPath)
+	if err != nil {
+		return summarySteering{}, fmt.Errorf("%s cannot be read at %s: %w", summarySteeringPath, initShort(commit), err)
+	}
+	text, cut, ok := summarySteeringText(content)
+	if !ok {
+		return summarySteering{}, errors.New(summarySteeringPath + " is not plain text: it holds a control character or is not UTF-8")
+	}
+	return summarySteering{files: files, content: content, text: text, cut: cut}, nil
+}
+
 // summarySteeringFiles are the files that steer a summary of commit, with
 // the blob each has there.
 func summarySteeringFiles(ctx context.Context, checkout, commit string) ([]reviewcontext.SteeringFile, error) {
@@ -732,36 +741,8 @@ func keepCodebaseSummary(ctx context.Context, dir, commit string, encoded []byte
 	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, name), encoded, fileauthority.MaxProtectedWriteBytes, nil); err != nil {
 		return err
 	}
-	pruneCodebaseSummaries(folder, name)
+	keepNewestFiles(folder, name, summaryRecordName, maxSummaryRecords)
 	return nil
-}
-
-// pruneCodebaseSummaries keeps the summary written, named written, and the
-// newest of the others by write time, maxSummaryRecords in all, and
-// removes the rest of folder's summaries. The caller holds the summary
-// lock.
-func pruneCodebaseSummaries(folder, written string) {
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return
-	}
-	type kept struct {
-		name string
-		at   time.Time
-	}
-	var records []kept
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !summaryRecordName.MatchString(entry.Name()) || entry.Name() == written {
-			continue
-		}
-		if info, err := entry.Info(); err == nil {
-			records = append(records, kept{entry.Name(), info.ModTime()})
-		}
-	}
-	slices.SortFunc(records, func(a, b kept) int { return cmp.Or(b.at.Compare(a.at), strings.Compare(b.name, a.name)) })
-	for _, record := range records[min(len(records), maxSummaryRecords-1):] {
-		_ = os.Remove(filepath.Join(folder, record.name))
-	}
 }
 
 // summarySectionTitles are the section headings of a printed summary.

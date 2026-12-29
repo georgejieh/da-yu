@@ -3,18 +3,13 @@ package review
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/provider"
-	"github.com/georgejieh/da-yu/internal/secretscan"
 	reviewschema "github.com/georgejieh/da-yu/schemas/review"
 )
 
@@ -55,7 +50,6 @@ const (
 	MaxQuestionConventions  = 6
 	MaxQuestionTurns        = MaxDiscussionTurns
 	maxQuestionHistoryBytes = maxDiscussionHistoryBytes
-	maxQuestionPayloadBytes = 2 << 20
 
 	// The bounds of an answer.
 	MaxAnswerStatements     = 16
@@ -81,17 +75,9 @@ const (
 	QuestionInputSources  = "sources"
 )
 
-var (
-	// ErrInvalidCodebaseQuestion identifies a question request that cannot
-	// be built or bound.
-	ErrInvalidCodebaseQuestion = errors.New("invalid codebase question request")
-	// ErrInvalidCodebaseAnswer identifies an answer that is not a
-	// da-yu/codebase-answer document within its bounds.
-	ErrInvalidCodebaseAnswer = errors.New("invalid codebase answer")
-	// ErrCodebaseQuestionSecret is a request whose repository data the
-	// secret scan found a secret in; it is never sent.
-	ErrCodebaseQuestionSecret = errors.New("a secret was found in the codebase question request; nothing was sent")
-)
+// ErrInvalidCodebaseAnswer identifies an answer that is not a
+// da-yu/codebase-answer document within its bounds.
+var ErrInvalidCodebaseAnswer = errors.New("invalid codebase answer")
 
 const (
 	codebaseQuestionSentence             = "Return only one JSON object matching output_schema, with contract da-yu/codebase-answer, schema_version 1 and statements. Do not include Markdown fences, commentary, or extra fields. Answer conversation.question, a question about the codebase at commit_id, in 1 to 16 statements, each plain text on one line of at most 600 characters, without Markdown or HTML, and at most 4000 characters together. Answer only from what this request contains. When this request does not contain the answer, say so in one statement without citations. Never include secrets, credentials, keys or tokens in a statement."
@@ -209,7 +195,7 @@ type questionTurnWire struct {
 // CodebaseQuestionRequest is one codebase question request, bound to a
 // review scope.
 type CodebaseQuestionRequest struct {
-	identity, reviewScopeIdentity, payload string
+	codebaseRequest[codebaseQuestionWire]
 }
 
 // NewCodebaseQuestionRequest builds the question request of input for
@@ -222,7 +208,7 @@ type CodebaseQuestionRequest struct {
 func NewCodebaseQuestionRequest(reviewScopeIdentity, commit string, input CodebaseQuestionInput) (CodebaseQuestionRequest, error) {
 	if !validCandidateDigest(reviewScopeIdentity) || !validIntentCommitID(commit) || len(input.Earlier) > maxDiscussionDropped+MaxQuestionTurns ||
 		len(input.Sources) > MaxQuestionSources || !validCodebaseCount(input.SourcesOmitted) {
-		return CodebaseQuestionRequest{}, ErrInvalidCodebaseQuestion
+		return CodebaseQuestionRequest{}, ErrInvalidCodebaseRequest
 	}
 	instructions, schema, err := codebaseQuestionOutputContract()
 	if err != nil {
@@ -265,29 +251,8 @@ func NewCodebaseQuestionRequest(reviewScopeIdentity, commit string, input Codeba
 		FactsNotListed: counts, CodebaseSummary: input.Summary.wire, Sources: sources, SourcesNotListed: input.SourcesOmitted,
 		ReviewScopeIdentity: reviewScopeIdentity,
 	}
-	payload, err := json.Marshal(wire)
-	if err != nil || len(payload) > maxQuestionPayloadBytes {
-		return CodebaseQuestionRequest{}, ErrInvalidCodebaseQuestion
-	}
-	digest := sha256.Sum256(payload)
-	value := CodebaseQuestionRequest{identity: hex.EncodeToString(digest[:]), reviewScopeIdentity: reviewScopeIdentity, payload: string(payload)}
-	if err := value.Validate(); err != nil {
-		return CodebaseQuestionRequest{}, err
-	}
-	return value, nil
-}
-
-// Identity is the SHA-256 digest of the request payload.
-func (r CodebaseQuestionRequest) Identity() string { return r.identity }
-
-// ReviewScopeIdentity is the identity of the scope the request is bound to.
-func (r CodebaseQuestionRequest) ReviewScopeIdentity() string { return r.reviewScopeIdentity }
-
-func (r CodebaseQuestionRequest) Payload() []byte {
-	if r.payload == "" {
-		return nil
-	}
-	return []byte(r.payload)
+	request, err := newCodebaseRequest(reviewScopeIdentity, wire)
+	return CodebaseQuestionRequest{request}, err
 }
 
 // Sent counts what the request carries.
@@ -306,55 +271,6 @@ func (r CodebaseQuestionRequest) Sent() CodebaseQuestionSent {
 	return sent
 }
 
-// ProviderRequest returns the request as it is sanitized and sent.
-func (r CodebaseQuestionRequest) ProviderRequest() (provider.Request, error) {
-	if err := r.Validate(); err != nil {
-		return provider.Request{}, err
-	}
-	request, err := provider.NewRequest(provider.CapabilityReviewV1, "application/json", []byte(r.payload))
-	if err != nil || ValidateCandidateModelRequest(request, r.reviewScopeIdentity) != nil {
-		return provider.Request{}, ErrInvalidCodebaseQuestion
-	}
-	return request, nil
-}
-
-// Validate checks the payload's identity, contract and structure.
-func (r CodebaseQuestionRequest) Validate() error {
-	_, err := r.wire()
-	return err
-}
-
-func (r CodebaseQuestionRequest) wire() (codebaseQuestionWire, error) {
-	digest := sha256.Sum256([]byte(r.payload))
-	if !validCandidateDigest(r.identity) || hex.EncodeToString(digest[:]) != r.identity {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	wire, err := decodeCodebaseQuestionWire([]byte(r.payload))
-	if err != nil || !validCodebaseQuestionWire(wire, r.reviewScopeIdentity) {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	return wire, nil
-}
-
-// SecretFieldKinds names, in request order and once each, the kinds of
-// input of the fields in which receipt, the receipt of this request's scan,
-// records a secret. It is empty when the scan found none.
-func (r CodebaseQuestionRequest) SecretFieldKinds(receipt SanitizedEgressReceipt) []string {
-	wire, err := r.wire()
-	if err != nil {
-		return nil
-	}
-	var kinds []string
-	codebaseQuestionFields(&wire, func(kind string, _ FieldRole, _ *string) { kinds = append(kinds, kind) })
-	var found []string
-	for _, field := range receipt.Fields() {
-		if len(field.Matches) > 0 && field.Ordinal >= 0 && field.Ordinal < len(kinds) && !slices.Contains(found, kinds[field.Ordinal]) {
-			found = append(found, kinds[field.Ordinal])
-		}
-	}
-	return found
-}
-
 // RejectDuplicateJSONKeys refuses a document that is not one JSON value or
 // that repeats a key in one of its objects, as a model answer is refused.
 func RejectDuplicateJSONKeys(payload []byte) error {
@@ -367,83 +283,22 @@ func SentCodebaseQuestion(sanitized SanitizedModelRequest) (string, bool) {
 	if sanitized.Validate() != nil {
 		return "", false
 	}
-	wire, err := decodeCodebaseQuestionWire(sanitized.request.Payload())
-	if err != nil {
+	payload := sanitized.request.Payload()
+	wire, err := decodeCodebaseRequestWire[codebaseQuestionWire](payload)
+	if err != nil || contextPacketTask(payload) != codebaseQuestionTask {
 		return "", false
 	}
 	return wire.Conversation.Question, true
 }
 
-func (r CodebaseQuestionRequest) String() string { return "codebase question request" }
-func (r CodebaseQuestionRequest) GoString() string {
-	return "review.CodebaseQuestionRequest{<redacted>}"
-}
-func (r CodebaseQuestionRequest) Format(state fmt.State, verb rune) {
-	writeRedactedReviewFormat(state, verb, "codebase question request", "review.CodebaseQuestionRequest{<redacted>}")
-}
-
-// codebaseQuestionSecretError is ErrCodebaseQuestionSecret with the kinds
-// of input the secrets were found in.
-type codebaseQuestionSecretError struct{ kinds []string }
-
-func (e codebaseQuestionSecretError) Error() string {
-	return "a secret was found in the codebase question request's " + strings.Join(e.kinds, ", ") + "; nothing was sent"
-}
-func (e codebaseQuestionSecretError) Unwrap() error { return ErrCodebaseQuestionSecret }
-
-// NewCodebaseQuestionSecretError returns ErrCodebaseQuestionSecret naming
-// the kinds of input that held a secret.
-func NewCodebaseQuestionSecretError(kinds []string) error {
-	return codebaseQuestionSecretError{kinds: slices.Clone(kinds)}
-}
-
-// CodebaseQuestionSecretKinds returns the kinds of input an error of
-// NewCodebaseQuestionSecretError names.
-func CodebaseQuestionSecretKinds(err error) []string {
-	var secret codebaseQuestionSecretError
-	if !errors.As(err, &secret) {
-		return nil
-	}
-	return slices.Clone(secret.kinds)
-}
-
-// codebaseQuestionPayload reports whether a generation context payload
-// names the codebase_question task.
-func codebaseQuestionPayload(payload []byte) bool {
-	var header struct {
-		Contract string `json:"contract"`
-		Task     string `json:"task"`
-	}
-	return json.Unmarshal(payload, &header) == nil && header.Contract == "da-yu/review-context-packet" && header.Task == codebaseQuestionTask
-}
-
-func decodeCodebaseQuestionWire(payload []byte) (codebaseQuestionWire, error) {
-	if len(payload) > maxQuestionPayloadBytes {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	var wire codebaseQuestionWire
-	if err := decoder.Decode(&wire); err != nil {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	canonical, err := json.Marshal(wire)
-	if err != nil || !bytes.Equal(canonical, payload) || wire.Contract != "da-yu/review-context-packet" || wire.SchemaVersion != modelGenerationContextVersion || wire.Task != codebaseQuestionTask {
-		return codebaseQuestionWire{}, ErrInvalidCodebaseQuestion
-	}
-	return wire, nil
-}
-
-// validCodebaseQuestionWire checks the contract binding, authorities,
-// conversation, facts, summary, sources and bounds of a question request.
+// valid checks the contract binding, authorities, conversation, facts,
+// summary, sources and bounds of a question request.
 // Secret scanning masks text in place with as many bytes, so a sanitized
 // copy passes too.
-func validCodebaseQuestionWire(w codebaseQuestionWire, reviewScopeIdentity string) bool {
+func (w codebaseQuestionWire) valid(reviewScopeIdentity string) bool {
 	instructions, schema, err := codebaseQuestionOutputContract()
-	if err != nil || w.OutputSchemaIdentity != ModelCodebaseAnswerSchemaIdentity || w.Instructions != "" || w.InstructionsIdentity != modelInstructionsIdentity(instructions) ||
+	if err != nil || w.Contract != "da-yu/review-context-packet" || w.SchemaVersion != modelGenerationContextVersion || w.Task != codebaseQuestionTask ||
+		w.OutputSchemaIdentity != ModelCodebaseAnswerSchemaIdentity || w.Instructions != "" || w.InstructionsIdentity != modelInstructionsIdentity(instructions) ||
 		!bytes.Equal(w.OutputSchema, schema) || w.TextAuthority != codebaseSummaryAuthority || !validCandidateDigest(reviewScopeIdentity) || w.ReviewScopeIdentity != reviewScopeIdentity ||
 		!validIntentCommitID(w.CommitID) || !validQuestionConversation(w.Conversation) || !validSummaryCounts(w.FactsNotListed) || !validSummaryContextWire(w.CodebaseSummary) ||
 		w.Sources == nil || len(w.Sources) > MaxQuestionSources || !validCodebaseCount(w.SourcesNotListed) {
@@ -462,9 +317,7 @@ func validCodebaseQuestionWire(w codebaseQuestionWire, reviewScopeIdentity strin
 			}
 		}
 	}
-	fields := 0
-	codebaseQuestionFields(&w, func(string, FieldRole, *string) { fields++ })
-	return fields <= maximumSanitizedFields
+	return len(w.inputKinds()) <= maximumSanitizedFields
 }
 
 func validQuestionConversation(c questionConversationWire) bool {
@@ -530,6 +383,12 @@ func codebaseQuestionFields(w *codebaseQuestionWire, visit func(kind string, rol
 	}
 }
 
+func (w codebaseQuestionWire) inputKinds() []string {
+	var kinds []string
+	codebaseQuestionFields(&w, func(kind string, _ FieldRole, _ *string) { kinds = append(kinds, kind) })
+	return kinds
+}
+
 func appendCodebaseQuestionFieldReferences(fields []sanitizedFieldReference, w *codebaseQuestionWire) []sanitizedFieldReference {
 	codebaseQuestionFields(w, func(_ string, role FieldRole, value *string) {
 		fields = append(fields, sanitizedFieldReference{role, value})
@@ -558,7 +417,7 @@ func questionSentTexts(w *codebaseQuestionWire) []sentText {
 func ParseCodebaseAnswer(response provider.Response, request CodebaseQuestionRequest) (CodebaseAnswer, error) {
 	wire, err := request.wire()
 	if err != nil {
-		return CodebaseAnswer{}, ErrInvalidCodebaseQuestion
+		return CodebaseAnswer{}, ErrInvalidCodebaseRequest
 	}
 	if response.Validate() != nil || response.Capability() != provider.CapabilityReviewV1 {
 		return CodebaseAnswer{}, ErrInvalidCodebaseAnswer
@@ -648,28 +507,16 @@ func checkedCodebaseAnswer(statements []summaryStatementWire, wire codebaseQuest
 // and drops each one in which it finds a secret, counting them in
 // SecretStatements. It fails when the scan does not complete.
 func DropSecretAnswerStatements(ctx context.Context, scanner AnswerSecretScanner, answer CodebaseAnswer) (CodebaseAnswer, error) {
-	if scanner == nil {
-		return CodebaseAnswer{}, sanitizationError(secretscan.FailurePolicy)
-	}
 	texts := make([]string, len(answer.Statements))
 	for i, statement := range answer.Statements {
 		texts[i] = statement.Text
 	}
-	found, err := scanner.FindSecrets(ctx, texts)
-	if err == nil && len(found) != len(texts) {
-		err = sanitizationError(secretscan.FailurePolicy)
-	}
+	found, err := findAnswerSecrets(ctx, scanner, texts)
 	if err != nil {
 		return CodebaseAnswer{}, err
 	}
 	out := answer
-	out.Statements = []CodebaseAnswerStatement{}
-	for i, statement := range answer.Statements {
-		if found[i] {
-			out.SecretStatements++
-			continue
-		}
-		out.Statements = append(out.Statements, statement)
-	}
+	out.Statements = withoutSecrets(answer.Statements, found)
+	out.SecretStatements += len(answer.Statements) - len(out.Statements)
 	return out, nil
 }

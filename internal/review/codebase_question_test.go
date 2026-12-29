@@ -317,8 +317,9 @@ func TestCodebaseQuestionTextIsSecretScannedBeforeEgress(t *testing.T) {
 		if kinds := request.SecretFieldKinds(receipt); !slices.Equal(kinds, []string{QuestionInputSummary}) || !request.Sent().Summary {
 			t.Fatalf("secret kinds=%q", kinds)
 		}
-		refusal := NewCodebaseQuestionSecretError(request.SecretFieldKinds(receipt))
-		if !errors.Is(refusal, ErrCodebaseQuestionSecret) || !strings.Contains(refusal.Error(), "nothing was sent") || !slices.Equal(CodebaseQuestionSecretKinds(refusal), []string{QuestionInputSummary}) {
+		var refusal error = CodebaseSecretError{Kinds: request.SecretFieldKinds(receipt)}
+		var named CodebaseSecretError
+		if !errors.As(refusal, &named) || !slices.Equal(named.Kinds, []string{QuestionInputSummary}) || !strings.Contains(refusal.Error(), QuestionInputSummary) || !strings.Contains(refusal.Error(), "nothing was sent") {
 			t.Fatalf("refusal=%v", refusal)
 		}
 	})

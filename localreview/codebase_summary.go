@@ -31,18 +31,18 @@ type CodebaseSummaryResult struct {
 // lines gives the line counts of the commit's files the citations are
 // checked against, and files the files the secret scan reads around the
 // file text the request sends. scope is used for nothing else: no review
-// runs in it afterwards. A request the secret scan finds a secret in is not sent, and
-// its error names the kinds of input that held one (see
-// review.CodebaseSummarySecretKinds). It fails, before anything is sent,
-// with ErrSummaryUnavailable, ErrSessionClosed or ErrSessionBusy.
+// runs in it afterwards. A request the secret scan finds a secret in is not
+// sent, and its error is a review.CodebaseSecretError. It fails, before
+// anything is sent, with ErrSummaryUnavailable, ErrSessionClosed or
+// ErrSessionBusy.
 func (s *Session) SummarizeCodebase(ctx context.Context, scope audit.ReviewScope, request review.CodebaseSummaryRequest, lines review.CodebaseSummaryLines, files review.SanitizationFiles) (CodebaseSummaryResult, error) {
-	if s == nil || s.summaryWriter == nil || request.ReviewScopeIdentity() != scope.Identity() {
+	if s == nil || s.codebaseWriter == nil || request.ReviewScopeIdentity() != scope.Identity() {
 		return CodebaseSummaryResult{}, ErrSummaryUnavailable
 	}
 	var result CodebaseSummaryResult
 	tokens, spend, err := s.sendCodebaseRequest(ctx, scope, ErrSummaryUnavailable, func(execution context.Context, retryDelayMilliseconds uint32) error {
 		var err error
-		result.Summary, result.Route, err = s.summaryWriter.Write(execution, scope, retryDelayMilliseconds, request, lines, files)
+		result.Summary, result.Route, err = s.codebaseWriter.WriteSummary(execution, scope, retryDelayMilliseconds, request, lines, files)
 		return err
 	})
 	result.Tokens, result.Spend = tokens, spend

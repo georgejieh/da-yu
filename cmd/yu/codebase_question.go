@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/codebaseplan"
-	modelhandler "github.com/georgejieh/da-yu/handlers/model"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/gateway"
@@ -22,7 +20,6 @@ import (
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
-	"github.com/georgejieh/da-yu/repoarch"
 	"github.com/georgejieh/da-yu/reviewcontext"
 )
 
@@ -84,27 +81,9 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	if err != nil {
 		return refuse(1, fmt.Sprintf("the checkout path cannot be used (%v). Nothing was sent.", err))
 	}
-	id, size := request.Conversation, 0
-	if request.Continue {
-		entries := conversationEntries(folder, home)
-		if len(entries) == 0 {
-			return refuse(2, "this checkout has no conversation to continue. Nothing was sent.", "yu ask QUESTION")
-		}
-		id = entries[0].ID
-	}
-	conversation := reviewapp.Conversation{ID: id, Checkout: home, Turns: []reviewapp.QuestionTurn{}}
-	if id != "" {
-		if conversation, size, err = readConversation(folder, id); err != nil {
-			return refuse(2, fmt.Sprintf("conversation %s cannot be read (%s). Nothing was sent.", id, terminalText(err.Error(), 200)), "yu ask QUESTION")
-		}
-		if !sameCheckout(conversation.Checkout, home) {
-			return refuse(2, fmt.Sprintf("conversation %s belongs to another checkout of this repository. Nothing was sent.", id), "yu ask QUESTION")
-		}
-	} else if conversation.ID, err = newConversationID(); err != nil {
-		return refuse(1, fmt.Sprintf("a conversation ID could not be made (%v). Nothing was sent.", err))
-	}
-	if size+maxQuestionTurnBytes > fileauthority.MaxProtectedWriteBytes {
-		return refuse(3, fmt.Sprintf("conversation %s has no room for another question. Nothing was sent; ask it in a new conversation.", conversation.ID), "yu ask QUESTION")
+	conversation, problem := questionConversation(folder, home, request)
+	if problem != nil {
+		return refuse(problem.code, problem.text, problem.next...)
 	}
 
 	s, err := openIndexSessionAt(ctx, checkout, repo.directory)
@@ -122,51 +101,108 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	}
 	head, headErr := s.commit(ctx, "HEAD")
 	isHead := headErr == nil && head.Digest() == revision.Digest()
-	graph, err := s.ensureIndexed(ctx, revision, notices)
+	source, err := readCommitFacts(ctx, s, revision, notices)
+	var ignored *codebaseplan.IgnoreNotAppliedError
+	if errors.As(err, &ignored) {
+		return refuse(2, ignored.Error()+" Nothing was sent.")
+	}
 	if err != nil {
 		return refuse(1, fmt.Sprintf("%v. Nothing was sent.", err))
 	}
-	limits := repoarch.DefaultLimits()
-	in, err := commitMapInput(ctx, s, graph, limits)
-	if err != nil {
-		return refuse(1, fmt.Sprintf("a file of the commit could not be read: %v. Nothing was sent.", err))
-	}
-	m := repoarch.Build(in, limits)
-	kinds, notApplied := repoarch.AreaKinds(in, limits)
-	if len(notApplied) > 0 {
-		return refuse(2, (&codebaseplan.IgnoreNotAppliedError{Reasons: notApplied}).Error()+" Nothing was sent.")
-	}
-	conventions, err := commitConventions(ctx, s, graph)
-	if err != nil {
-		return refuse(1, fmt.Sprintf("a file of the commit could not be read: %v. Nothing was sent.", err))
-	}
 	commit := revision.Digest()
-	modulesDigest, modulesListed := mapModules(m)
+	modulesDigest, modulesListed := mapModules(source.repository)
 	stored := findStoredSummary(ctx, repo.directory, checkout, commit, modulesDigest, modulesListed)
-	files := newSummaryFiles(ctx, s, graph, kinds, nil)
+	files := newSummaryFiles(ctx, s, source.graph, source.kinds, nil)
 	sources, searchCut := questionSources(ctx, files, question)
-	input := review.CodebaseQuestionInput{Question: question, Facts: rankedSummaryFacts(reviewcontext.SummaryFacts(m, conventions), repoarch.RankModules(m)), Sources: sources}
+	input := review.CodebaseQuestionInput{Question: question, Earlier: earlierQuestionTurns(conversation), Facts: source.ranked(), Sources: sources}
+	answer, problem := sendQuestion(ctx, repo, commit, input, stored, files, notices)
+	if problem != nil {
+		return refuse(problem.code, problem.text, problem.next...)
+	}
+	turn := answeredQuestionTurn(answer, commit, stored, searchCut)
+	turn.At = questionTime(folder, spendingNow())
+	answered := reviewapp.QuestionResult{Conversation: conversation.ID, Head: isHead, Turn: &turn, Kept: true}
+	conversation.Turns = append(conversation.Turns, turn)
+	if err := keepConversation(ctx, folder, conversation); err != nil {
+		answered.Kept, answered.Code = false, 1
+		answered.Problem = fmt.Sprintf("the answer was not saved (%v): it is not part of conversation %s, and a follow-up will not see it. Its cost still counts toward spending.", err, conversation.ID)
+	}
+	return answered
+}
+
+// questionConversation is the conversation request asks in, with room for
+// one more turn: the newest of checkout, the one it names, or a new one.
+func questionConversation(folder, checkout string, request reviewapp.QuestionRequest) (reviewapp.Conversation, *setupProblem) {
+	refuse := func(code int, text string, next ...string) (reviewapp.Conversation, *setupProblem) {
+		return reviewapp.Conversation{}, &setupProblem{code: code, text: text, next: next}
+	}
+	id, size := request.Conversation, 0
+	if request.Continue {
+		kept := checkoutConversations(folder, checkout)
+		if len(kept) == 0 {
+			return refuse(2, "this checkout has no conversation to continue. Nothing was sent.", "yu ask QUESTION")
+		}
+		id = kept[0].ID
+	}
+	conversation := reviewapp.Conversation{Checkout: checkout, Turns: []reviewapp.QuestionTurn{}}
+	var err error
+	if id != "" {
+		if conversation, size, err = readConversation(folder, id); err != nil {
+			return refuse(2, fmt.Sprintf("conversation %s cannot be read (%s). Nothing was sent.", id, terminalText(err.Error(), 200)), "yu ask QUESTION")
+		}
+		if !sameCheckout(conversation.Checkout, checkout) {
+			return refuse(2, fmt.Sprintf("conversation %s belongs to another checkout of this repository. Nothing was sent.", id), "yu ask QUESTION")
+		}
+	} else if conversation.ID, err = newConversationID(); err != nil {
+		return refuse(1, fmt.Sprintf("a conversation ID could not be made (%v). Nothing was sent.", err))
+	}
+	if size+maxQuestionTurnBytes > fileauthority.MaxProtectedWriteBytes {
+		return refuse(3, fmt.Sprintf("conversation %s has no room for another question. Nothing was sent; ask it in a new conversation.", conversation.ID), "yu ask QUESTION")
+	}
+	return conversation, nil
+}
+
+// earlierQuestionTurns are the turns of a conversation as a request carries
+// them, without those whose every statement was dropped.
+func earlierQuestionTurns(conversation reviewapp.Conversation) []review.CodebaseQuestionTurn {
+	var earlier []review.CodebaseQuestionTurn
 	for _, turn := range conversation.Turns {
-		// A turn whose every statement was dropped has no answer to repeat.
 		if len(turn.Statements) == 0 {
 			continue
 		}
-		earlier := review.CodebaseQuestionTurn{Commit: turn.Commit, Question: turn.Question}
-		for _, statement := range turn.Statements {
-			earlier.Statements = append(earlier.Statements, statement.Text)
+		statements := make([]string, len(turn.Statements))
+		for i, statement := range turn.Statements {
+			statements[i] = statement.Text
 		}
-		input.Earlier = append(input.Earlier, earlier)
+		earlier = append(earlier, review.CodebaseQuestionTurn{Commit: turn.Commit, Question: turn.Question, Statements: statements})
 	}
+	return earlier
+}
 
-	command := latestReviewCommand(repo.template, "HEAD", "HEAD", latestReviewOptions{})
-	options, repository, _, _, err := parseLocalModelReview(command[3:])
-	if err != nil {
+// questionAnswer is the answer to a sent question, with what its request
+// carried, the sources left out of it, its run ID and its cost.
+type questionAnswer struct {
+	localreview.CodebaseAnswerResult
+	sent         review.CodebaseQuestionSent
+	sourcesCut   int
+	runID        string
+	costMicroUSD uint64
+	costKnown    bool
+}
+
+// sendQuestion fits the question request of input to the setup's finder
+// route, sends it within the spending limits and records its cost.
+func sendQuestion(ctx context.Context, repo repositorySetup, commit string, input review.CodebaseQuestionInput, stored storedSummary, files review.SanitizationFiles, notices io.Writer) (questionAnswer, *setupProblem) {
+	refuse := func(code int, text string, next ...string) (questionAnswer, *setupProblem) {
+		return questionAnswer{}, &setupProblem{code: code, text: text, next: next}
+	}
+	options, repository, err := codebaseRequestOptions(repo.template)
+	switch {
+	case errors.Is(err, errReviewInvestigates):
+		return refuse(2, "this setup's review runs as an investigation or with retained memory, which a question does not support. Nothing was sent.")
+	case err != nil:
 		return refuse(2, "this setup's review settings cannot be used for a question (for example a --timeout over 15m). Nothing was sent.", "yu doctor")
 	}
-	if options.investigation != "" || options.retainedMemory != "" {
-		return refuse(2, "this setup's review runs as an investigation or with retained memory, which a question does not support. Nothing was sent.")
-	}
-	options.codebase, options.summary, options.repositoryChecks, options.modelChecks = true, true, false, false
 	fmt.Fprintf(notices, "A question sends your question, the earlier turns of its conversation, the codebase facts, the kept codebase summary and source excerpts to %s.\n", repo.setup.destination())
 	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
@@ -178,9 +214,8 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	case status != "":
 		return refuse(summaryUnstartedCode(status), "the setup or the secret scanner refused to send the question; the notes above say why. Nothing was sent.", "yu doctor")
 	}
-	routes := localreview.EstimateFinderRoutes(inputs.inventory, inputs.policy, inputs.budgetTokens)
-	budget := summaryBudget{bytes: summaryCeiling(routes), transport: inputs.policy.ModelRequestTransport(inputs.inventory.Candidates())}
-	if len(routes.Routes) == 0 || budget.bytes == 0 {
+	_, budget, ok := finderRequestBudget(inputs)
+	if !ok {
 		return refuse(1, "this setup has no finder route to send the question to. Nothing was sent.")
 	}
 	// The run ID names the question's entry in the usage ledger.
@@ -188,7 +223,7 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	if err != nil {
 		return refuse(1, "the question request could not be built. Nothing was sent.")
 	}
-	questionRequest, cut, err := composeQuestion(scope.Identity(), commit, input, stored.sendable(), budget)
+	request, sourcesCut, err := composeQuestion(scope.Identity(), commit, input, stored.sendable(), budget)
 	switch {
 	case errors.Is(err, errQuestionDoesNotFit):
 		return refuse(3, "the question and the earlier turns of its conversation alone do not fit the context of the smallest finder route. Nothing was sent; ask a shorter question, or ask it in a new conversation.", "yu ask QUESTION")
@@ -208,16 +243,9 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 		return refuse(3, "the ChatGPT plan's usage limit is reached. Nothing was sent.", "yu doctor")
 	}
 	var retryRefused atomic.Bool
-	inputs.answerRetry = func(reserved uint64) bool {
-		allowed := inputs.spending.allowAnswerRetry(reserved)
-		retryRefused.Store(!allowed)
-		return allowed
-	}
-	result, sendErr := sendQuestion(execution, options, inputs, scope, questionRequest, files)
-	spent, spentKnown := result.Spend.UpperBoundMicroUSD, result.Spend.AllKnown
-	if result.Spend.RequestsSent == 0 {
-		spent, spentKnown = 0, true
-	}
+	inputs.answerRetry = notingRefusal(inputs.spending.allowAnswerRetry, &retryRefused)
+	result, sendErr := askModel(execution, options, inputs, scope, request, files)
+	spent, spentKnown := codebaseRequestCost(result.Spend)
 	inputs.spending.recordCost(scope.ReviewRunID(), result.Spend, spent, spentKnown)
 	inputs.chatGPT.finish(execution)
 	if sendErr != nil {
@@ -225,104 +253,76 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 		if retryRefused.Load() {
 			code, why = 3, "the model's answer was not a usable answer, and it was not asked again because that could pass a key's spending limit."
 		}
-		if result.Spend.RequestsSent == 0 && result.Spend.Plan.RequestsSent == 0 && !errors.Is(sendErr, review.ErrCodebaseQuestionSecret) {
+		if result.Spend.RequestsSent == 0 && result.Spend.Plan.RequestsSent == 0 && !errors.As(sendErr, new(review.CodebaseSecretError)) {
 			why += " Nothing was sent."
 		}
 		return refuse(code, why)
 	}
 	inputs.spending.finish()
 
-	sent := questionRequest.Sent()
+	return questionAnswer{CodebaseAnswerResult: result, sent: request.Sent(), sourcesCut: sourcesCut, runID: scope.ReviewRunID(), costMicroUSD: spent, costKnown: spentKnown}, nil
+}
+
+// askModel sends the question's one request in a codebase session of its
+// own.
+func askModel(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, scope audit.ReviewScope, request review.CodebaseQuestionRequest, files review.SanitizationFiles) (localreview.CodebaseAnswerResult, error) {
+	session, closeSession, status, err := openCodebaseSession(ctx, options, inputs)
+	if status != "" {
+		return localreview.CodebaseAnswerResult{}, fmt.Errorf("the model session could not be prepared (%s)", status)
+	}
+	if err != nil {
+		return localreview.CodebaseAnswerResult{}, err
+	}
+	defer closeSession()
+	return session.AskCodebase(ctx, scope, request, files)
+}
+
+// answeredQuestionTurn is the turn a conversation keeps of answer, without
+// its time.
+func answeredQuestionTurn(answer questionAnswer, commit string, stored storedSummary, searchCut bool) reviewapp.QuestionTurn {
+	sent, route, tokens := answer.sent, answer.Route.Route, answer.Tokens
 	selection := stored.outcome()
 	if selection.State == localreview.CodebaseSummarySent && !sent.Summary {
 		selection.State, selection.Reason = localreview.CodebaseSummaryLeftOut, localreview.CodebaseSummaryNoRoom
 	}
-	route := result.Route.Route
 	turn := reviewapp.QuestionTurn{
-		At: questionTime(folder, spendingNow()), Commit: commit, Question: result.Answer.Question, Statements: []reviewapp.QuestionStatement{},
-		DroppedCitations: result.Answer.DroppedCitations, SecretStatements: result.Answer.SecretStatements,
-		Sent: reviewapp.QuestionSent{Sources: sent.Sources, SourceBytes: sent.SourceBytes, SourcesCut: cut.sources, FactsCut: sent.FactsNotListed, SearchCut: searchCut,
+		Commit: commit, Question: answer.Answer.Question, Statements: []reviewapp.QuestionStatement{},
+		DroppedCitations: answer.Answer.DroppedCitations, SecretStatements: answer.Answer.SecretStatements,
+		Sent: reviewapp.QuestionSent{Sources: sent.Sources, SourceBytes: sent.SourceBytes, SourcesCut: answer.sourcesCut, FactsCut: sent.FactsNotListed, SearchCut: searchCut,
 			Summary: reviewapp.QuestionSummary(*selection), EarlierTurns: sent.Turns, EarlierTurnsDropped: sent.TurnsDropped},
-		Provider: route.ProviderID(), Route: result.Route.RecordIdentity, Model: route.ModelID(), RunID: scope.ReviewRunID(),
-		CostMicroUSD: spent, CostKnown: spentKnown, TokensKnown: result.Tokens.Known,
+		Provider: route.ProviderID(), Route: answer.Route.RecordIdentity, Model: route.ModelID(), RunID: answer.runID,
+		CostMicroUSD: answer.costMicroUSD, CostKnown: answer.costKnown, TokensKnown: tokens.Known,
 	}
-	for _, statement := range result.Answer.Statements {
+	for _, statement := range answer.Answer.Statements {
 		kept := reviewapp.QuestionStatement{Text: statement.Text, Cites: []reviewapp.QuestionCitation{}, Uncited: statement.Uncited}
 		for _, c := range statement.Cites {
 			kept.Cites = append(kept.Cites, reviewapp.QuestionCitation{Kind: c.Kind, Label: c.Label, Path: c.Path, StartLine: c.StartLine, EndLine: c.EndLine})
 		}
 		turn.Statements = append(turn.Statements, kept)
 	}
-	if t := result.Tokens; t.Known {
-		turn.InputTokens, turn.OutputTokens, turn.CachedInputTokens = *t.InputTokens, *t.OutputTokens, *t.CachedInputTokens
+	if tokens.Known {
+		turn.InputTokens, turn.OutputTokens, turn.CachedInputTokens = *tokens.InputTokens, *tokens.OutputTokens, *tokens.CachedInputTokens
 	}
-	if result.Tokens.EstimatedInputTokens != nil {
-		turn.EstimatedInputTokens = *result.Tokens.EstimatedInputTokens
+	if tokens.EstimatedInputTokens != nil {
+		turn.EstimatedInputTokens = *tokens.EstimatedInputTokens
 	}
-	answered := reviewapp.QuestionResult{Conversation: conversation.ID, Head: isHead, Turn: &turn, Kept: true}
-	conversation.Turns = append(conversation.Turns, turn)
-	if err := keepConversation(ctx, folder, conversation); err != nil {
-		answered.Kept, answered.Code = false, 1
-		answered.Problem = fmt.Sprintf("the answer was not saved (%v): it is not part of conversation %s, and a follow-up will not see it. Its cost still counts toward spending.", err, conversation.ID)
-	}
-	return answered
-}
-
-// sendQuestion opens a codebase session for the question's one request,
-// sends it, and closes the session.
-func sendQuestion(ctx context.Context, options localModelReviewOptions, inputs localModelReviewInputs, scope audit.ReviewScope, request review.CodebaseQuestionRequest, files review.SanitizationFiles) (localreview.CodebaseAnswerResult, error) {
-	sessionOptions, closeScan, status := memberSessionOptions(ctx, options, inputs)
-	if status != "" {
-		return localreview.CodebaseAnswerResult{}, fmt.Errorf("the model session could not be prepared (%s)", status)
-	}
-	session, err := localreview.NewTargetSession(sessionOptions, review.ContextSpecialist{})
-	if err != nil {
-		return localreview.CodebaseAnswerResult{}, errors.Join(err, sessionOptions.ObjectsRoot.Close(), closeScan())
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), localModelCleanupTimeout(options.timeout))
-		defer stop()
-		_ = errors.Join(session.Close(cleanup), closeScan())
-	}()
-	return session.AskCodebase(ctx, scope, request, files)
+	return turn
 }
 
 // questionFailure is the exit status of a question that was not answered,
 // and why.
 func questionFailure(ctx context.Context, err error) (int, string) {
-	if _, over := gateway.RouteContextShortfallOf(err); over {
-		return 3, "the request does not fit the context of the route it was sent to."
-	}
+	_, over := gateway.RouteContextShortfallOf(err)
+	var secret review.CodebaseSecretError
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && !over:
 		return 1, "the question was stopped. A request already sent still counts toward spending."
-	case errors.Is(err, review.ErrCodebaseQuestionSecret):
-		return 3, fmt.Sprintf("the secret scan found a secret in the %s chosen for the question; the request was not sent.", strings.Join(review.CodebaseQuestionSecretKinds(err), ", "))
-	case errors.Is(err, modelhandler.ErrCodebaseQuestionRefused):
-		return 3, "the request was refused before it was sent: the secret scan could not finish, or no route was allowed to take it."
-	case errors.Is(err, modelhandler.ErrCodebaseQuestionNotAnswered):
-		return 3, "the provider did not answer the request."
+	case errors.As(err, &secret):
+		return 3, fmt.Sprintf("the secret scan found a secret in the %s chosen for the question; the request was not sent.", strings.Join(secret.Kinds, ", "))
 	case errors.Is(err, review.ErrInvalidCodebaseAnswer):
 		return 1, "the model's answer was not a usable answer, also when asked again."
-	case errors.Is(err, modelhandler.ErrCodebaseQuestionAnswerUnchecked):
-		return 1, "the model's answer came back, but the answer scan could not check its statements for secrets."
 	}
-	return 1, "the request could not be sent."
-}
-
-// serviceQuestion asks one question for the terminal app and the local web
-// UI: the same path as yu ask, with the same setup checks, spending limits
-// and conversations. The lines yu ask prints on standard error come back as
-// notices.
-func serviceQuestion(ctx context.Context, checkout string, request reviewapp.QuestionRequest) reviewapp.QuestionResult {
-	var notices bytes.Buffer
-	result := askCodebase(ctx, checkout, discoverSetupDirectory(ctx, checkout), request, &notices)
-	for _, line := range strings.Split(notices.String(), "\n") {
-		if line = strings.TrimSpace(terminalText(line, 2000)); line != "" {
-			result.Notices = append(result.Notices, line)
-		}
-	}
-	return result
+	return codebaseRequestFailure(err)
 }
 
 func writeAskUsage(w io.Writer) {

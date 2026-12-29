@@ -188,19 +188,15 @@ func readConversations(folder string) []reviewapp.Conversation {
 	return out
 }
 
-// conversationEntries lists the readable conversations of checkout in
+// checkoutConversations reads the readable conversations of checkout in
 // folder, the one asked in last first. A conversation belongs to the
 // checkout whose folder is the same folder as the one it keeps, however
 // either path is spelled.
-func conversationEntries(folder, checkout string) []reviewapp.ConversationEntry {
-	var out []reviewapp.ConversationEntry
-	for _, c := range readConversations(folder) {
-		if sameCheckout(c.Checkout, checkout) {
-			out = append(out, reviewapp.ConversationEntry{ID: c.ID, Turns: len(c.Turns), Started: c.Turns[0].At, Updated: c.Turns[len(c.Turns)-1].At, FirstQuestion: c.Turns[0].Question})
-		}
-	}
-	slices.SortFunc(out, func(a, b reviewapp.ConversationEntry) int {
-		return cmp.Or(b.Updated.Compare(a.Updated), strings.Compare(b.ID, a.ID))
+func checkoutConversations(folder, checkout string) []reviewapp.Conversation {
+	updated := func(c reviewapp.Conversation) time.Time { return c.Turns[len(c.Turns)-1].At }
+	out := slices.DeleteFunc(readConversations(folder), func(c reviewapp.Conversation) bool { return !sameCheckout(c.Checkout, checkout) })
+	slices.SortFunc(out, func(a, b reviewapp.Conversation) int {
+		return cmp.Or(updated(b).Compare(updated(a)), strings.Compare(b.ID, a.ID))
 	})
 	return out
 }
@@ -234,56 +230,6 @@ func keepConversation(ctx context.Context, folder string, c reviewapp.Conversati
 	if err := fileauthority.ReplaceProtectedFile(context.WithoutCancel(ctx), filepath.Join(folder, name), append(encoded, '\n'), fileauthority.MaxProtectedWriteBytes, nil); err != nil {
 		return err
 	}
-	pruneConversations(folder, name)
+	keepNewestFiles(folder, name, conversationName, maxConversations)
 	return nil
-}
-
-// pruneConversations keeps the conversation written, named written, and the
-// newest of the others by write time, maxConversations in all.
-func pruneConversations(folder, written string) {
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return
-	}
-	type kept struct {
-		name string
-		at   time.Time
-	}
-	var files []kept
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !conversationName.MatchString(entry.Name()) || entry.Name() == written {
-			continue
-		}
-		if info, err := entry.Info(); err == nil {
-			files = append(files, kept{entry.Name(), info.ModTime()})
-		}
-	}
-	slices.SortFunc(files, func(a, b kept) int { return cmp.Or(b.at.Compare(a.at), strings.Compare(b.name, a.name)) })
-	for _, file := range files[min(len(files), maxConversations-1):] {
-		_ = os.Remove(filepath.Join(folder, file.name))
-	}
-}
-
-// listConversations lists the conversations of the checkout in its setup
-// folder, for the terminal app and the local web UI.
-func listConversations(ctx context.Context, checkout string) []reviewapp.ConversationEntry {
-	dir := discoverSetupDirectory(ctx, checkout)
-	if dir == "" {
-		return nil
-	}
-	return conversationEntries(filepath.Join(dir, questionsFolder), checkout)
-}
-
-// openConversation reads the conversation id of the checkout, for the
-// terminal app and the local web UI.
-func openConversation(ctx context.Context, checkout, id string) (reviewapp.Conversation, error) {
-	dir := discoverSetupDirectory(ctx, checkout)
-	if dir == "" {
-		return reviewapp.Conversation{}, errors.New("this checkout has no setup")
-	}
-	c, _, err := readConversation(filepath.Join(dir, questionsFolder), id)
-	if err == nil && !sameCheckout(c.Checkout, checkout) {
-		err = errors.New("the conversation belongs to another checkout")
-	}
-	return c, err
 }

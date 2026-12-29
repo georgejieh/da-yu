@@ -434,7 +434,7 @@ func TestCodebaseSummarySendsNothingFromIgnoredFiles(t *testing.T) {
 // each transport, the response format included on the local structured
 // output one.
 func TestSummaryRequestBytesAreWhatTheAuthorizerCounts(t *testing.T) {
-	request, _, _, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{}, summaryBudget{bytes: 1 << 20})
+	request, _, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{}, summaryBudget{bytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,9 +466,9 @@ func TestComposeSummaryCountsSignaturesPastTheBound(t *testing.T) {
 	for i := range review.MaxSummarySignatures + 6 {
 		signatures = append(signatures, review.CodebaseSummaryLine{Path: "a.go", Line: i + 1, Text: "func F" + strconv.Itoa(i) + "() {}"})
 	}
-	request, cut, full, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{signatures: signatures}, summaryBudget{bytes: 1 << 20})
-	if err != nil || cut.Signatures != 6 || request.NotListed().Signatures != 6 || !full {
-		t.Fatalf("cut %d, not listed %d, full %v: %v", cut.Signatures, request.NotListed().Signatures, full, err)
+	request, full, err := composeSummary(strings.Repeat("5", 64), summaryTestInput(), summaryLists{signatures: signatures}, summaryBudget{bytes: 1 << 20})
+	if err != nil || request.NotListed().Signatures != 6 || !full {
+		t.Fatalf("not listed %d, full %v: %v", request.NotListed().Signatures, full, err)
 	}
 }
 
@@ -728,7 +728,7 @@ func TestCodebaseSummaryKeepsNoEmptySummary(t *testing.T) {
 
 // An answer the answer scan could not check is reported as such.
 func TestSummaryFailureOfAnUncheckedAnswer(t *testing.T) {
-	err := fmt.Errorf("%w: %w", modelhandler.ErrCodebaseSummaryAnswerUnchecked, errors.New("scan failed"))
+	err := fmt.Errorf("%w: %w", modelhandler.ErrCodebaseAnswerUnchecked, errors.New("scan failed"))
 	if code, why := summaryFailure(context.Background(), err); code != 1 || why != "The model's answer came back, but the answer scan could not check its statements for secrets." {
 		t.Fatalf("%d %q", code, why)
 	}

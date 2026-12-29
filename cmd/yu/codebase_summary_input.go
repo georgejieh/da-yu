@@ -481,23 +481,23 @@ func summaryTextBytes(text string) uint64 {
 // intent excerpts in half of what is left then, and the entry points in the
 // rest. An excerpt past its share is cut to its first lines that fit. When
 // the request still passes budget, entries are dropped from the last list
-// first. It returns the request, what it left out of each list, and whether
-// it left nothing out for want of bytes.
-func composeSummary(scope string, input review.CodebaseSummaryInput, lists summaryLists, budget summaryBudget) (review.CodebaseSummaryRequest, review.CodebaseSummaryCounts, bool, error) {
-	var cut review.CodebaseSummaryCounts
+// first. It returns the request and whether it left nothing out for want of
+// bytes.
+func composeSummary(scope string, input review.CodebaseSummaryInput, lists summaryLists, budget summaryBudget) (review.CodebaseSummaryRequest, bool, error) {
 	request, err := review.NewCodebaseSummaryRequest(scope, input)
 	if err != nil {
-		return review.CodebaseSummaryRequest{}, cut, false, err
+		return review.CodebaseSummaryRequest{}, false, err
 	}
 	size, err := summaryRequestBytes(request, budget.transport)
 	if err != nil {
-		return review.CodebaseSummaryRequest{}, cut, false, err
+		return review.CodebaseSummaryRequest{}, false, err
 	}
 	if size > budget.bytes {
-		return review.CodebaseSummaryRequest{}, cut, false, errSummaryDoesNotFit
+		return review.CodebaseSummaryRequest{}, false, errSummaryDoesNotFit
 	}
 	room := budget.bytes - size
 	var used uint64
+	var cut review.CodebaseSummaryCounts
 	var short [4]bool
 	input.Signatures, used, short[0] = takeSummaryLines(lists.signatures, room/3, review.MaxSummarySignatures, &cut.Signatures)
 	room -= used
@@ -511,10 +511,10 @@ func composeSummary(scope string, input review.CodebaseSummaryInput, lists summa
 	for {
 		input.Omitted = cut
 		if request, err = review.NewCodebaseSummaryRequest(scope, input); err != nil {
-			return review.CodebaseSummaryRequest{}, cut, false, err
+			return review.CodebaseSummaryRequest{}, false, err
 		}
 		if size, err = summaryRequestBytes(request, budget.transport); err != nil || size <= budget.bytes {
-			return request, cut, full, err
+			return request, full, err
 		}
 		full = false
 		switch {
@@ -527,7 +527,7 @@ func composeSummary(scope string, input review.CodebaseSummaryInput, lists summa
 		case len(input.Signatures) > 0:
 			input.Signatures, cut.Signatures = input.Signatures[:len(input.Signatures)-1], cut.Signatures+1
 		default:
-			return review.CodebaseSummaryRequest{}, cut, false, errSummaryDoesNotFit
+			return review.CodebaseSummaryRequest{}, false, errSummaryDoesNotFit
 		}
 	}
 }

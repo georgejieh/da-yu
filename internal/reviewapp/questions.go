@@ -94,22 +94,11 @@ type Conversation struct {
 	Turns    []QuestionTurn `json:"turns"`
 }
 
-// ConversationEntry lists one conversation: its ID, its turn count, when
-// its first and last turns were asked, and its first question.
-type ConversationEntry struct {
-	ID            string    `json:"id"`
-	Turns         int       `json:"turns"`
-	Started       time.Time `json:"started"`
-	Updated       time.Time `json:"updated"`
-	FirstQuestion string    `json:"first_question"`
-}
-
 // QuestionResult is how a question ended. Code is the exit code `yu ask`
 // exits with: 0 answered, 1 failed, 2 refused as given, 3 refused or at a
 // limit, and 4 for a setup that cannot be used. Problem and Hint say why it
 // was not answered or not saved; Turn is the answered turn and Kept says it
-// was saved in Conversation; Head says Turn's commit is HEAD; Notices are
-// the lines `yu ask` prints on standard error.
+// was saved in Conversation; Head says Turn's commit is HEAD.
 type QuestionResult struct {
 	Code         int           `json:"code"`
 	Problem      string        `json:"problem,omitempty"`
@@ -118,5 +107,4 @@ type QuestionResult struct {
 	Head         bool          `json:"head,omitempty"`
 	Kept         bool          `json:"kept,omitempty"`
 	Turn         *QuestionTurn `json:"turn,omitempty"`
-	Notices      []string      `json:"notices,omitempty"`
 }

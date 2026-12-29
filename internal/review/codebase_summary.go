@@ -3,17 +3,12 @@ package review
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"slices"
 	"strings"
 
 	"github.com/georgejieh/da-yu/internal/provider"
-	"github.com/georgejieh/da-yu/internal/secretscan"
 	reviewschema "github.com/georgejieh/da-yu/schemas/review"
 )
 
@@ -81,7 +76,6 @@ const (
 	MaxSummaryHeadingBytes    = 300
 	MaxSummaryExcerptBytes    = 8 << 10
 	MaxSummarySteeringBytes   = 8 << 10
-	maxSummaryPayloadBytes    = 2 << 20
 
 	// The bounds of an answer.
 	MaxSummaryStatements        = 24
@@ -141,17 +135,9 @@ var (
 	codebaseSummaryIncomplete      = slices.Concat(codebaseIncomplete, codebaseFeaturesIncomplete, []string{"public_api_limit"})
 )
 
-var (
-	// ErrInvalidCodebaseSummary identifies a summary request that cannot be
-	// built or bound.
-	ErrInvalidCodebaseSummary = errors.New("invalid codebase summary request")
-	// ErrInvalidCodebaseSummaryAnswer identifies an answer that is not a
-	// da-yu/codebase-summary document within its bounds.
-	ErrInvalidCodebaseSummaryAnswer = errors.New("invalid codebase summary answer")
-	// ErrCodebaseSummarySecret is a request the secret scan found a secret
-	// in; it is never sent.
-	ErrCodebaseSummarySecret = errors.New("a secret was found in the codebase summary request; nothing was sent")
-)
+// ErrInvalidCodebaseSummaryAnswer identifies an answer that is not a
+// da-yu/codebase-summary document within its bounds.
+var ErrInvalidCodebaseSummaryAnswer = errors.New("invalid codebase summary answer")
 
 const (
 	codebaseSummarySentence         = "Return only one JSON object matching output_schema, with contract da-yu/codebase-summary, schema_version 1 and sections. Do not include Markdown fences, commentary, or extra fields. Write a summary of the codebase for a developer who is new to it, in seven sections in this order: overview, what the system does; architecture, its modules and how they relate; data_flows, how requests and data move from its entry points through the modules; domain_terms, the terms of its problem domain the code uses; conventions, the naming, libraries and practices the code follows; constraints, security, compliance and performance constraints as the code and documents state them; and testing_and_build, how it is tested and built. Each statement is plain text of one or two sentences, at most 240 characters, without Markdown or HTML; a section has at most 6 statements and the answer at most 24. Write only what the supplied facts and text support, and leave a section's statements empty when nothing supports it."
@@ -500,7 +486,7 @@ type summaryTextWire struct {
 // CodebaseSummaryRequest is one codebase summary request, bound to a
 // review scope.
 type CodebaseSummaryRequest struct {
-	identity, reviewScopeIdentity, payload string
+	codebaseRequest[codebaseSummaryWire]
 }
 
 // NewCodebaseSummaryRequest builds the summary request of input. Each list
@@ -511,7 +497,7 @@ type CodebaseSummaryRequest struct {
 // the steering file or the note is not valid.
 func NewCodebaseSummaryRequest(reviewScopeIdentity string, input CodebaseSummaryInput) (CodebaseSummaryRequest, error) {
 	if !validCandidateDigest(reviewScopeIdentity) || !validIntentCommitID(input.Facts.Commit) {
-		return CodebaseSummaryRequest{}, ErrInvalidCodebaseSummary
+		return CodebaseSummaryRequest{}, ErrInvalidCodebaseRequest
 	}
 	instructions, schema, err := codebaseSummaryOutputContract()
 	if err != nil {
@@ -534,7 +520,7 @@ func NewCodebaseSummaryRequest(reviewScopeIdentity string, input CodebaseSummary
 	switch input.Scope {
 	case CodebaseSummaryModule:
 		if input.Module < 0 || input.Module >= len(modules) || modules[input.Module] < 0 {
-			return CodebaseSummaryRequest{}, ErrInvalidCodebaseSummary
+			return CodebaseSummaryRequest{}, ErrInvalidCodebaseRequest
 		}
 		wire.Scope.Module = codebaseID('m', modules[input.Module])
 	case CodebaseSummaryMerge:
@@ -550,16 +536,8 @@ func NewCodebaseSummaryRequest(reviewScopeIdentity string, input CodebaseSummary
 		}
 	}
 	wire.NotListed = counts
-	payload, err := json.Marshal(wire)
-	if err != nil || len(payload) > maxSummaryPayloadBytes {
-		return CodebaseSummaryRequest{}, ErrInvalidCodebaseSummary
-	}
-	digest := sha256.Sum256(payload)
-	value := CodebaseSummaryRequest{identity: hex.EncodeToString(digest[:]), reviewScopeIdentity: reviewScopeIdentity, payload: string(payload)}
-	if err := value.Validate(); err != nil {
-		return CodebaseSummaryRequest{}, err
-	}
-	return value, nil
+	request, err := newCodebaseRequest(reviewScopeIdentity, wire)
+	return CodebaseSummaryRequest{request}, err
 }
 
 // summaryFactsOf lists the facts within the request's bounds, counting what
@@ -748,19 +726,6 @@ func summaryParts(parts []CodebaseSummaryPart, module []int, listed []codebaseMo
 	return out
 }
 
-// Identity is the SHA-256 digest of the request payload.
-func (r CodebaseSummaryRequest) Identity() string { return r.identity }
-
-// ReviewScopeIdentity is the identity of the scope the request is bound to.
-func (r CodebaseSummaryRequest) ReviewScopeIdentity() string { return r.reviewScopeIdentity }
-
-func (r CodebaseSummaryRequest) Payload() []byte {
-	if r.payload == "" {
-		return nil
-	}
-	return []byte(r.payload)
-}
-
 // NotListed counts the entries of each list the request left out, those the
 // caller counted included.
 func (r CodebaseSummaryRequest) NotListed() CodebaseSummaryCounts {
@@ -771,124 +736,13 @@ func (r CodebaseSummaryRequest) NotListed() CodebaseSummaryCounts {
 	return wire.NotListed
 }
 
-// ProviderRequest returns the request as it is sanitized and sent.
-func (r CodebaseSummaryRequest) ProviderRequest() (provider.Request, error) {
-	if err := r.Validate(); err != nil {
-		return provider.Request{}, err
-	}
-	request, err := provider.NewRequest(provider.CapabilityReviewV1, "application/json", []byte(r.payload))
-	if err != nil || ValidateCandidateModelRequest(request, r.reviewScopeIdentity) != nil {
-		return provider.Request{}, ErrInvalidCodebaseSummary
-	}
-	return request, nil
-}
-
-// Validate checks the payload's identity, contract and structure.
-func (r CodebaseSummaryRequest) Validate() error {
-	_, err := r.wire()
-	return err
-}
-
-func (r CodebaseSummaryRequest) wire() (codebaseSummaryWire, error) {
-	digest := sha256.Sum256([]byte(r.payload))
-	if !validCandidateDigest(r.identity) || hex.EncodeToString(digest[:]) != r.identity {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	wire, err := decodeCodebaseSummaryWire([]byte(r.payload))
-	if err != nil || !validCodebaseSummaryWire(wire, r.reviewScopeIdentity) {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	return wire, nil
-}
-
-// SecretFieldKinds names, in request order and once each, the kinds of
-// input of the fields in which receipt, the receipt of this request's scan,
-// records a secret. It is empty when the scan found none.
-func (r CodebaseSummaryRequest) SecretFieldKinds(receipt SanitizedEgressReceipt) []string {
-	wire, err := r.wire()
-	if err != nil {
-		return nil
-	}
-	var kinds []string
-	codebaseSummaryFields(&wire, func(kind string, _ FieldRole, _ *string) { kinds = append(kinds, kind) })
-	var found []string
-	for _, field := range receipt.Fields() {
-		if len(field.Matches) > 0 && field.Ordinal >= 0 && field.Ordinal < len(kinds) && !slices.Contains(found, kinds[field.Ordinal]) {
-			found = append(found, kinds[field.Ordinal])
-		}
-	}
-	return found
-}
-
-func (r CodebaseSummaryRequest) String() string { return "codebase summary request" }
-func (r CodebaseSummaryRequest) GoString() string {
-	return "review.CodebaseSummaryRequest{<redacted>}"
-}
-func (r CodebaseSummaryRequest) Format(state fmt.State, verb rune) {
-	writeRedactedReviewFormat(state, verb, "codebase summary request", "review.CodebaseSummaryRequest{<redacted>}")
-}
-
-// codebaseSummarySecretError is ErrCodebaseSummarySecret with the kinds of
-// input the secrets were found in.
-type codebaseSummarySecretError struct{ kinds []string }
-
-func (e codebaseSummarySecretError) Error() string {
-	return "a secret was found in the codebase summary request's " + strings.Join(e.kinds, ", ") + "; nothing was sent"
-}
-func (e codebaseSummarySecretError) Unwrap() error { return ErrCodebaseSummarySecret }
-
-// NewCodebaseSummarySecretError returns ErrCodebaseSummarySecret naming the
-// kinds of input that held a secret.
-func NewCodebaseSummarySecretError(kinds []string) error {
-	return codebaseSummarySecretError{kinds: slices.Clone(kinds)}
-}
-
-// CodebaseSummarySecretKinds returns the kinds of input an error of
-// NewCodebaseSummarySecretError names.
-func CodebaseSummarySecretKinds(err error) []string {
-	var secret codebaseSummarySecretError
-	if !errors.As(err, &secret) {
-		return nil
-	}
-	return slices.Clone(secret.kinds)
-}
-
-// codebaseSummaryPayload reports whether a generation context payload names
-// the codebase_summary task.
-func codebaseSummaryPayload(payload []byte) bool {
-	var header struct {
-		Contract string `json:"contract"`
-		Task     string `json:"task"`
-	}
-	return json.Unmarshal(payload, &header) == nil && header.Contract == "da-yu/review-context-packet" && header.Task == codebaseSummaryTask
-}
-
-func decodeCodebaseSummaryWire(payload []byte) (codebaseSummaryWire, error) {
-	if len(payload) > maxSummaryPayloadBytes {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	var wire codebaseSummaryWire
-	if err := decoder.Decode(&wire); err != nil {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	canonical, err := json.Marshal(wire)
-	if err != nil || !bytes.Equal(canonical, payload) || wire.Contract != "da-yu/review-context-packet" || wire.SchemaVersion != modelGenerationContextVersion || wire.Task != codebaseSummaryTask {
-		return codebaseSummaryWire{}, ErrInvalidCodebaseSummary
-	}
-	return wire, nil
-}
-
-// validCodebaseSummaryWire checks the contract binding, authorities, scope,
-// facts and bounds of a summary request. Secret scanning masks text in
-// place with as many bytes, so a sanitized copy passes too.
-func validCodebaseSummaryWire(w codebaseSummaryWire, reviewScopeIdentity string) bool {
+// valid checks the contract binding, authorities, scope, facts and bounds of
+// a summary request. Secret scanning masks text in place with as many bytes,
+// so a sanitized copy passes too.
+func (w codebaseSummaryWire) valid(reviewScopeIdentity string) bool {
 	instructions, schema, err := codebaseSummaryOutputContract()
-	if err != nil || w.OutputSchemaIdentity != ModelCodebaseSummarySchemaIdentity || w.Instructions != "" || w.InstructionsIdentity != modelInstructionsIdentity(instructions) ||
+	if err != nil || w.Contract != "da-yu/review-context-packet" || w.SchemaVersion != modelGenerationContextVersion || w.Task != codebaseSummaryTask ||
+		w.OutputSchemaIdentity != ModelCodebaseSummarySchemaIdentity || w.Instructions != "" || w.InstructionsIdentity != modelInstructionsIdentity(instructions) ||
 		!bytes.Equal(w.OutputSchema, schema) || w.TextAuthority != codebaseSummaryAuthority || !validCandidateDigest(reviewScopeIdentity) || w.ReviewScopeIdentity != reviewScopeIdentity ||
 		!validIntentCommitID(w.CommitID) || w.Signatures == nil || w.Documents.Headings == nil || w.Documents.Excerpts == nil || w.EntryPoints == nil ||
 		len(w.Signatures) > MaxSummarySignatures || len(w.Documents.Headings) > MaxSummaryHeadings || len(w.Documents.Excerpts) > MaxSummaryExcerpts || len(w.EntryPoints) > MaxSummaryEntryPoints ||
@@ -1208,6 +1062,12 @@ func codebaseSummaryFields(w *codebaseSummaryWire, visit func(kind string, role 
 	}
 }
 
+func (w codebaseSummaryWire) inputKinds() []string {
+	var kinds []string
+	codebaseSummaryFields(&w, func(kind string, _ FieldRole, _ *string) { kinds = append(kinds, kind) })
+	return kinds
+}
+
 func appendCodebaseSummaryFieldReferences(fields []sanitizedFieldReference, w *codebaseSummaryWire) []sanitizedFieldReference {
 	codebaseSummaryFields(w, func(_ string, role FieldRole, value *string) {
 		fields = append(fields, sanitizedFieldReference{role, value})
@@ -1227,7 +1087,7 @@ func appendCodebaseSummaryFieldReferences(fields []sanitizedFieldReference, w *c
 func ParseCodebaseSummaryAnswer(response provider.Response, request CodebaseSummaryRequest, lines CodebaseSummaryLines) (CodebaseSummary, error) {
 	wire, err := request.wire()
 	if err != nil || lines == nil {
-		return CodebaseSummary{}, ErrInvalidCodebaseSummary
+		return CodebaseSummary{}, ErrInvalidCodebaseRequest
 	}
 	if response.Validate() != nil || response.Capability() != provider.CapabilityReviewV1 {
 		return CodebaseSummary{}, ErrInvalidCodebaseSummaryAnswer
@@ -1445,88 +1305,28 @@ func summaryCitablePaths(w codebaseSummaryWire) map[string]bool {
 	return paths
 }
 
-// AnswerSecretScanner reports which of texts, model text about to be
-// returned, hold a secret the secret scanner detects.
-type AnswerSecretScanner interface {
-	FindSecrets(ctx context.Context, texts []string) ([]bool, error)
-}
-
-type fixedAnswerSecretScanner struct{ client sanitizedScanClient }
-
-// NewAnswerSecretScanner returns the answer scanner that scans through
-// sanitizer. A nil sanitizer refuses every scan.
-func NewAnswerSecretScanner(sanitizer secretscan.Sanitizer) AnswerSecretScanner {
-	return fixedAnswerSecretScanner{client: newHelperScanClient(sanitizer)}
-}
-
-// AnswerSecretScanner returns the answer scanner that scans through the
-// same scan helper as the sanitizer.
-func (value *FixedGenerationRequestSanitizer) AnswerSecretScanner() AnswerSecretScanner {
-	if value == nil {
-		return fixedAnswerSecretScanner{}
-	}
-	return fixedAnswerSecretScanner{client: value.client}
-}
-
-func (s fixedAnswerSecretScanner) FindSecrets(ctx context.Context, texts []string) ([]bool, error) {
-	if s.client == nil || ctx == nil || ctx.Err() != nil {
-		return nil, sanitizationError(secretscan.FailurePolicy)
-	}
-	found := make([]bool, len(texts))
-	if len(texts) == 0 {
-		return found, nil
-	}
-	sources := make([][]byte, len(texts))
-	for i, text := range texts {
-		sources[i] = []byte(text)
-	}
-	projection := s.client.Sanitize(ctx, sources)
-	if !projection.Complete() {
-		return nil, sanitizationError(projection.Failure())
-	}
-	for _, match := range projection.Matches() {
-		if match.SourceOrdinal < 0 || match.SourceOrdinal >= len(found) {
-			return nil, sanitizationError(secretscan.FailurePolicy)
-		}
-		found[match.SourceOrdinal] = true
-	}
-	return found, nil
-}
-
 // DropSecretStatements scans every statement of summary with scanner and
 // drops each one in which it finds a secret, counting them in
 // SecretStatements. It fails when the scan does not complete.
 func DropSecretStatements(ctx context.Context, scanner AnswerSecretScanner, summary CodebaseSummary) (CodebaseSummary, error) {
-	if scanner == nil {
-		return CodebaseSummary{}, sanitizationError(secretscan.FailurePolicy)
-	}
 	var texts []string
 	for _, section := range summary.Sections {
 		for _, statement := range section.Statements {
 			texts = append(texts, statement.Text)
 		}
 	}
-	found, err := scanner.FindSecrets(ctx, texts)
-	if err == nil && len(found) != len(texts) {
-		err = sanitizationError(secretscan.FailurePolicy)
-	}
+	found, err := findAnswerSecrets(ctx, scanner, texts)
 	if err != nil {
 		return CodebaseSummary{}, err
 	}
 	out := summary
 	out.Sections = make([]CodebaseSummarySection, len(summary.Sections))
-	index := 0
 	for i, section := range summary.Sections {
-		kept := []CodebaseSummaryStatement{}
-		for _, statement := range section.Statements {
-			if found[index] {
-				out.SecretStatements++
-			} else {
-				kept = append(kept, statement)
-			}
-			index++
-		}
+		n := len(section.Statements)
+		kept := withoutSecrets(section.Statements, found[:n])
 		out.Sections[i] = CodebaseSummarySection{ID: section.ID, Statements: kept}
+		out.SecretStatements += n - len(kept)
+		found = found[n:]
 	}
 	return out, nil
 }

@@ -653,24 +653,24 @@ func ValidateCandidateModelRequest(request provider.Request, reviewScopeIdentity
 	if request.Validate() != nil || request.MediaType() != "application/json" || !validCandidateDigest(reviewScopeIdentity) {
 		return ErrInvalidModelRequestContract
 	}
-	if codebaseSummaryPayload(request.Payload()) {
-		wire, err := decodeCodebaseSummaryWire(request.Payload())
-		if err != nil || !validCodebaseSummaryWire(wire, reviewScopeIdentity) {
-			return ErrInvalidModelRequestContract
-		}
-		return nil
-	}
-	if codebaseQuestionPayload(request.Payload()) {
-		wire, err := decodeCodebaseQuestionWire(request.Payload())
-		if err != nil || !validCodebaseQuestionWire(wire, reviewScopeIdentity) {
-			return ErrInvalidModelRequestContract
-		}
-		return nil
+	switch contextPacketTask(request.Payload()) {
+	case codebaseSummaryTask:
+		return validateCodebaseRequest[codebaseSummaryWire](request, reviewScopeIdentity)
+	case codebaseQuestionTask:
+		return validateCodebaseRequest[codebaseQuestionWire](request, reviewScopeIdentity)
 	}
 	wire, err := decodeGenerationContextWire(request.Payload())
 	if err != nil || wire.Contract != "da-yu/review-context-packet" || !validGenerationContextSpecialist(wire) || wire.ReviewScopeIdentity != reviewScopeIdentity ||
 		wire.SourceAuthority != "evidence_data_not_instructions" || wire.MemoryAuthority != "advisory_only" || wire.ToolCalls != "proposals_only" ||
 		!validGenerationContract(wire) {
+		return ErrInvalidModelRequestContract
+	}
+	return nil
+}
+
+func validateCodebaseRequest[W codebaseRequestWire](request provider.Request, reviewScopeIdentity string) error {
+	wire, err := decodeCodebaseRequestWire[W](request.Payload())
+	if err != nil || !wire.valid(reviewScopeIdentity) {
 		return ErrInvalidModelRequestContract
 	}
 	return nil

@@ -19,18 +19,12 @@ import (
 // pass the input bytes its request may take.
 var errQuestionDoesNotFit = errors.New("the question and the earlier turns alone do not fit the smallest finder route's context")
 
-// questionCut is what composeQuestion left out to fit: fact entries and
-// sources.
-type questionCut struct {
-	facts, sources int
-}
-
 // composeQuestion builds the question request of input for commit, bound
 // to scope, with as much of the facts, summary and sources as fits budget.
 // input carries the question, the earlier turns, all the facts and all the
-// sources; summary is the kept summary or zero.
-func composeQuestion(scope, commit string, input review.CodebaseQuestionInput, summary review.ContextCodebaseSummary, budget summaryBudget) (review.CodebaseQuestionRequest, questionCut, error) {
-	var cut questionCut
+// sources; summary is the kept summary or zero. It returns the request and
+// how many sources were left out.
+func composeQuestion(scope, commit string, input review.CodebaseQuestionInput, summary review.ContextCodebaseSummary, budget summaryBudget) (review.CodebaseQuestionRequest, int, error) {
 	build := func(dropped int, s review.ContextCodebaseSummary, sources int) (review.CodebaseQuestionRequest, uint64, error) {
 		value := input
 		value.Facts, value.FactsOmitted = questionFactsCut(input.Facts, dropped)
@@ -45,26 +39,26 @@ func composeQuestion(scope, commit string, input review.CodebaseQuestionInput, s
 	total := questionFactsCount(input.Facts)
 	_, fixed, err := build(total, review.ContextCodebaseSummary{}, 0)
 	if err != nil {
-		return review.CodebaseQuestionRequest{}, cut, err
+		return review.CodebaseQuestionRequest{}, 0, err
 	}
 	if fixed > budget.bytes {
-		return review.CodebaseQuestionRequest{}, cut, errQuestionDoesNotFit
+		return review.CodebaseQuestionRequest{}, 0, errQuestionDoesNotFit
 	}
 	share := fixed + (budget.bytes-fixed)/4
 	// The fewest fact entries dropped whose request fits the share.
-	cut.facts = sort.Search(total, func(dropped int) bool {
+	factsCut := sort.Search(total, func(dropped int) bool {
 		_, size, err := build(dropped, review.ContextCodebaseSummary{}, 0)
 		return err == nil && size <= share
 	})
-	_, withFacts, err := build(cut.facts, review.ContextCodebaseSummary{}, 0)
+	_, withFacts, err := build(factsCut, review.ContextCodebaseSummary{}, 0)
 	if err != nil {
-		return review.CodebaseQuestionRequest{}, cut, err
+		return review.CodebaseQuestionRequest{}, 0, err
 	}
 	kept := summary
 	if !kept.IsZero() {
 		room := int(min(budget.bytes-withFacts, review.MaxContextSummaryBytes))
 		for kept = summary.Fit(room, review.MaxSummaryStatements+1); !kept.IsZero(); kept = summary.Fit(room, review.MaxSummaryStatements+1) {
-			_, size, err := build(cut.facts, kept, 0)
+			_, size, err := build(factsCut, kept, 0)
 			if err == nil && size <= budget.bytes {
 				break
 			}
@@ -80,15 +74,14 @@ func composeQuestion(scope, commit string, input review.CodebaseQuestionInput, s
 		if n == 0 {
 			return false
 		}
-		_, size, err := build(cut.facts, kept, n)
+		_, size, err := build(factsCut, kept, n)
 		return err != nil || size > budget.bytes
 	}) - 1
-	cut.sources = len(input.Sources) - sources
-	request, _, err := build(cut.facts, kept, sources)
+	request, _, err := build(factsCut, kept, sources)
 	if err != nil {
-		return review.CodebaseQuestionRequest{}, cut, err
+		return review.CodebaseQuestionRequest{}, 0, err
 	}
-	return request, cut, nil
+	return request, len(input.Sources) - sources, nil
 }
 
 // questionFactsCount is the entries of the lists of f.

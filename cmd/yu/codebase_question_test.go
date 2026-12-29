@@ -117,11 +117,11 @@ func TestAskAnswersAndKeepsTheConversation(t *testing.T) {
 			t.Fatalf("text lacks %q:\n%s", want, stdout)
 		}
 	}
-	conversation, err := openConversation(context.Background(), checkout, result.Conversation)
+	conversation, _, err := readConversation(folder, result.Conversation)
 	if err != nil || len(conversation.Turns) != 2 || conversation.Turns[1].Question != "Who calls it?" || conversation.Turns[1].Sent.EarlierTurns != 1 {
 		t.Fatalf("conversation %+v: %v", conversation, err)
 	}
-	if entries := listConversations(context.Background(), checkout); len(entries) != 1 || entries[0].ID != result.Conversation || entries[0].Turns != 2 || entries[0].FirstQuestion != "Where is Changed defined?" {
+	if entries := checkoutConversations(folder, checkout); len(entries) != 1 || entries[0].ID != result.Conversation || len(entries[0].Turns) != 2 || entries[0].Turns[0].Question != "Where is Changed defined?" {
 		t.Fatalf("entries %+v", entries)
 	}
 }
@@ -237,7 +237,7 @@ func TestAskRetriesAnInvalidAnswerOnce(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "not a usable answer") {
 		t.Fatalf("two invalid answers: exit=%d\n%s", code, stderr)
 	}
-	if entries := conversationEntries(filepath.Join(dir, questionsFolder), checkout); len(entries) != 1 || entries[0].Turns != 1 {
+	if entries := checkoutConversations(filepath.Join(dir, questionsFolder), checkout); len(entries) != 1 || len(entries[0].Turns) != 1 {
 		t.Fatalf("entries %+v", entries)
 	}
 }
@@ -459,7 +459,7 @@ func TestAskRefusesAFullConversation(t *testing.T) {
 // written in, so --continue takes the one written last.
 func TestAskContinuesTheConversationWrittenLast(t *testing.T) {
 	checkout := latestChangeCheckout(t)
-	latestChangeSetup(t, checkout)
+	dir := latestChangeSetup(t, checkout)
 	previous := spendingNow
 	spendingNow = func() time.Time { return spendingTestNow }
 	t.Cleanup(func() { spendingNow = previous })
@@ -479,7 +479,7 @@ func TestAskContinuesTheConversationWrittenLast(t *testing.T) {
 	if ids[0] == ids[1] || ids[2] != ids[1] {
 		t.Fatalf("conversations %v", ids)
 	}
-	second, err := openConversation(context.Background(), checkout, ids[1])
+	second, _, err := readConversation(filepath.Join(dir, questionsFolder), ids[1])
 	if err != nil || len(second.Turns) != 2 || !second.Turns[0].At.Equal(spendingTestNow.Add(time.Nanosecond)) || !second.Turns[1].At.Equal(spendingTestNow.Add(2*time.Nanosecond)) {
 		t.Fatalf("conversation %+v: %v", second, err)
 	}
@@ -504,10 +504,10 @@ func TestConversationsFollowTheCheckoutFolder(t *testing.T) {
 		}
 		other = strings.ToUpper(checkout)
 	}
-	if entries := conversationEntries(folder, other); len(entries) != 1 || entries[0].ID != c.ID {
+	if entries := checkoutConversations(folder, other); len(entries) != 1 || entries[0].ID != c.ID {
 		t.Fatalf("entries %+v", entries)
 	}
-	if entries := conversationEntries(folder, t.TempDir()); len(entries) != 0 {
+	if entries := checkoutConversations(folder, t.TempDir()); len(entries) != 0 {
 		t.Fatalf("another folder's entries %+v", entries)
 	}
 }
@@ -690,7 +690,7 @@ func TestScanHelperMasksAQuestionAndStopsASecretSource(t *testing.T) {
 	}
 	config := buildScanHelperForReview(t, t.TempDir())
 	checkout := latestChangeCheckout(t)
-	latestChangeSetup(t, checkout)
+	dir := latestChangeSetup(t, checkout)
 	askWithScanHelper(t, config)
 	token := syntheticGitHubToken()
 	transport := latestFixtureTransport(t)
@@ -699,7 +699,7 @@ func TestScanHelperMasksAQuestionAndStopsASecretSource(t *testing.T) {
 		t.Fatalf("exit=%d\n%s\n%s", code, stdout, stderr)
 	}
 	result := askTestResult(t, stdout)
-	kept, err := openConversation(context.Background(), checkout, result.Conversation)
+	kept, _, err := readConversation(filepath.Join(dir, questionsFolder), result.Conversation)
 	if err != nil || strings.Contains(result.Turn.Question, token) || len(kept.Turns) != 1 || kept.Turns[0].Question != result.Turn.Question || !strings.HasPrefix(kept.Turns[0].Question, "Does Changed read ****") {
 		t.Fatalf("kept %+v: %v", kept, err)
 	}

@@ -215,7 +215,7 @@ func TestCodebaseSummaryRequestBoundsItsLists(t *testing.T) {
 	} {
 		input := summaryFixture()
 		change(&input)
-		if _, err := NewCodebaseSummaryRequest(summaryScope, input); !errors.Is(err, ErrInvalidCodebaseSummary) {
+		if _, err := NewCodebaseSummaryRequest(summaryScope, input); !errors.Is(err, ErrInvalidCodebaseRequest) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -311,8 +311,9 @@ func TestCodebaseSummaryTextIsSecretScannedBeforeEgress(t *testing.T) {
 			if err != nil || bytes.Contains(dispatch.Payload(), []byte(secret)) {
 				t.Fatalf("the secret reached the dispatch request: %v", err)
 			}
-			refusal := NewCodebaseSummarySecretError(request.SecretFieldKinds(receipt))
-			if !errors.Is(refusal, ErrCodebaseSummarySecret) || !strings.Contains(refusal.Error(), c.kind) || !strings.Contains(refusal.Error(), "nothing was sent") || !slices.Equal(CodebaseSummarySecretKinds(refusal), []string{c.kind}) {
+			var refusal error = CodebaseSecretError{Kinds: request.SecretFieldKinds(receipt)}
+			var named CodebaseSecretError
+			if !errors.As(refusal, &named) || !slices.Equal(named.Kinds, []string{c.kind}) || !strings.Contains(refusal.Error(), c.kind) || !strings.Contains(refusal.Error(), "nothing was sent") {
 				t.Fatalf("refusal=%v", refusal)
 			}
 		})
@@ -459,7 +460,7 @@ func TestCodebaseSummaryCitationsAreChecked(t *testing.T) {
 		!reflect.DeepEqual(kept[1].Cites, []CodebaseSummaryCitation{{Kind: SummaryCiteArea, Label: "generated", Path: "app/gen"}}) {
 		t.Fatalf("summary=%+v", summary)
 	}
-	if _, err := ParseCodebaseSummaryAnswer(stoppedResponse(t, provider.ResponsePartStructuredData, answer), request, nil); !errors.Is(err, ErrInvalidCodebaseSummary) {
+	if _, err := ParseCodebaseSummaryAnswer(stoppedResponse(t, provider.ResponsePartStructuredData, answer), request, nil); !errors.Is(err, ErrInvalidCodebaseRequest) {
 		t.Fatalf("no line counts: %v", err)
 	}
 }

@@ -162,23 +162,23 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 	}
 	switch header.Contract {
 	case "da-yu/review-context-packet":
-		if codebaseSummaryPayload(request.Payload()) {
+		switch contextPacketTask(request.Payload()) {
+		case codebaseSummaryTask:
 			if codebaseSummaryWireShapeIdentity() != codebaseSummarySanitizableWireShapeIdentity || ValidateCandidateModelRequest(request, reviewScopeIdentity) != nil {
 				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
 			}
-			wire, err := decodeCodebaseSummaryWire(request.Payload())
+			wire, err := decodeCodebaseRequestWire[codebaseSummaryWire](request.Payload())
 			if err != nil {
 				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
 			}
 			document := sanitizedRequestDocument{summary: &wire}
 			document.fields = appendCodebaseSummaryFieldReferences(document.fields, &wire)
 			return document, nil
-		}
-		if codebaseQuestionPayload(request.Payload()) {
+		case codebaseQuestionTask:
 			if codebaseQuestionWireShapeIdentity() != codebaseQuestionSanitizableWireShapeIdentity || ValidateCandidateModelRequest(request, reviewScopeIdentity) != nil {
 				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
 			}
-			wire, err := decodeCodebaseQuestionWire(request.Payload())
+			wire, err := decodeCodebaseRequestWire[codebaseQuestionWire](request.Payload())
 			if err != nil {
 				return sanitizedRequestDocument{}, ErrInvalidSanitizedModelRequest
 			}
