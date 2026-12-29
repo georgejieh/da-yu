@@ -7,7 +7,7 @@
 # Environment: DA_YU_VERSION (a release, such as 0.1.0-alpha.1),
 # DA_YU_INSTALL_ROOT, DA_YU_BIN_DIR, NO_COLOR. For testing a
 # mirror: DA_YU_BASE_URL (files at BASE/vVERSION/NAME) and
-# DA_YU_API_URL (a GitHub release list).
+# DA_YU_RELEASES_URL (a GitHub release list).
 #
 # Everything is inside one function that the last line calls, so a download
 # cut short inside it runs nothing. Nothing reads standard input.
@@ -18,7 +18,7 @@ da_yu_install() {
 
     local repository="georgejieh/da-yu"
     local base_url="${DA_YU_BASE_URL:-https://github.com/$repository/releases/download}"
-    local api_url="${DA_YU_API_URL:-https://api.github.com/repos/$repository/releases?per_page=10}"
+    local api_url="${DA_YU_RELEASES_URL:-https://api.github.com/repos/$repository/releases?per_page=10}"
     local semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
     local version="${DA_YU_VERSION:-}" uninstall=false
 
@@ -123,7 +123,7 @@ da_yu_install() {
     # curl holds the default GitHub addresses, redirects included, to HTTPS;
     # a test mirror may be served from this machine.
     local https_only=false
-    [ -z "${DA_YU_BASE_URL:-}${DA_YU_API_URL:-}" ] && https_only=true
+    [ -z "${DA_YU_BASE_URL:-}${DA_YU_RELEASES_URL:-}" ] && https_only=true
     fetch() {
         if [ "$fetcher" = curl ]; then
             if [ "$https_only" = true ]; then

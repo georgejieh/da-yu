@@ -463,6 +463,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - `yu agent install` no longer replaces a `.new` file that is already beside a skill or
   rule file with other content. It writes nothing and says which file to move. See
   [agent skill](docs/agent-skill.md).
+- The install scripts no longer read `DA_YU_API_URL`, the address of your `wenming` daemon, as the
+  release list, which made an install ask the daemon and dropped the HTTPS-only check. The variable
+  for a test mirror's release list is now `DA_YU_RELEASES_URL`.
 - SARIF output reports a group of merged findings once, under the group's category and severity,
   like the other formats. The other members' regions are `relatedLocations` and their rule IDs
   are in `yuMergedRuleIds`. See [SARIF output](docs/local-model-review.md#sarif-output).

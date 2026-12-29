@@ -7,7 +7,7 @@
 # DA_YU_VERSION, DA_YU_UNINSTALL=1, DA_YU_NO_MODIFY_PATH=1
 # (show the PATH change without making it), DA_YU_INSTALL_ROOT,
 # NO_COLOR. For testing a mirror: DA_YU_BASE_URL (files at
-# BASE/vVERSION/NAME) and DA_YU_API_URL (a GitHub release list).
+# BASE/vVERSION/NAME) and DA_YU_RELEASES_URL (a GitHub release list).
 #
 # Everything is inside one function that the last lines call, so a download
 # cut short inside it runs nothing. It calls exit only when run as a file:
@@ -36,7 +36,7 @@ function Install-DaYu {
 
     $repository = 'georgejieh/da-yu'
     $baseUrl = if ($env:DA_YU_BASE_URL) { $env:DA_YU_BASE_URL.TrimEnd('/') } else { "https://github.com/$repository/releases/download" }
-    $apiUrl = if ($env:DA_YU_API_URL) { $env:DA_YU_API_URL } else { "https://api.github.com/repos/$repository/releases?per_page=10" }
+    $apiUrl = if ($env:DA_YU_RELEASES_URL) { $env:DA_YU_RELEASES_URL } else { "https://api.github.com/repos/$repository/releases?per_page=10" }
     $semver = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
 
     $utf8 = [Console]::OutputEncoding.CodePage -eq 65001
@@ -164,7 +164,7 @@ function Install-DaYu {
     }
 
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-    $defaultUrls = -not $env:DA_YU_BASE_URL -and -not $env:DA_YU_API_URL
+    $defaultUrls = -not $env:DA_YU_BASE_URL -and -not $env:DA_YU_RELEASES_URL
 
     try { New-Item -ItemType Directory -Force -Path $root | Out-Null }
     catch { Write-Fail "Cannot create $root."; return 1 }
