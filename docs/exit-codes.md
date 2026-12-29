@@ -86,7 +86,7 @@ nothing about whether the review ran, so read the SARIF or the JSON `status`.
 | `4` | The setup cannot be used. |
 | `3` | The question was refused or not answered: there is no setup, a key is missing or at its spending limit, the ChatGPT plan is at its limit, a retry of an unusable answer was not sent because it could reach a spending limit, another question is running, the question and earlier turns do not fit the finder route, the conversation is full, the secret scan found a secret in the facts, summary or sources, the policy refused the request, or the provider did not answer it. |
 | `2` | Invalid usage: no question, a question over 2 KiB or not text, a `--format` other than `text` or `json`, `--continue` with `--conversation`, an unknown or unreadable conversation or one of another checkout, nothing to continue, a `--commit` that names no commit, an ignore file that cannot be applied in full, a setup of another checkout, or a setup whose review settings cannot be used for a question or that runs as an investigation or with retained memory. |
-| `1` | The index or the map could not be read, the setup has no finder route, the question was stopped, the answer stayed invalid after a retry or could not be scanned, or the model answered but the turn could not be saved. The answer is then printed all the same, without the follow-up line. |
+| `1` | The index or the map could not be read, the setup has no finder route, the question was stopped, the answer was not usable (after one retry when a retry applies) or could not be scanned, or the model answered but the turn could not be saved. The answer is then printed all the same, without the follow-up line. |
 
 ### `yu brief`
 

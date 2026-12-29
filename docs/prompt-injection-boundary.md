@@ -211,7 +211,7 @@ A [question](codebase.md#questions) request (task `codebase_question`) binds its
 - No instruction in a question or an answer can change the task, the rules, the output format or the citation rule, whether or not it conflicts with the system message.
 - The facts and the sources are repository text read from the commit; the kept summary is model text, for orientation only, and a statement never cites it. The model is told it may use no tools.
 
-Every text is secret-scanned before egress, each source together with the file it was read from. A secret in the question or an earlier turn is masked and the request is sent; a secret in the facts, the kept summary or a source stops the request. The answer is model text: the host keeps a line citation only inside one source the request sent, a fact citation only of a listed fact, marks a statement left with none, and drops a statement the answer scan finds a secret in. The command writes only to the setup folder.
+Every text is secret-scanned before egress, each source together with the file it was read from. A secret in the question or an earlier turn is masked and the request is sent; a secret in the facts, the kept summary or a source stops the request. The answer is model text: the host keeps a line citation only inside one source the request sent, a fact citation only of a listed fact, marks a statement left with none, and drops a statement the answer scan finds a secret in. The command writes only to the setup folder and the usage ledger.
 
 ### The kept summary in reviews
 

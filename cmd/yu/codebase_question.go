@@ -222,7 +222,7 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	inputs.chatGPT.finish(execution)
 	if sendErr != nil {
 		code, why := questionFailure(ctx, sendErr)
-		if retryRefused.Load() && errors.Is(sendErr, review.ErrInvalidCodebaseAnswer) {
+		if retryRefused.Load() {
 			code, why = 3, "the model's answer was not a usable answer, and it was not asked again because that could pass a key's spending limit."
 		}
 		if result.Spend.RequestsSent == 0 && result.Spend.Plan.RequestsSent == 0 && !errors.Is(sendErr, review.ErrCodebaseQuestionSecret) {
