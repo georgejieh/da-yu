@@ -381,6 +381,25 @@ export function parseRunEnvelope(value: unknown, scope?: Scope): RunReceipt {
     invalidResponse();
   return run;
 }
+const shortfallKeys = [
+  "required_tokens",
+  "estimated_input_tokens",
+  "max_output_tokens",
+  "declared_context_tokens",
+] as const;
+function sameTask(first: RunTask, second: RunTask): boolean {
+  const { context_shortfall: firstShortfall, ...firstFields } = first;
+  const { context_shortfall: secondShortfall, ...secondFields } = second;
+  return (
+    Object.entries(firstFields).every(
+      ([key, entry]) =>
+        entry === secondFields[key as keyof typeof secondFields],
+    ) &&
+    shortfallKeys.every(
+      (key) => firstShortfall?.[key] === secondShortfall?.[key],
+    )
+  );
+}
 export function parseRunProgressEnvelope(
   value: unknown,
   scope: Scope,
@@ -428,12 +447,7 @@ export function parseRunProgressEnvelope(
     run.last_occurred_at_milliseconds !==
       expected.last_occurred_at_milliseconds ||
     run.tasks.length !== expected.tasks.length ||
-    run.tasks.some((task, index) =>
-      Object.entries(task).some(
-        ([key, entry]) =>
-          entry !== expected.tasks[index]?.[key as keyof RunTask],
-      ),
-    ) ||
+    run.tasks.some((task, index) => !sameTask(task, expected.tasks[index]!)) ||
     !exact(value.progress, [
       "change",
       "deterministic",
