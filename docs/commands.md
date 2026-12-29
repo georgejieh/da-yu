@@ -146,8 +146,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
-default branch. An invalid file, or one that lists `checks`, stops the review
-with exit `2` before anything is sent. See [the review config](config.md).
+default branch. An invalid file stops the review with exit `2` before anything
+is sent. See [the review config](config.md).
 
 You cannot combine `--branch`, `--last-commit`, `--base`, `--uncommitted` and
 `--staged`, any of `--last-commit`, `--uncommitted` and `--staged` with

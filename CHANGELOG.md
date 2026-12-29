@@ -181,8 +181,7 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - `yu review` reads a committed review config, `.da-yu/config.yaml`, from the merge base of
   the head with the default branch. `review.strictness` sets the default level of the output, the
   terminal app and `yu brief`; `--strictness` still wins. An invalid file stops the review with
-  exit 2 and the file, line and reason, and so does a file that lists `checks`, which this version
-  does not run yet. `intent.linked_issues: off` turns linked issues off.
+  exit 2 and the file, line and reason. `intent.linked_issues: off` turns linked issues off.
   `--ignore-config` runs with the defaults, and the result says so in text and in a
   `review_config` field of the JSON result, which also says which version was used when the change
   edits the file. `yu config check [--file PATH | --ref REF]` checks a config and prints what it
