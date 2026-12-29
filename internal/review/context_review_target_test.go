@@ -266,7 +266,7 @@ func TestCodebaseReviewVerificationCopiesTheReviewTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	discussion, err := NewDiscussionRequestContext(payload, generation.Identity(), generation.ReviewScopeIdentity(), generation.MemoryScopeIdentity(), generation.MemoryIdentity(), snapshot, generation.EvidenceItems(), recorded, mustDiscussion(t, "Why is this a bug?", false))
+	discussion, err := NewDiscussionRequestContext(payload, generation.Identity(), generation.ReviewScopeIdentity(), generation.MemoryScopeIdentity(), generation.MemoryIdentity(), snapshot, generation.EvidenceItems(), recorded, mustDiscussion(t, "Why is kept-literal a bug?", false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +284,13 @@ func TestCodebaseReviewVerificationCopiesTheReviewTarget(t *testing.T) {
 	}
 	if err := ValidateVerificationModelRequest(discussionRequest, generation.ReviewScopeIdentity()); err != nil {
 		t.Fatal(err)
+	}
+	reviewScope, err := audit.NewReviewScope("tenant", "repository", "review-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := SentDiscussionMessage(maskedDiscussionRequest(t, reviewScope, discussionRequest, "kept-literal")); err != nil || sent != "Why is ************ a bug?" {
+		t.Fatalf("sent = %q, %v", sent, err)
 	}
 }
 

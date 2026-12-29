@@ -82,8 +82,9 @@ It holds nothing else of the change. It also holds your message and the earlier
 messages and answers of that finding's discussion, at most 8 of them. The finder
 model receives nothing. The whole request passes the same secret scan as a
 review's requests, so a secret in your message or in an earlier turn is masked,
-or the request is refused and nothing is sent. Your messages and the checker's
-answers are kept in the setup folder beside the review, on your machine.
+or the request is refused and nothing is sent. Your messages, as they were sent
+with a detected secret masked, and the checker's answers are kept in the setup
+folder beside the review, on your machine.
 
 ## Secret scanning
 

@@ -57,7 +57,7 @@ func TestDiscussionSendsOnlyTheCheckerRequest(t *testing.T) {
 	f := newRmModelFixture(t, rmModelFixtureOptions{verificationMode: "rejected"})
 	s := rmDiscussionSession(t, rmOptions(t, f, rmNewClock()), rmSavedFinding(), "Callers never pass zero.")
 	turn, err := s.Discuss(context.Background(), rmPrepare(t, s, f, "discussion"))
-	if err != nil || turn.Status != DiscussionAnswered || turn.Outcome != review.VerificationRejected || turn.Answer != rmDiscussionAnswer || turn.Rationale == "" {
+	if err != nil || turn.Status != DiscussionAnswered || turn.Outcome != review.VerificationRejected || turn.Answer != rmDiscussionAnswer || turn.Rationale == "" || turn.Message != "Callers never pass zero." {
 		t.Fatalf("turn = %+v, %v", turn, err)
 	}
 	generations, _ := f.generation.snapshot()

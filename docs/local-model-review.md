@@ -871,13 +871,15 @@ printed as plain text with control characters replaced.
 
 A turn checks the [spending limits](spending-limits.md), and its requests are
 recorded in the usage ledger as one entry. Each answered turn is kept beside the
-review's record, in `reviews/RECORD_ID.discussion.json`: your message as typed,
-the answer, the verdict, the time and the cost. Turns of a repository run one at
-a time, and a second one is refused while another runs. A turn that the file has
-no room for is refused before it is sent. If an answer cannot be kept, the
-command prints it and fails. A finding whose latest verdict is withdrawn is
-marked withdrawn by discussion. The review's record, status, CI disposition and
-exit code never change.
+review's record, in `reviews/RECORD_ID.discussion.json`: your message as it was
+sent, with a secret the scan detected masked, the answer, the verdict, the time
+and the cost. `--format json` prints that message as `question`, and later turns
+send it as an earlier message. Turns of a repository run one at a time, and a
+second one is refused while another runs. A turn that the file has no room for
+is refused before it is sent. If an answer cannot be kept, the command prints it
+and fails. A finding whose latest verdict is withdrawn is marked withdrawn by
+discussion. The review's record, status, CI disposition and exit code never
+change.
 
 ## Results and limits
 

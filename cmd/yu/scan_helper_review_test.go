@@ -227,6 +227,77 @@ func TestRemoteReviewScansThroughTheScanHelper(t *testing.T) {
 	}
 }
 
+// TestDiscussKeepsTheMessageAsItWasSent sends a discussion message that holds
+// a token through the real scan helper: the request carries it masked, the
+// kept turn and the printed document hold the masked message and never the
+// token, and the next turn sends the masked message as its earlier turn.
+func TestDiscussKeepsTheMessageAsItWasSent(t *testing.T) {
+	if os.Getenv(scanHelperIntegrationVariable) != "1" {
+		t.Skip("set " + scanHelperIntegrationVariable + "=1 to build and run the real scan helper")
+	}
+	config := buildScanHelperForReview(t, t.TempDir())
+	token := syntheticGitHubToken()
+	checkout, dir, transport, record := reviewedChange(t)
+
+	generation, verification := localReviewGenerationSanitizer, localReviewVerificationSanitizer
+	scanner := localReviewScanner
+	localReviewGenerationSanitizer, localReviewVerificationSanitizer = nil, nil
+	localReviewScanner = func(ctx context.Context, stderr io.Writer) (secretscan.ReviewSessionOpener, error) {
+		return prepareReviewScanner(ctx, stderr, config)
+	}
+	t.Cleanup(func() {
+		localReviewGenerationSanitizer, localReviewVerificationSanitizer, localReviewScanner = generation, verification, scanner
+	})
+
+	typed := "The key " + token + " is only read in tests."
+	code, stdout, stderr := runDiscussCommand(t, checkout, "--review", record.ID, "--finding", "1", "--format", "json", typed)
+	if code != 0 || strings.Contains(stdout+stderr, token) || len(transport.payloads) != 3 {
+		t.Fatalf("yu discuss: exit=%d with %d requests\nstdout:\n%s\nstderr:\n%s", code, len(transport.payloads), stdout, stderr)
+	}
+	type sentDiscussion struct {
+		Discussion struct {
+			EarlierTurns []struct {
+				Message string `json:"message"`
+			} `json:"earlier_turns"`
+			Message string `json:"message"`
+		} `json:"discussion"`
+	}
+	var first sentDiscussion
+	if err := json.Unmarshal([]byte(transport.payloads[2]), &first); err != nil {
+		t.Fatal(err)
+	}
+	masked := first.Discussion.Message
+	if masked == typed || len(masked) != len(typed) || !strings.Contains(masked, "****") || strings.Contains(transport.payloads[2], token) {
+		t.Fatalf("the request did not carry the masked message: %q", masked)
+	}
+	var printed discussionAnswerDocument
+	if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed.Question != masked {
+		t.Fatalf("printed question %q, %v", printed.Question, err)
+	}
+	kept, err := os.ReadFile(reviewDiscussionPath(dir, record.ID))
+	if err != nil || bytes.Contains(kept, []byte(token)) {
+		t.Fatalf("the discussion file holds the token or cannot be read: %v", err)
+	}
+	if turns := readReviewHistory(dir)[0].Discussions[0].Turns; len(turns) != 1 || turns[0].Message != masked {
+		t.Fatalf("kept turns %+v", turns)
+	}
+
+	code, stdout, stderr = runDiscussCommand(t, checkout, "--review", record.ID, "--finding", "1", "Why does a zero matter?")
+	if code != 0 || strings.Contains(stdout+stderr, token) || len(transport.payloads) != 4 {
+		t.Fatalf("second turn: exit=%d with %d requests\nstdout:\n%s\nstderr:\n%s", code, len(transport.payloads), stdout, stderr)
+	}
+	var second sentDiscussion
+	if err := json.Unmarshal([]byte(transport.payloads[3]), &second); err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Discussion.EarlierTurns) != 1 || second.Discussion.EarlierTurns[0].Message != masked || second.Discussion.Message != "Why does a zero matter?" || strings.Contains(transport.payloads[3], token) {
+		t.Fatalf("the second request did not send the masked earlier message: %+v", second.Discussion)
+	}
+	if turns := readReviewHistory(dir)[0].Discussions[0].Turns; len(turns) != 2 || turns[0].Message != masked || turns[1].Message != "Why does a zero matter?" {
+		t.Fatalf("kept turns %+v", turns)
+	}
+}
+
 // scanHelperReviewCheckout is the remote fixture change with the token added
 // to the changed file.
 func scanHelperReviewCheckout(t *testing.T, token string) string {

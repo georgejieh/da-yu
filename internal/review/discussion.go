@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/georgejieh/da-yu/artifact"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/provider"
 )
@@ -172,6 +173,27 @@ type discussionTurnWire struct {
 
 func discussionRiskTokens(texts ...string) []string {
 	return contextRiskTokens(detectSourceRisks("", strings.Join(texts, "\n")))
+}
+
+// SentDiscussionMessage returns the message of a finding discussion request
+// as its sanitized request artifact holds it, which is the text that was
+// sent: a secret the scan detected is masked.
+func SentDiscussionMessage(requestArtifact artifact.Artifact) (string, error) {
+	if requestArtifact.Validate() != nil || requestArtifact.Kind() != artifact.KindSanitizedModelRequest || requestArtifact.MediaType() != "application/json" || requestArtifact.Origin() != artifact.OriginHost {
+		return "", ErrInvalidSanitizedModelRequest
+	}
+	request, err := ParseSanitizedModelRequest(requestArtifact.Payload())
+	if err != nil {
+		return "", ErrInvalidSanitizedModelRequest
+	}
+	wire, err := decodeVerificationContextWire(request.request.Payload())
+	if err != nil || wire.Task != discussionTask && wire.Task != targetDiscussionTask || wire.Discussion == nil {
+		return "", ErrInvalidSanitizedModelRequest
+	}
+	if text, err := DiscussionMessageText(wire.Discussion.Message); err != nil || text != wire.Discussion.Message {
+		return "", ErrInvalidSanitizedModelRequest
+	}
+	return wire.Discussion.Message, nil
 }
 
 // validDiscussionWire checks a recorded discussion object; nil is valid.
