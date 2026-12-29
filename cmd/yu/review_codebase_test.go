@@ -147,8 +147,11 @@ func TestCodebaseReviewRefusesAFolderOverOneUnit(t *testing.T) {
 		many[fmt.Sprintf("wide/w%d.go", i)] = "package wide\n" + strings.Repeat(line, (8<<10)/len(line))
 	}
 	long := "long/" + strings.Repeat("d", 200) + "/" + strings.Repeat("e", 200) + "/" + strings.Repeat("f", 120) + ".go"
-	many[long] = "package f\n"
 	commitFiles(t, checkout, many)
+	// Git on Windows does not add a path this long from the checkout.
+	blob := checkoutGit(t, checkout, "hash-object", "-w", "many/f00.go")
+	checkoutGit(t, checkout, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+long)
+	checkoutGit(t, checkout, "commit", "-q", "-m", "a long path")
 	latestChangeSetup(t, checkout)
 	for _, test := range []struct {
 		path, want string
