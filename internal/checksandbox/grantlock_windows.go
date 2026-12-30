@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
 	"time"
 
@@ -31,12 +32,16 @@ type grantLock struct{ file *os.File }
 
 // openGrantLock opens the lock file, one for each Windows account wherever
 // the grant record is, because all its runs share the folders' permissions.
+// The account's home folder comes from its sign-in, not from the environment.
 func openGrantLock() (grantLock, error) {
-	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	account, err := user.Current()
 	if err != nil {
 		return grantLock{}, err
 	}
-	folder := filepath.Join(local, "da-yu")
+	if !filepath.IsAbs(account.HomeDir) {
+		return grantLock{}, errNoHome
+	}
+	folder := filepath.Join(account.HomeDir, ".local", "state", "da-yu")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return grantLock{}, err
 	}

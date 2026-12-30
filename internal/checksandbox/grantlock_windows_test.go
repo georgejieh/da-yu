@@ -3,6 +3,7 @@ package checksandbox
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -13,6 +14,8 @@ func TestTakingGrantsBackWaitsForRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The lock is the account's, whatever home folder the environment names.
+	t.Setenv("USERPROFILE", filepath.Join(t.TempDir(), "elsewhere"))
 	second, err := useGrants(context.Background(), nothing)
 	if err != nil {
 		t.Fatalf("two runs could not use the grants at once: %v", err)
