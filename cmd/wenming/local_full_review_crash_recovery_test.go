@@ -20,6 +20,7 @@ import (
 // A valid journal prefix through the durable prepare event is the exact state
 // after a process stops between artifact Put and task-failure journal append.
 func TestDaemonRecoversPreparedContextAbstentionBeforeExpiredLeaseSettlement(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, missingArtifact := range []bool{false, true} {
 		name := "after-put"
 		if missingArtifact {

@@ -252,7 +252,7 @@ func (s *FileStore) Retry(ctx context.Context, scope RepositoryScope, source Sou
 		return RetryRecord{}, false, err
 	}
 	path := s.retryPath(scope, source, key)
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return RetryRecord{}, false, nil
 	}

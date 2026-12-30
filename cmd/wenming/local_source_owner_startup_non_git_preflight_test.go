@@ -16,18 +16,12 @@ func TestBuildDaemonNoGitRejectsPublicStateBeforeStorageConstructors(t *testing.
 		}
 		t.Run(name, func(t *testing.T) {
 			state := filepath.Join(t.TempDir(), "state")
-			if err := os.Mkdir(state, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(state, 0o755); err != nil {
-				t.Fatal(err)
-			}
+			makePrivateDirectory(t, state)
+			exposeDirectoryToOthers(t, state)
 			ownerPath := filepath.Join(state, localSourceOwnerLeaf)
 			originalOwner := []byte("untrusted existing owner bytes\n")
 			if ownerPresent {
-				if err := os.WriteFile(ownerPath, originalOwner, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writePrivateFile(t, ownerPath, originalOwner)
 			}
 
 			args := []string{"--listen", "127.0.0.1:0", "--state-dir", state, "--tenant", "tenant-a", "--repository", "repo-a"}
@@ -39,13 +33,7 @@ func TestBuildDaemonNoGitRejectsPublicStateBeforeStorageConstructors(t *testing.
 				}
 			}
 
-			info, err := os.Lstat(state)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Mode() != os.ModeDir|0o755 {
-				t.Errorf("existing public state mode changed before refusal: got %v, want drwxr-xr-x", info.Mode())
-			}
+			requireDirectoryAccessUnchanged(t, state, true)
 			entries, err := os.ReadDir(state)
 			if err != nil {
 				t.Fatal(err)
@@ -62,10 +50,7 @@ func TestBuildDaemonNoGitRejectsPublicStateBeforeStorageConstructors(t *testing.
 				if err != nil || !bytes.Equal(data, originalOwner) {
 					t.Errorf("existing owner bytes changed: got %q, err=%v", data, err)
 				}
-				ownerInfo, err := os.Lstat(ownerPath)
-				if err != nil || ownerInfo.Mode() != 0o600 {
-					t.Errorf("existing owner mode changed: info=%v, err=%v", ownerInfo, err)
-				}
+				requirePrivateFile(t, ownerPath)
 			}
 			if daemon != nil || buildErr == nil {
 				t.Errorf("public no-Git state accepted: daemon=%v, err=%v", daemon != nil, buildErr)

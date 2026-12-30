@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"time"
+
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 )
 
 // readRegularFile reads the runner's report from the scratch after the run,
 // refusing a link or anything larger than the report limit.
 func readRegularFile(path string) []byte {
-	link, err := os.Lstat(path)
+	link, err := fileauthority.Lstat(path)
 	if err != nil || !link.Mode().IsRegular() {
 		return nil
 	}

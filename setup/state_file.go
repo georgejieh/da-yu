@@ -46,7 +46,7 @@ func OpenStateFile(path string) (*StateFile, error) {
 	if fileauthority.CheckDirectory(parent) != nil {
 		return nil, ErrInvalidStatePath
 	}
-	info, err := os.Lstat(parent)
+	info, err := fileauthority.Lstat(parent)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !unwritableByOthers(parent, info) {
 		return nil, ErrInvalidStatePath
 	}
@@ -63,7 +63,7 @@ func OpenStateFile(path string) (*StateFile, error) {
 		return nil, ErrInvalidStatePath
 	}
 	if !stateMissing {
-		receiptInfo, receiptErr := os.Lstat(absolute + ".receipts")
+		receiptInfo, receiptErr := fileauthority.Lstat(absolute + ".receipts")
 		if receiptErr != nil || !receiptInfo.IsDir() || receiptInfo.Mode()&os.ModeSymlink != 0 || !privateToProcess(absolute+".receipts", receiptInfo, ownerOnlyPermission) {
 			return nil, ErrInvalidStatePath
 		}
@@ -111,7 +111,7 @@ func InspectStateFile(ctx context.Context, path string) (Plan, error) {
 	if fileauthority.CheckDirectory(parent) != nil {
 		return Plan{}, ErrInvalidStatePath
 	}
-	parentInfo, err := os.Lstat(parent)
+	parentInfo, err := fileauthority.Lstat(parent)
 	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 || !unwritableByOthers(parent, parentInfo) {
 		return Plan{}, ErrInvalidStatePath
 	}
@@ -129,7 +129,7 @@ func InspectStateFile(ctx context.Context, path string) (Plan, error) {
 		return Plan{}, err
 	}
 	receiptRoot := absolute + ".receipts"
-	receiptInfo, err := os.Lstat(receiptRoot)
+	receiptInfo, err := fileauthority.Lstat(receiptRoot)
 	if err != nil || !receiptInfo.IsDir() || receiptInfo.Mode()&os.ModeSymlink != 0 || !privateToProcess(receiptRoot, receiptInfo, ownerOnlyPermission) {
 		return Plan{}, ErrInvalidStatePath
 	}
@@ -338,7 +338,7 @@ func (s *StateFile) readPlan() (Plan, error) {
 	if err := s.validateRoot(); err != nil {
 		return Plan{}, err
 	}
-	info, err := os.Lstat(s.path)
+	info, err := fileauthority.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Plan{}, ErrStateNotFound
 	}
@@ -381,7 +381,7 @@ func (s *StateFile) writeExclusive(encoded []byte) error {
 	}
 	defer file.Close()
 	opened, err := file.Stat()
-	pathInfo, pathErr := os.Lstat(staging)
+	pathInfo, pathErr := fileauthority.Lstat(staging)
 	if err != nil || pathErr != nil || !opened.Mode().IsRegular() || !openPrivateToProcess(file, opened, ownerOnlyPermission) || pathInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(opened, pathInfo) {
 		return ErrInvalidStatePath
 	}
@@ -398,7 +398,7 @@ func (s *StateFile) writeExclusive(encoded []byte) error {
 	if err = s.validateRoot(); err != nil {
 		return err
 	}
-	again, err := os.Lstat(staging)
+	again, err := fileauthority.Lstat(staging)
 	if err != nil || !again.Mode().IsRegular() || !privateToProcess(staging, again, ownerOnlyPermission) || !os.SameFile(opened, again) {
 		return ErrInvalidStatePath
 	}
@@ -415,7 +415,7 @@ func (s *StateFile) writeExclusive(encoded []byte) error {
 }
 
 func (s *StateFile) openReceiptRoot(allowCreate bool) error {
-	info, err := os.Lstat(s.receiptRoot)
+	info, err := fileauthority.Lstat(s.receiptRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		if !allowCreate {
 			return ErrInvalidStatePath
@@ -426,7 +426,7 @@ func (s *StateFile) openReceiptRoot(allowCreate bool) error {
 		if err = syncSetupDirectory(s.parent); err != nil {
 			return err
 		}
-		info, err = os.Lstat(s.receiptRoot)
+		info, err = fileauthority.Lstat(s.receiptRoot)
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !privateToProcess(s.receiptRoot, info, ownerOnlyPermission) {
 		return ErrInvalidStatePath
@@ -507,7 +507,7 @@ func (s *StateFile) persistReceipt(revision uint64, receipt CheckReceipt) error 
 	return syncSetupDirectory(s.receiptRoot)
 }
 func (s *StateFile) readReceipt(path string) (CheckReceipt, error) {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !privateToProcess(path, info, ownerOnlyPermission) {
 		return CheckReceipt{}, ErrCorruptState
 	}
@@ -595,7 +595,7 @@ func protectedReceiptStaging(path string) (os.FileInfo, error) {
 	if err := validateStatePath(path, false); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil {
 		return nil, ErrInvalidStatePath
 	}
@@ -606,7 +606,7 @@ func protectedReceiptStaging(path string) (os.FileInfo, error) {
 	opened, statErr := file.Stat()
 	openedPrivate := statErr == nil && openPrivateToProcess(file, opened, ownerOnlyPermission)
 	closeErr := file.Close()
-	again, pathErr := os.Lstat(path)
+	again, pathErr := fileauthority.Lstat(path)
 	if statErr != nil || closeErr != nil || pathErr != nil || !opened.Mode().IsRegular() || !openedPrivate || !os.SameFile(info, opened) || !os.SameFile(opened, again) || again.Mode()&os.ModeSymlink != 0 {
 		return nil, ErrInvalidStatePath
 	}
@@ -750,7 +750,7 @@ func (s *StateFile) reclaimTemporary() error {
 
 func (s *StateFile) reclaimPlanTemporary() error {
 	path := s.path + ".next"
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -776,18 +776,18 @@ func (s *StateFile) validateRoot() error {
 	if fileauthority.CheckDirectory(s.parent) != nil {
 		return ErrInvalidStatePath
 	}
-	info, err := os.Lstat(s.parent)
+	info, err := fileauthority.Lstat(s.parent)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !unwritableByOthers(s.parent, info) || !os.SameFile(info, s.parentInfo) {
 		return ErrInvalidStatePath
 	}
-	receipts, err := os.Lstat(s.receiptRoot)
+	receipts, err := fileauthority.Lstat(s.receiptRoot)
 	if err != nil || !receipts.IsDir() || receipts.Mode()&os.ModeSymlink != 0 || s.receiptRootInfo == nil || !os.SameFile(receipts, s.receiptRootInfo) || !privateToProcess(s.receiptRoot, receipts, ownerOnlyPermission) {
 		return ErrInvalidStatePath
 	}
 	return nil
 }
 func validateStatePath(path string, allowMissing bool) error {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) && allowMissing {
 		return nil
 	}

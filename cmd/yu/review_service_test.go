@@ -86,7 +86,7 @@ func TestServiceReviewReportsEventsAndTheFindings(t *testing.T) {
 // Without a setup no review starts, and the result says what to run.
 func TestServiceReviewWithoutASetupNamesTheFix(t *testing.T) {
 	checkout := latestChangeCheckout(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	resolved, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)

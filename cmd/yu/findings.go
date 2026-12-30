@@ -297,7 +297,7 @@ func changeServiceFinding(ctx context.Context, folder, key string, change func([
 // that both files hold is errBothKinds, and a file that cannot be read is an
 // error, as it might hold the key. A missing file has no finding to change.
 func changeTrackedFinding(ctx context.Context, folder, key, kind string, change func([]findingtrack.Tracked) error) error {
-	info, err := os.Lstat(folder)
+	info, err := fileauthority.Lstat(folder)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return reviewapp.ErrUnknownFinding

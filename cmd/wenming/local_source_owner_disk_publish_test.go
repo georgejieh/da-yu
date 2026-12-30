@@ -12,6 +12,7 @@ import (
 )
 
 func TestLocalSourceOwnerDiskPublishFresh(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, expected := ownerReadFixture(t)
 	record := localOwnerFixture()
 	if err := publishLocalSourceOwnerRecord(stateRoot, path, record, nil); err != nil {
@@ -39,6 +40,7 @@ func TestLocalSourceOwnerDiskPublishFresh(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishCollisionAtLink(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, _ := ownerReadFixture(t)
 	alternate := localOwnerFixture()
 	alternate.TenantID = "other"
@@ -74,6 +76,7 @@ func TestLocalSourceOwnerDiskPublishCollisionAtLink(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishPreLinkFailures(t *testing.T) {
+	skipWithoutLocalReview(t)
 	stages := []string{"write", "file-sync", "close", "temp-recheck", "link"}
 	for _, failed := range stages {
 		t.Run(failed, func(t *testing.T) {
@@ -127,6 +130,7 @@ func TestLocalSourceOwnerDiskPublishPreLinkFailures(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishJoinedCleanupErrors(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, cleanupStage := range []string{"cleanup-remove", "cleanup-parent-sync"} {
 		t.Run(cleanupStage, func(t *testing.T) {
 			path, stateRoot, _ := ownerReadFixture(t)
@@ -157,6 +161,7 @@ func TestLocalSourceOwnerDiskPublishJoinedCleanupErrors(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishNoRemovalOfReplacedTemp(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, stageToSwap := range []string{"temp-recheck", "cleanup-remove", "post-link-remove"} {
 		t.Run(stageToSwap, func(t *testing.T) {
 			path, stateRoot, raw := ownerReadFixture(t)
@@ -201,6 +206,7 @@ func TestLocalSourceOwnerDiskPublishNoRemovalOfReplacedTemp(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishPostLinkFailsClosed(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, failed := range []string{"post-link-parent-sync", "strict-read", "post-link-remove", "final-parent-sync"} {
 		t.Run(failed, func(t *testing.T) {
 			path, stateRoot, raw := ownerReadFixture(t)
@@ -234,6 +240,7 @@ func TestLocalSourceOwnerDiskPublishPostLinkFailsClosed(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishUnsupportedAndInvalidRoot(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, failed := range []string{"link", "post-link-parent-sync", "cleanup-parent-sync"} {
 		t.Run(failed, func(t *testing.T) {
 			path, stateRoot, _ := ownerReadFixture(t)
@@ -265,6 +272,7 @@ func TestLocalSourceOwnerDiskPublishUnsupportedAndInvalidRoot(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishAmbiguousLinkFailure(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, raw := ownerReadFixture(t)
 	primary := errors.New("link returned error after creating final")
 	var captured os.FileInfo
@@ -306,6 +314,7 @@ func TestLocalSourceOwnerDiskPublishAmbiguousLinkFailure(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishRejectsChangedFinalInode(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, raw := ownerReadFixture(t)
 	var replacement os.FileInfo
 	hook := &localSourceOwnerPublishHook{Stage: func(stage string, r *os.Root, temp string, file *os.File) error {
@@ -335,6 +344,7 @@ func TestLocalSourceOwnerDiskPublishRejectsChangedFinalInode(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishExistingDifferentFinal(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, _ := ownerReadFixture(t)
 	other := localOwnerFixture()
 	other.TenantID = "different"
@@ -363,6 +373,7 @@ func TestLocalSourceOwnerDiskPublishExistingDifferentFinal(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishLinkCollisionDoesNotRemoveSwappedTemp(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, _ := ownerReadFixture(t)
 	other := localOwnerFixture()
 	other.TenantID = "collision"
@@ -402,6 +413,7 @@ func TestLocalSourceOwnerDiskPublishLinkCollisionDoesNotRemoveSwappedTemp(t *tes
 }
 
 func TestLocalSourceOwnerDiskPublishRejectsLateFinalReplacement(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, raw := ownerReadFixture(t)
 	var replacement os.FileInfo
 	var tempName string
@@ -445,6 +457,7 @@ func TestLocalSourceOwnerDiskPublishRejectsLateFinalReplacement(t *testing.T) {
 }
 
 func TestLocalSourceOwnerDiskPublishRejectsLateStatePathReplacement(t *testing.T) {
+	skipWithoutLocalReview(t)
 	path, stateRoot, raw := ownerReadFixture(t)
 	moved := path + "-moved"
 	var tempName string
@@ -478,6 +491,7 @@ func TestLocalSourceOwnerDiskPublishRejectsLateStatePathReplacement(t *testing.T
 }
 
 func TestLocalSourceOwnerDiskPublishAmbiguousEINVALIsPersistence(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, failed := range []string{"link", "post-link-parent-sync", "final-parent-sync", "cleanup-parent-sync"} {
 		t.Run(failed, func(t *testing.T) {
 			path, stateRoot, _ := ownerReadFixture(t)

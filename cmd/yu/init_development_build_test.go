@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,15 +54,18 @@ func TestInitDevelopmentBuildReportsSavedRemoteSetup(t *testing.T) {
 					t.Fatalf("a saved setup was reported as refused (%q): exit=%d\n%s\n%s", unwanted, first.code, first.stdout, first.stderr)
 				}
 			}
-			for _, want := range []string{
+			wanted := []string{
 				"✓ Saved protected configuration in",
 				"✗ The secret scanner is installed",
 				"Your setup is saved, but this development build cannot send source to Ollama Cloud.",
-				"python3 tools/vulnerability_gate.py --staging .container",
 				"python3 tools/package_secret_scanner.py --development DIR",
 				"DIR/bin/yu init --directory " + initShellQuote(dir),
 				"It finds this setup and re-checks it",
-			} {
+			}
+			if runtime.GOOS == "linux" {
+				wanted = append(wanted, "python3 tools/vulnerability_gate.py --staging .container")
+			}
+			for _, want := range wanted {
 				if !initHas(first.stdout, want) {
 					t.Fatalf("output lacks %q:\n%s", want, first.stdout)
 				}

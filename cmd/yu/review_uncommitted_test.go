@@ -202,7 +202,7 @@ func gitFolderState(t *testing.T, repo string) []string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		info, err := entryInfo(path, entry)
 		if err != nil {
 			return err
 		}
@@ -213,6 +213,20 @@ func gitFolderState(t *testing.T, repo string) []string {
 		t.Fatal(err)
 	}
 	return state
+}
+
+// entryInfo describes an entry from the entry itself. A folder listing can
+// hold an older modification time for a folder than the folder does.
+func entryInfo(path string, entry fs.DirEntry) (fs.FileInfo, error) {
+	if entry.Type()&fs.ModeSymlink != 0 {
+		return entry.Info()
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return file.Stat()
 }
 
 // A build writes nothing under .git, not even a newer time on an object it
@@ -236,9 +250,10 @@ func TestABuildLeavesGitUntouched(t *testing.T) {
 			t.Fatal(problem)
 		}
 		info, err := os.Stat(change.folder)
-		if err != nil || filepath.Dir(change.folder) != dir || info.Mode().Perm()&0o077 != 0 {
+		if err != nil || filepath.Dir(change.folder) != dir {
 			t.Fatalf("build folder %s: %v %v", change.folder, info, err)
 		}
+		requirePrivateDirectory(t, change.folder)
 		change.remove()
 		if _, err := os.Stat(change.folder); !os.IsNotExist(err) {
 			t.Fatalf("the build folder is still there: %v", err)

@@ -66,7 +66,7 @@ func pinChain(path string, directory bool) ([]pinnedPath, error) {
 	}
 	chain := []pinnedPath{}
 	for current := absolute; ; current = filepath.Dir(current) {
-		info, err := os.Lstat(current)
+		info, err := Lstat(current)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil, ErrUntrustedPath
 		}
@@ -93,7 +93,7 @@ func pinChain(path string, directory bool) ([]pinnedPath, error) {
 
 func recheckChain(chain []pinnedPath) error {
 	for index, pin := range chain {
-		info, err := os.Lstat(pin.path)
+		info, err := Lstat(pin.path)
 		if err != nil || !os.SameFile(info, pin.info) || info.Mode() != pin.info.Mode() {
 			return ErrUntrustedPath
 		}

@@ -52,7 +52,7 @@ type missingBoundaryPathPin struct {
 
 func missingBoundaryPinsUnchanged(pins []missingBoundaryPathPin) bool {
 	for _, pin := range pins {
-		current, err := os.Lstat(pin.path)
+		current, err := fileauthority.Lstat(pin.path)
 		if err != nil || !missingBoundarySame(pin.info, current) || !fileauthority.TrustedOwner(current) {
 			return false
 		}
@@ -94,7 +94,7 @@ func captureLocalMissingStateBoundaryWithOpenedParent(ctx context.Context, state
 		return nil, errors.Join(errLocalMissingStateBoundary, pinErr)
 	}
 	rootedRoot, rootErr := parent.Stat(".")
-	namedRoot, namedErr := os.Lstat(path)
+	namedRoot, namedErr := fileauthority.Lstat(path)
 	if rootErr != nil || namedErr != nil || !missingBoundarySame(rootedRoot, namedRoot) || parentPin.Recheck() != nil {
 		return nil, errLocalMissingStateBoundary
 	}
@@ -104,7 +104,7 @@ func captureLocalMissingStateBoundaryWithOpenedParent(ctx context.Context, state
 			return nil, errLocalMissingStateBoundary
 		}
 		childPath := filepath.Join(path, name)
-		before, statErr := os.Lstat(childPath)
+		before, statErr := fileauthority.Lstat(childPath)
 		if errors.Is(statErr, os.ErrNotExist) {
 			if _, rootedErr := parent.Lstat(name); !errors.Is(rootedErr, os.ErrNotExist) {
 				return nil, errLocalMissingStateBoundary
@@ -122,7 +122,7 @@ func captureLocalMissingStateBoundaryWithOpenedParent(ctx context.Context, state
 			if rootErr != nil || !missingBoundaryPrivate(original) {
 				return nil, errLocalMissingStateBoundary
 			}
-			current, currentErr := os.Lstat(path)
+			current, currentErr := fileauthority.Lstat(path)
 			opened, openedErr := parent.Stat(".")
 			if currentErr != nil || openedErr != nil || !missingBoundarySame(original, current) || !missingBoundarySame(original, opened) || !missingBoundaryPinsUnchanged(pins) || parentPin.Recheck() != nil || missingBoundaryContext(ctx) != nil {
 				return nil, errLocalMissingStateBoundary
@@ -168,7 +168,7 @@ func captureLocalMissingStateBoundaryWithOpenedParent(ctx context.Context, state
 			return nil, errors.Join(errLocalMissingStateBoundary, childErr)
 		}
 		opened, openedErr := child.Stat(".")
-		after, afterErr := os.Lstat(childPath)
+		after, afterErr := fileauthority.Lstat(childPath)
 		rootedAfter, rootedAfterErr := parent.Lstat(name)
 		if openedErr != nil || afterErr != nil || rootedAfterErr != nil || !missingBoundarySame(before, opened) || !missingBoundarySame(before, after) || !missingBoundarySame(before, rootedAfter) || !missingBoundaryPinsUnchanged(pins) || parentPin.Recheck() != nil || childPin.Recheck() != nil {
 			return nil, errors.Join(errLocalMissingStateBoundary, child.Close())
@@ -195,7 +195,7 @@ func (b *localMissingStateBoundary) recheckParent(ctx context.Context) error {
 		return errLocalMissingStateBoundary
 	}
 	rooted, rootErr := b.ParentRoot.Stat(".")
-	named, nameErr := os.Lstat(b.ParentPath)
+	named, nameErr := fileauthority.Lstat(b.ParentPath)
 	if rootErr != nil || nameErr != nil || !missingBoundarySame(b.ParentInfo, rooted) || !missingBoundarySame(b.ParentInfo, named) || missingBoundaryContext(ctx) != nil {
 		return errLocalMissingStateBoundary
 	}
@@ -239,7 +239,7 @@ func (b *localMissingStateBoundary) RecheckConstructed(ctx context.Context, stat
 			return errLocalMissingStateBoundary
 		}
 		path = filepath.Join(path, name)
-		before, namedErr := os.Lstat(path)
+		before, namedErr := fileauthority.Lstat(path)
 		rooted, rootedErr := parent.Lstat(name)
 		if namedErr != nil || rootedErr != nil || !missingBoundaryPrivate(before) || !missingBoundarySame(before, rooted) {
 			return errLocalMissingStateBoundary
@@ -250,7 +250,7 @@ func (b *localMissingStateBoundary) RecheckConstructed(ctx context.Context, stat
 		}
 		children = append(children, child)
 		opened, openedErr := child.Stat(".")
-		after, afterErr := os.Lstat(path)
+		after, afterErr := fileauthority.Lstat(path)
 		rootedAfter, rootedAfterErr := parent.Lstat(name)
 		if openedErr != nil || afterErr != nil || rootedAfterErr != nil || !missingBoundarySame(before, opened) || !missingBoundarySame(before, after) || !missingBoundarySame(before, rootedAfter) {
 			return errLocalMissingStateBoundary
@@ -272,7 +272,7 @@ func (b *localMissingStateBoundary) RecheckConstructed(ctx context.Context, stat
 	if b.recheckParent(ctx) != nil {
 		return errLocalMissingStateBoundary
 	}
-	namedAfter, namedErr := os.Lstat(b.StatePath)
+	namedAfter, namedErr := fileauthority.Lstat(b.StatePath)
 	rootedAfter, rootedErr := parent.Stat(".")
 	borrowedAfter, borrowedErr := stateRoot.Stat(".")
 	if namedErr != nil || rootedErr != nil || borrowedErr != nil || !missingBoundarySame(final, namedAfter) || !missingBoundarySame(final, rootedAfter) || !missingBoundarySame(final, borrowedAfter) || missingBoundaryContext(ctx) != nil {

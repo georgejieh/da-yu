@@ -276,8 +276,9 @@ func TestInvestigationProposalOversizedFieldAllocation(t *testing.T) {
 		}
 	})
 	t.Logf("input=%d allocated_bytes_per_op=%d", len(raw), result.AllocedBytesPerOp())
-	// This ceiling covers only this invalid field, not all parser or process memory.
-	if result.AllocedBytesPerOp() > 4096 {
+	// Copying the 60,000-byte field would allocate at least that much; the
+	// ceiling leaves room for the race detector's own allocations.
+	if result.AllocedBytesPerOp() > 16<<10 {
 		t.Fatal("oversized field materialized before refusal")
 	}
 }

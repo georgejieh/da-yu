@@ -4,13 +4,23 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
 
+func localOwnerFixtureRoot() string {
+	return filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "srv")
+}
+
 func localOwnerFixture() localSourceOwnerRecord {
+	root := localOwnerFixtureRoot()
+	state := filepath.Join(root, "yu", "state")
 	return localSourceOwnerRecord{
-		StatePath: "/srv/yu/state", ArtifactPath: "/srv/yu/state/artifacts", GitObjectsPath: "/srv/git/objects",
+		StatePath: state, ArtifactPath: filepath.Join(state, "artifacts"), GitObjectsPath: filepath.Join(root, "git", "objects"),
 		TenantID: "team", RepositoryID: "repo", RepositoryIdentity: strings.Repeat("a", 64),
 		AdapterIdentity: strings.Repeat("b", 64), Profile: "loose-only", SourcePathDigest: strings.Repeat("c", 64),
 		Git: localSourceDirectoryIdentity{Device: 1, Inode: 2}, State: localSourceDirectoryIdentity{Device: 3, Inode: 4}, Artifact: localSourceDirectoryIdentity{Device: 5, Inode: 6},
@@ -27,9 +37,11 @@ func TestLocalSourceOwnerRecordRoundTrip(t *testing.T) {
 	if err != nil || parsed != record {
 		t.Fatalf("round trip: %+v, %v", parsed, err)
 	}
-	want := `{"contract":"da-yu/local-source-owner-record","version":1,"state_path":"/srv/yu/state","artifact_path":"/srv/yu/state/artifacts","git_objects_path":"/srv/git/objects","tenant_id":"team","repository_id":"repo","repository_identity":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","adapter_identity":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile":"loose-only","source_path_digest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","git":{"device":1,"inode":2},"state":{"device":3,"inode":4},"artifact":{"device":5,"inode":6},"checksum_sha256":"d830627b267499b92328de50c682c323b2d2bf22de218998be8579e73a48e9b2"}` + "\n"
-	if string(encoded) != want {
-		t.Fatalf("canonical byte fixture mismatch: %q", encoded)
+	if runtime.GOOS != "windows" {
+		want := `{"contract":"da-yu/local-source-owner-record","version":1,"state_path":"/srv/yu/state","artifact_path":"/srv/yu/state/artifacts","git_objects_path":"/srv/git/objects","tenant_id":"team","repository_id":"repo","repository_identity":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","adapter_identity":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","profile":"loose-only","source_path_digest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","git":{"device":1,"inode":2},"state":{"device":3,"inode":4},"artifact":{"device":5,"inode":6},"checksum_sha256":"d830627b267499b92328de50c682c323b2d2bf22de218998be8579e73a48e9b2"}` + "\n"
+		if string(encoded) != want {
+			t.Fatalf("canonical byte fixture mismatch: %q", encoded)
+		}
 	}
 	again, err := encodeLocalSourceOwnerRecord(parsed)
 	if err != nil || !bytes.Equal(encoded, again) {
@@ -54,7 +66,7 @@ func TestLocalSourceOwnerRecordMalformed(t *testing.T) {
 		"no-newline":       bytes.Clone(encoded[:len(encoded)-1]),
 		"oversized":        bytes.Repeat([]byte("x"), maxLocalSourceOwnerRecordBytes+1),
 		"checksum":         bytes.Replace(encoded, []byte(`"tenant_id":"team"`), []byte(`"tenant_id":"else"`), 1),
-		"checksum-non-hex": bytes.Replace(encoded, []byte(`"checksum_sha256":"d830627b267499b92328de50c682c323b2d2bf22de218998be8579e73a48e9b2"`), []byte(`"checksum_sha256":"`+strings.Repeat("g", 64)+`"`), 1),
+		"checksum-non-hex": regexp.MustCompile(`"checksum_sha256":"[0-9a-f]{64}"`).ReplaceAll(encoded, []byte(`"checksum_sha256":"`+strings.Repeat("g", 64)+`"`)),
 	}
 	for name, input := range variants {
 		t.Run(name, func(t *testing.T) {
@@ -80,7 +92,7 @@ func TestLocalSourceOwnerRecordVersionAndIdentity(t *testing.T) {
 		"control-ID":    func(r *localSourceOwnerRecord) { r.TenantID = "abc\n" },
 		"relative-path": func(r *localSourceOwnerRecord) { r.StatePath = "relative" },
 		"nul-path": func(r *localSourceOwnerRecord) {
-			r.GitObjectsPath = "/srv/git/ob\x00jects"
+			r.GitObjectsPath = filepath.Join(localOwnerFixtureRoot(), "git", "ob\x00jects")
 		},
 		"artifact-path": func(r *localSourceOwnerRecord) { r.ArtifactPath = "/other" },
 		"profile":       func(r *localSourceOwnerRecord) { r.Profile = "loose-and-pack-index-v1" },
@@ -158,11 +170,11 @@ func TestLocalSourceOwnerRecordStructuralPriority(t *testing.T) {
 
 func TestLocalSourceOwnerRecordNonopenableAndOversizedCanonicalBytes(t *testing.T) {
 	base := localOwnerFixture()
-	base.GitObjectsPath = "/srv/git/ob\x00jects"
+	base.GitObjectsPath = filepath.Join(localOwnerFixtureRoot(), "git", "ob\x00jects")
 	large := localOwnerFixture()
-	large.StatePath = "/srv/" + strings.Repeat("a", 4000)
-	large.ArtifactPath = large.StatePath + "/artifacts"
-	large.GitObjectsPath = "/git/" + strings.Repeat("b", 4000)
+	large.StatePath = filepath.Join(localOwnerFixtureRoot(), strings.Repeat("a", 4000))
+	large.ArtifactPath = filepath.Join(large.StatePath, "artifacts")
+	large.GitObjectsPath = filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "git", strings.Repeat("b", 4000))
 	large.TenantID = strings.Repeat("c", 4000)
 	large.RepositoryID = strings.Repeat("d", 4000)
 	for name, record := range map[string]localSourceOwnerRecord{"nul-path": base, "oversized": large} {

@@ -68,6 +68,7 @@ func prepareLocalPacketOwnerFixture(t *testing.T) (localPacketOwnerFixture, cont
 
 func prepareLocalPacketOwnerFixtureWithUnselected(t *testing.T, unselected bool) (localPacketOwnerFixture, controlplane.ReviewRunPlan, []controlplane.TaskHandler) {
 	t.Helper()
+	skipWithoutLocalReview(t)
 	ctx := context.Background()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil {

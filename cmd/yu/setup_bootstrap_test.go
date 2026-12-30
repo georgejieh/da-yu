@@ -88,16 +88,14 @@ func TestSetupBootstrapOwnedCheckoutFirstReview(t *testing.T) {
 		t.Fatal("initialization claimed readiness or made a model call")
 	}
 	for _, name := range []string{"routes.json", "policy-template.json", "policy.json", "runs/setup/plan.json", "bootstrap.json"} {
-		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || info.Mode().Perm() != 0600 {
-			t.Fatal("bootstrap did not protect output", name, err)
-		}
+		requirePrivateFile(t, filepath.Join(dir, name))
 	}
 	for _, path := range []string{filepath.Join(dir, "runs"), filepath.Join(dir, "runs", "setup"), filepath.Join(dir, "runs", "setup", "plan.json.receipts")} {
 		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-			t.Fatal("bootstrap did not protect setup ancestor/ledger", path, err)
+		if err != nil || !info.IsDir() {
+			t.Fatal("bootstrap did not create setup ancestor/ledger", path, err)
 		}
+		requireMode0700(t, path)
 	}
 	for _, name := range []string{"plan.json", "plan.json.lock", "plan.json.receipts", "plan.json.next"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
@@ -222,7 +220,7 @@ func TestSetupBootstrapRefusesChangedAndUnsafeOutputs(t *testing.T) {
 				_ = os.Rename(target, target+".saved")
 				_ = os.Symlink(target+".saved", target)
 			case "broad manifest":
-				_ = os.Chmod(filepath.Join(dir, "bootstrap.json"), 0644)
+				exposeFileToOthers(t, filepath.Join(dir, "bootstrap.json"))
 			case "changed init":
 				command = append([]string(nil), args...)
 				command = replaceLocalGitChangeValue(command, "--generation-model", "changed-model")
@@ -267,9 +265,7 @@ func TestSetupBootstrapRefusesRemotePackedAndInvalidIntentBeforeWrites(t *testin
 				checkoutGit(t, checkout, "gc", "--prune=now")
 			case "public objects":
 				checkout := args[slices.Index(args, "--checkout")+1]
-				if err := os.Chmod(filepath.Join(checkout, ".git", "objects"), 0755); err != nil {
-					t.Fatal(err)
-				}
+				exposeDirectoryToOthers(t, filepath.Join(checkout, ".git", "objects"))
 			case "missing ref":
 				args = replaceLocalGitChangeValue(args, "--base", "refs/heads/missing")
 			case "same model":
@@ -292,10 +288,7 @@ func TestSetupBootstrapRefusesRemotePackedAndInvalidIntentBeforeWrites(t *testin
 			}
 			if kind == "public objects" {
 				checkout := args[slices.Index(args, "--checkout")+1]
-				info, statErr := os.Stat(filepath.Join(checkout, ".git", "objects"))
-				if statErr != nil || info.Mode().Perm() != 0755 {
-					t.Fatal("bootstrap changed source permissions", statErr)
-				}
+				requireMode0755OnUnix(t, filepath.Join(checkout, ".git", "objects"))
 			}
 		})
 	}
@@ -385,9 +378,7 @@ func TestSetupBootstrapPrivateSetupDirectoriesAndRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 				if kind == "broad runs" {
-					if err := os.Chmod(runs, 0755); err != nil {
-						t.Fatal(err)
-					}
+					exposeDirectoryToOthers(t, runs)
 				} else if kind == "linked setup" {
 					if err := os.Symlink(t.TempDir(), setup); err != nil {
 						t.Fatal(err)
@@ -397,9 +388,7 @@ func TestSetupBootstrapPrivateSetupDirectoriesAndRetry(t *testing.T) {
 						t.Fatal(err)
 					}
 					if kind == "broad setup" {
-						if err := os.Chmod(setup, 0755); err != nil {
-							t.Fatal(err)
-						}
+						exposeDirectoryToOthers(t, setup)
 					}
 				}
 			}

@@ -122,7 +122,7 @@ func TestAnUnreadableStoreLeavesTheReviewRunning(t *testing.T) {
 
 func TestStateWithoutASetupNamesTheFix(t *testing.T) {
 	checkout := latestChangeCheckout(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	if code, stdout, stderr := runStateCommand(t, checkout); code != 3 || stdout != "" || !strings.Contains(stderr, "no Da Yu setup yet") || !strings.Contains(stderr, "-> yu init") {
 		t.Fatalf("exit=%d\n%s%s", code, stdout, stderr)
 	}

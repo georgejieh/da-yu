@@ -65,7 +65,7 @@ type receiptFields struct {
 // beneath folders no other account can change. Only the fields an update
 // needs are read; the lifecycle verifies the rest itself.
 func ReadReceipt(path string, owner uint32) (Installed, error) {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Installed{}, fmt.Errorf("%w (no %s)", ErrNotInstalled, path)
 	}

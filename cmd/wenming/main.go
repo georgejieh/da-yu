@@ -1046,7 +1046,7 @@ func openDaemonLocalGitRoot(path string, repository evidence.RepositoryIdentity)
 	if err != nil || filepath.Clean(absolute) != absolute || repository.Identity() == "" {
 		return nil, "", ErrInvalidDaemonConfiguration
 	}
-	before, err := os.Lstat(absolute)
+	before, err := fileauthority.Lstat(absolute)
 	if err != nil || !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, "", ErrInvalidDaemonConfiguration
 	}
@@ -1059,7 +1059,7 @@ func openDaemonLocalGitRoot(path string, repository evidence.RepositoryIdentity)
 		return nil, "", ErrInvalidDaemonConfiguration
 	}
 	opened, err := root.Stat(".")
-	after, afterErr := os.Lstat(absolute)
+	after, afterErr := fileauthority.Lstat(absolute)
 	if err != nil || afterErr != nil || !opened.IsDir() || !os.SameFile(before, opened) || !os.SameFile(opened, after) {
 		_ = root.Close()
 		return nil, "", ErrInvalidDaemonConfiguration
@@ -1095,7 +1095,7 @@ func validListenAddress(address, certificate, key string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 func regularFile(path string, private bool) bool {
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if err != nil || !information.Mode().IsRegular() {
 		return false
 	}

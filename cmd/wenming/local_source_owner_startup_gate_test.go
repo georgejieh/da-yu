@@ -11,6 +11,7 @@ import (
 )
 
 func TestLocalSourceOwnerGateRecordedRestartKeepsLeafAndRefusesMissingRecord(t *testing.T) {
+	skipWithoutLocalReview(t)
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -90,10 +91,7 @@ func TestLocalNoGitNestedMissingSuffixKeepsOriginalParent(t *testing.T) {
 		t.Fatalf("original parent changed: %v %v", original, current)
 	}
 	for _, path := range []string{filepath.Join(root, "new"), filepath.Join(root, "new", "deep"), state, filepath.Join(state, "artifacts")} {
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode() != os.ModeDir|0700 {
-			t.Fatalf("constructed private suffix %q: %v %v", path, info, err)
-		}
+		requirePrivateDirectory(t, path)
 	}
 	if _, err := os.Lstat(filepath.Join(state, localSourceOwnerLeaf)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("no-Git minted owner: %v", err)

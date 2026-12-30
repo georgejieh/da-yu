@@ -387,7 +387,7 @@ func TestInitDisplayPathShortensForReadingOnly(t *testing.T) {
 		t.Fatalf("short path = %q", got)
 	}
 	long := filepath.Join(home, strings.Repeat("nested-folder/", 8), "setup-a1b2c3d4")
-	got := initDisplayPath(long)
+	got := filepath.ToSlash(initDisplayPath(long))
 	if !strings.HasPrefix(got, "~/") || !strings.Contains(got, "/.../") || !strings.HasSuffix(got, "/setup-a1b2c3d4") || len([]rune(got)) > initDisplayPathLimit+2 {
 		t.Fatalf("long path = %q", got)
 	}

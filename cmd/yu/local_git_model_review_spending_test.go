@@ -324,10 +324,8 @@ func TestModelReviewRunsWhenTheLedgerCannotBeRead(t *testing.T) {
 	// review; it is reported and the provider's limit stays the guarantee.
 	args, transport := spendingReviewSetup(t, "json")
 	spendingTestLimit(t, store, 10_000, spending.DefaultAlertPercents)
-	if err := os.Chmod(store.Directory(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(store.Directory(), 0o700) })
+	exposeDirectoryToOthers(t, store.Directory())
+	t.Cleanup(func() { makeDirectoryPrivate(t, store.Directory()) })
 	var stdout, stderr bytes.Buffer
 	if code := run(args, &stdout, &stderr); code != 4 || len(transport.requests) != 2 {
 		t.Fatalf("an unreadable ledger blocked the review: exit=%d err=%s", code, stderr.String())

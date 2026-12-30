@@ -174,7 +174,7 @@ func setupPageFor(t *testing.T, checkout string, clock setupClock) *setupPage {
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	if initEvidenceTransport == nil {
 		initEvidenceTransport = initOfflineTransport{}
 		t.Cleanup(func() { initEvidenceTransport = nil })
@@ -230,11 +230,18 @@ func (p *setupPage) pickProvider(provider string) {
 	p.at(1)
 }
 
+// replacePath replaces path with name in text, both as written and as a JSON
+// string holds it, where backslashes are doubled.
+func replacePath(text, path, name string) string {
+	text = strings.ReplaceAll(text, strings.ReplaceAll(path, `\`, `\\`), name)
+	return strings.ReplaceAll(text, path, name)
+}
+
 func setupFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	for _, name := range []string{"routes.json", "policy.json", "bootstrap.json", "NEXT-STEPS.txt"} {
-		files[name] = strings.ReplaceAll(stringMustRead(t, filepath.Join(dir, name)), dir, "FOLDER")
+		files[name] = replacePath(stringMustRead(t, filepath.Join(dir, name)), dir, "FOLDER")
 	}
 	return files
 }
@@ -249,7 +256,7 @@ func TestWebSetupSavesWhatTheWizardSaves(t *testing.T) {
 	page := setupPageFor(t, checkout, clock)
 
 	state := os.Getenv("XDG_STATE_HOME")
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var stdout, stderr bytes.Buffer
 	script := strings.NewReader("1\nvendor/generator\nother/verifier\n20\n\nn\n")
@@ -257,7 +264,7 @@ func TestWebSetupSavesWhatTheWizardSaves(t *testing.T) {
 		t.Fatalf("init exit=%d\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 	wizard := setupFiles(t, defaultSetupDirectory(page.checkout))
-	t.Setenv("HOME", page.home)
+	setTestHome(t, page.home)
 	t.Setenv("XDG_STATE_HOME", state)
 	requests := len(fake.requests)
 
@@ -913,7 +920,7 @@ func TestWebSetupSaveRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	page.do("save", nil)
-	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, "is not a folder. Move it away and check again") {
+	if page.state.Phase != "steps" || page.state.Problem == nil || !strings.Contains(page.state.Problem.Text, ".local exists but is not a folder. Move it away and check again") {
 		t.Fatalf("state %+v", page.state)
 	}
 	if err := os.Remove(blocked); err != nil {
@@ -1555,7 +1562,7 @@ func folderFiles(t *testing.T, home, dir string) map[string]string {
 		}
 		name, _ := filepath.Rel(dir, path)
 		name = filepath.ToSlash(name)
-		content := strings.ReplaceAll(strings.ReplaceAll(stringMustRead(t, path), dir, "FOLDER"), home, "HOME")
+		content := replacePath(replacePath(stringMustRead(t, path), dir, "FOLDER"), home, "HOME")
 		if strings.HasPrefix(name, "runs/") {
 			name, content = setupIdentity.ReplaceAllString(name, "IDENTITY"), setupIdentity.ReplaceAllString(content, "IDENTITY")
 		}
@@ -1663,14 +1670,14 @@ func TestWebSetupFoldersAreTheWizards(t *testing.T) {
 func terminalFolder(t *testing.T, page *setupPage, flags []string, clock setupClock) map[string]string {
 	t.Helper()
 	home, state := t.TempDir(), os.Getenv("XDG_STATE_HOME")
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := runInitWithClock(t.Context(), flags, strings.NewReader(""), &stdout, &stderr, clock); code != initExitDone {
 		t.Fatalf("init exit=%d\n%s\n%s", code, stdout.String(), stderr.String())
 	}
 	files := folderFiles(t, home, defaultSetupDirectory(page.checkout))
-	t.Setenv("HOME", page.home)
+	setTestHome(t, page.home)
 	t.Setenv("XDG_STATE_HOME", state)
 	return files
 }

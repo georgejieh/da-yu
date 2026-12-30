@@ -131,7 +131,7 @@ func (w *Workspace) copyFile(source, name string, limit int64, mode os.FileMode)
 // openRegular opens path only when it is a regular file, not a symbolic
 // link, and the file opened is the one inspected.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
-	info, err := os.Lstat(path)
+	info, err := fileauthority.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%w: %s is not a regular file", ErrCandidateRefused, path)
 	}

@@ -59,7 +59,7 @@ func revisionOf(t *testing.T, checkout, ref string) evidence.RevisionIdentity {
 // at a private folder so the index is kept there.
 func newReviewContextRepo(t *testing.T, base, head map[string]string) reviewContextRepo {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := t.TempDir()
 	checkoutGit(t, checkout, "init", "-q", "-b", "main")
 	writeRepoFiles(t, checkout, base)
@@ -396,7 +396,7 @@ func TestReviewContextChecksComeFromThePolicyTree(t *testing.T) {
 	workflow := func(step string) string {
 		return "on: pull_request\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: " + step + "\n"
 	}
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	checkout := t.TempDir()
 	commit := func(files map[string]string, message string) {
 		writeRepoFiles(t, checkout, files)

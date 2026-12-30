@@ -72,6 +72,7 @@ func missingBoundaryUnderLeases(pending *artifact.PendingFileStore, journal *con
 }
 
 func TestLocalMissingStateBoundaryConstructed(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "nested"}[nested], func(t *testing.T) {
 			state, boundary := missingBoundaryFixture(t, nested)
@@ -93,6 +94,7 @@ func TestLocalMissingStateBoundaryConstructed(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryRefusesInsertedFirstChild(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, boundary := missingBoundaryFixture(t, true)
 	if err := os.Mkdir(filepath.Join(filepath.Dir(filepath.Dir(state)), "deep"), 0700); err == nil {
 		t.Fatal("fixture unexpectedly had deep parent")
@@ -106,6 +108,7 @@ func TestLocalMissingStateBoundaryRefusesInsertedFirstChild(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryRefusesConstructedMutation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	for _, change := range []string{"sibling", "symlink", "public", "final-replaced", "parent-replaced-preserve-state"} {
 		t.Run(change, func(t *testing.T) {
 			var movedParent string
@@ -213,6 +216,7 @@ func TestLocalMissingStateBoundaryRefusesInvalidInput(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryCancelAndClose(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, boundary := missingBoundaryFixture(t, false)
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -238,6 +242,7 @@ func TestLocalMissingStateBoundaryCancelAndClose(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryRefusesOriginalParentReplacement(t *testing.T) {
+	skipWithoutLocalReview(t)
 	var movedParent string
 	t.Cleanup(func() {
 		if movedParent != "" {
@@ -279,6 +284,7 @@ func TestLocalMissingStateBoundaryRefusesOriginalSymlink(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryJoinsCloseError(t *testing.T) {
+	skipWithoutLocalReview(t)
 	_, boundary := missingBoundaryFixture(t, false)
 	closeFailure := errors.New("injected parent close failure")
 	calls := 0
@@ -294,6 +300,7 @@ func TestLocalMissingStateBoundaryJoinsCloseError(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryRefusesLinkedFirstChild(t *testing.T) {
+	skipWithoutLocalReview(t)
 	state, boundary := missingBoundaryFixture(t, true)
 	if err := os.Mkdir(filepath.Join(boundary.ParentPath, "target"), 0700); err != nil {
 		t.Fatal(err)
@@ -310,6 +317,7 @@ func TestLocalMissingStateBoundaryRefusesLinkedFirstChild(t *testing.T) {
 }
 
 func TestLocalMissingStateBoundaryRefusesAncestorSwapAfterOpeningParent(t *testing.T) {
+	skipWithoutLocalReview(t)
 	base := t.TempDir()
 	ancestor := filepath.Join(base, "ancestor")
 	deepest := filepath.Join(ancestor, "deepest")

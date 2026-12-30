@@ -67,7 +67,7 @@ func latestChangeSetupPriced(t *testing.T, checkout, input, output, bound string
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("DA_YU_PROVIDER_REMOTE_TEST", remoteTestKey)
 	args := []string{"--no-input", "--provider", "ollama-cloud", "--generation-model", "gemma4:31b", "--verification-model", "qwen3.5:397b", "--context-tokens", "128000", "--output-tokens", "8192", "--input-micro-usd-per-million-tokens", input, "--output-micro-usd-per-million-tokens", output, "--max-cost-micro-usd", bound, "--credential-env", "DA_YU_PROVIDER_REMOTE_TEST", "--declare-remote-route"}
 	setup := runInitScriptAsIs(t, checkout, append(args, extra...))
@@ -196,7 +196,7 @@ func TestReviewSaysUncommittedChangesAreNotIncludedAndWritesNothing(t *testing.T
 func TestReviewExplainsWhatIsMissingBeforeSendingAnything(t *testing.T) {
 	t.Run("no setup", func(t *testing.T) {
 		checkout := latestChangeCheckout(t)
-		t.Setenv("HOME", t.TempDir())
+		setTestHome(t, t.TempDir())
 		code, stdout, stderr := runReviewCommand(t, checkout)
 		if code != 3 || stdout != "" || !strings.Contains(stderr, "no Da Yu setup yet") || !strings.Contains(stderr, "Nothing was sent.\n  -> yu init\n") {
 			t.Fatalf("exit=%d\n%s", code, stderr)
@@ -765,7 +765,7 @@ func TestReviewUsesASetupSavedWithCommits(t *testing.T) {
 	clearSessionKeys(t)
 	spendingTestStore(t)
 	remoteScannerInstalled(t)
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	t.Setenv("DA_YU_PROVIDER_REMOTE_TEST", remoteTestKey)
 	args, dir := remoteBootstrapArgs(t, "ollama-cloud")
 	checkout := args[slices.Index(args, "--checkout")+1]

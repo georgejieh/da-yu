@@ -23,6 +23,7 @@ import (
 )
 
 func TestDaemonRecoversCompletedOwnerInputPreparation(t *testing.T) {
+	skipWithoutLocalReview(t)
 	args, getenv, repository, base, head, policy, inventory := localFullDaemonFixture(t)
 	sanitizerCalls := 0
 	deps := daemonDependencies{clock: httpapi.SystemClock{}, generationSanitizer: countingGenerationSanitizer{GenerationRequestSanitizer: daemonTestGenerationSanitizer(), calls: &sanitizerCalls}, verificationSanitizer: daemonTestVerificationSanitizer()}

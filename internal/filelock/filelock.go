@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"sync"
+
+	"github.com/georgejieh/da-yu/internal/fileauthority"
 )
 
 var (
@@ -42,7 +44,7 @@ func Acquire(path string) (*Lock, error) {
 	if err != nil || !opened.Mode().IsRegular() {
 		return fail(ErrInvalidPath)
 	}
-	pathInformation, err := os.Lstat(path)
+	pathInformation, err := fileauthority.Lstat(path)
 	if err != nil || pathInformation.Mode()&os.ModeSymlink != 0 || !os.SameFile(opened, pathInformation) {
 		return fail(ErrInvalidPath)
 	}
@@ -84,7 +86,7 @@ func (l *Lock) Close() error {
 // AcquireExisting opens an existing cooperative lock without creating,
 // changing permissions, or syncing it. It is suitable for offline readers.
 func AcquireExisting(path string) (*Lock, error) {
-	information, err := os.Lstat(path)
+	information, err := fileauthority.Lstat(path)
 	if err != nil || !information.Mode().IsRegular() || information.Mode()&os.ModeSymlink != 0 {
 		return nil, ErrInvalidPath
 	}
@@ -100,7 +102,7 @@ func AcquireExisting(path string) (*Lock, error) {
 	if err := platformLock(file); err != nil {
 		return fail(err)
 	}
-	current, err := os.Lstat(path)
+	current, err := fileauthority.Lstat(path)
 	if err != nil || !os.SameFile(opened, current) {
 		return fail(ErrInvalidPath)
 	}

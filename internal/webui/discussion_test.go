@@ -14,14 +14,25 @@ import (
 const turnBody = `{"record_id":"r1","finding":"f1","message":"Why <b>not</b>?","recheck":true}`
 
 // sendTurn starts a turn and returns its id.
+// sendTurn sends a message whose answer is held back, so the turn is running.
 func sendTurn(t *testing.T, server *Server, token string) string {
+	t.Helper()
+	state := startTurn(t, server, token)
+	if state.Result != nil {
+		t.Fatalf("send: %+v", state)
+	}
+	return state.ID
+}
+
+// startTurn sends a message. Its answer may be there already.
+func startTurn(t *testing.T, server *Server, token string) turnState {
 	t.Helper()
 	got := do(t, server, http.MethodPost, "/api/discussions", token, turnBody, func(r *http.Request) { r.Header.Set("Origin", "http://"+server.host) })
 	var state turnState
-	if got.Code != http.StatusCreated || json.Unmarshal(got.Body.Bytes(), &state) != nil || len(state.ID) != 16 || state.Result != nil || state.StartedAt.IsZero() {
+	if got.Code != http.StatusCreated || json.Unmarshal(got.Body.Bytes(), &state) != nil || len(state.ID) != 16 || state.StartedAt.IsZero() {
 		t.Fatalf("send: %d %s", got.Code, got.Body.String())
 	}
-	return state.ID
+	return state
 }
 
 func readTurn(t *testing.T, server *Server, token, id string) turnState {
@@ -149,7 +160,7 @@ func TestATurnRunsOnceAndStaysForLateReaders(t *testing.T) {
 		t.Fatalf("ended %+v", state)
 	}
 	for range keptRuns + 1 {
-		last := sendTurn(t, server, token)
+		last := startTurn(t, server, token).ID
 		if readTurn(t, server, token, last).Result == nil {
 			t.Fatal("the next turn did not end")
 		}
