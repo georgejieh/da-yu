@@ -107,6 +107,9 @@ type codebaseReview struct {
 	// CodebaseSummary says what the review did with the kept codebase
 	// summary: sent when a run's finder context carried it.
 	CodebaseSummary *localreview.CodebaseSummary `json:"codebase_summary,omitempty"`
+	// RepositoryChecks are the results of the repository's own checks at
+	// HEAD, absent when they did not run. They change neither Status nor CI.
+	RepositoryChecks []codebaseCheckWire `json:"repository_checks,omitzero"`
 	// OutsideTargetOmitted counts the candidates the runs dropped as located
 	// outside their unit. Ignored lists the findings that match findings you
 	// ignored, when any does. Findings are in rank order.
@@ -710,6 +713,9 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 	if r.Stop != nil {
 		items = append(items, codebaseSummaryItem{"stopped", r.Stop.Message})
 	}
+	if r.RepositoryChecks != nil {
+		items = append(items, codebaseSummaryItem{"repository checks", codebaseChecksText(r.RepositoryChecks)})
+	}
 	if r.OutsideTargetOmitted > 0 {
 		items = append(items, codebaseSummaryItem{"candidates omitted", fmt.Sprintf("%d located outside the reviewed files", r.OutsideTargetOmitted)})
 	}
@@ -868,6 +874,9 @@ func renderCodebaseReviewText(r codebaseReview, options localreview.RenderOption
 			fmt.Fprintf(&buffer, "hint: %s: %s\n", run[0], run[2])
 		}
 	}
+	for _, entry := range codebaseChecksEntries(r.RepositoryChecks) {
+		fmt.Fprintf(&buffer, "check at HEAD: %s: %s\n", entry[0], entry[1])
+	}
 	if !r.reported() {
 		buffer.WriteString("confirmed findings (ranked): 0\n")
 	}
@@ -900,6 +909,7 @@ func renderCodebaseReviewMarkdown(r codebaseReview, options localreview.RenderOp
 	for _, run := range r.unfinished() {
 		fmt.Fprintf(&buffer, "- %s did not finish: %s.\n", localreview.MarkdownCode(run[0]), localreview.MarkdownText(run[1]))
 	}
+	buffer.WriteString(codebaseChecksMarkdown(r.RepositoryChecks))
 	if !r.reported() {
 		buffer.WriteString("\n### Confirmed findings\n\nNone listed.\n")
 	}

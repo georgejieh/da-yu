@@ -72,13 +72,27 @@ func (h *Handler) WithReviewTarget(note string) (*Handler, error) {
 	return &value, nil
 }
 
-func bindReviewTarget(handler, note string) string {
+// WithTargetCheckRuns returns a copy of a target-mode handler whose packets
+// carry runs, the failing check entries that name the unit, as
+// target_check_runs. They are bound into the handler identity.
+func (h *Handler) WithTargetCheckRuns(runs review.TargetCheckRuns) (*Handler, error) {
+	if h == nil || h.Validate() != nil || !h.target || !h.targetCheckRuns.IsZero() || runs.IsZero() {
+		return nil, ErrInvalidHandler
+	}
+	value := *h
+	value.targetCheckRuns = runs
+	value.identity = value.deriveIdentity()
+	return &value, nil
+}
+
+func bindReviewTarget(handler, note, checkRuns string) string {
 	encoded, _ := json.Marshal(struct {
-		Contract string `json:"contract"`
-		Version  int    `json:"version"`
-		Handler  string `json:"handler"`
-		Note     string `json:"reviewer_note"`
-	}{"da-yu/review-target-context-assembly-handler", 1, handler, note})
+		Contract  string `json:"contract"`
+		Version   int    `json:"version"`
+		Handler   string `json:"handler"`
+		Note      string `json:"reviewer_note"`
+		CheckRuns string `json:"target_check_runs,omitempty"`
+	}{"da-yu/review-target-context-assembly-handler", 1, handler, note, checkRuns})
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
 }
@@ -87,7 +101,7 @@ func bindReviewTarget(handler, note string) string {
 // finding focus or policy tree, and an index source that plans units.
 func (h *Handler) validTarget() bool {
 	if !h.target {
-		return h.note == ""
+		return h.note == "" && h.targetCheckRuns.IsZero()
 	}
 	if !nilInterface(h.intent) || !h.checkRuns.IsZero() || h.focus != nil || !nilInterface(h.policy) {
 		return false
@@ -132,7 +146,7 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 		return fail(readFailure(ctx, err))
 	}
 	result, err := targethandler.ParseResultArtifact(targetArtifact)
-	if err != nil {
+	if err != nil || !h.targetCheckRuns.IsZero() && h.targetCheckRuns.Commit() != result.Head.Digest() {
 		return fail(controlplane.RunFailureInvalidInput)
 	}
 	headArtifact, err := h.store.Get(ctx, scope, result.SnapshotArtifact, readAt)
@@ -255,6 +269,8 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 	facts := plans.facts
 	facts.UnitID, facts.CommitID, facts.Files = result.UnitID, result.Head.Digest(), files
 	left := free() - pathInstructions.Bytes() - learnings.Bytes() - intent.TextBytes()
+	checkRuns := h.targetCheckRuns.Fit(left, math.MaxInt)
+	left -= checkRuns.Bytes()
 	codebase := review.NewTargetContextCodebase(h.filteredCodebase(plan.Codebase), min(budget.CodebaseBytes(), left))
 	fit, failureCode := fitIndexContext(plan, contents, memoryScope, selection.SelectedSources(), left-codebase.Bytes(), review.MaxSelectedContextSources-selection.SelectedCount(), maximumContextCandidates-len(candidates))
 	if failureCode == 0 {
@@ -324,6 +340,11 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 			return fail(controlplane.RunFailureInvalidInput)
 		}
 	}
+	if checkRuns = checkRuns.Fit(math.MaxInt, packet.CodebaseFieldRoom()); !checkRuns.IsZero() {
+		if packet, err = packet.WithTargetCheckRuns(checkRuns); err != nil {
+			return fail(controlplane.RunFailureInvalidInput)
+		}
+	}
 	if codebase = codebase.Within(packet.CodebaseFieldRoom()); codebase.Account().Included {
 		if packet, err = packet.WithCodebase(codebase); err != nil {
 			return fail(controlplane.RunFailureInvalidInput)
@@ -331,7 +352,7 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 	}
 	// The stored codebase summary takes only what every other part of the
 	// packet left.
-	summary := plan.CodebaseSummary.Fit(free()-pathInstructions.Bytes()-learnings.Bytes()-intent.TextBytes()-codebase.Bytes(), packet.CodebaseSummaryFieldRoom())
+	summary := plan.CodebaseSummary.Fit(free()-pathInstructions.Bytes()-learnings.Bytes()-intent.TextBytes()-checkRuns.Bytes()-codebase.Bytes(), packet.CodebaseSummaryFieldRoom())
 	if !summary.IsZero() {
 		if packet, err = packet.WithCodebaseSummary(summary); err != nil {
 			return fail(controlplane.RunFailureInvalidInput)
@@ -360,7 +381,7 @@ func (h *Handler) assembleTarget(ctx context.Context, request controlplane.TaskE
 	return contextAssembly{InvestigationAssembly: modelhandler.InvestigationAssembly{
 		Packet: packet, Snapshot: snapshot, MemoryScope: memoryScope, InitialContextArtifact: contextArtifact,
 		OmittedSources: fit.omittedSources, OmittedSourcesNotListed: fit.omittedNotListed, HeadSnapshotArtifact: headArtifact,
-	}, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(codebase.Bytes()) + uint32(summary.Bytes())}, providerRequest, 0
+	}, head: head, sourceBytes: selection.SelectedBytes() + uint32(pathInstructions.Bytes()) + uint32(learnings.Bytes()) + uint32(intent.TextBytes()) + uint32(checkRuns.Bytes()) + uint32(codebase.Bytes()) + uint32(summary.Bytes())}, providerRequest, 0
 }
 
 // targetContextPlan asks the bound source for the unit's plan and facts. A

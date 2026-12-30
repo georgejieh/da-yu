@@ -46,7 +46,9 @@ const (
 	// from generation version 17 and verification version 18).
 	FieldRoleStatedIntentText FieldRole = "stated_intent_text"
 	// FieldRoleCheckRunText is one run name, reason or test ID of a
-	// check_runs object (generation version 11, verification version 10).
+	// check_runs object (generation version 11, verification version 10), or
+	// one run name or entry of a target_check_runs object (generation version
+	// 20).
 	FieldRoleCheckRunText FieldRole = "check_run_text"
 	// FieldRoleDiscussionText is the message, or an earlier message or answer,
 	// of a finding discussion request's discussion object.

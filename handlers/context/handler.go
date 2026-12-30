@@ -80,6 +80,8 @@ type Handler struct {
 	// target and note are bound by WithReviewTarget.
 	target bool
 	note   string
+	// targetCheckRuns are bound by WithTargetCheckRuns.
+	targetCheckRuns review.TargetCheckRuns
 }
 
 func NewHandler(store artifact.Store, clock artifact.Clock, authorizer GenerationAuthorizer, sanitizer review.GenerationRequestSanitizer) (*Handler, error) {
@@ -160,7 +162,7 @@ func (h *Handler) deriveIdentity() string {
 		identity = bindLearnings(identity, h.learnings)
 	}
 	if h.target {
-		identity = bindReviewTarget(identity, h.note)
+		identity = bindReviewTarget(identity, h.note, h.targetCheckRuns.Identity())
 	}
 	if h.focus != nil {
 		return h.focus.bindIdentity(identity)
@@ -291,8 +293,9 @@ func (h *Handler) Validate() error {
 // their conventions and the stored codebase summary from a bound
 // IndexContextSource fitted to a token budget with a context manifest, check
 // run outcomes when they are bound, path_filter omissions when path filters
-// are bound, path_instructions when path instructions are bound, and
-// learnings when learnings are bound; they request model-candidate-batch-v3.
+// are bound, path_instructions when path instructions are bound, learnings
+// when learnings are bound, and target_check_runs when target check runs are
+// bound; they request model-candidate-batch-v3.
 // A plan that recorded another identity is not executed by this handler, so a
 // run that straddles an upgrade fails closed instead of rebuilding different
 // packet bytes.
@@ -506,8 +509,8 @@ type contextAssembly struct {
 	modelhandler.InvestigationAssembly
 	base, head sourceoutput.Snapshot
 	// sourceBytes counts what the packet's sources, path instructions,
-	// learnings, stated intent, codebase facts and codebase summary take of
-	// the source byte limit.
+	// learnings, stated intent, target check runs, codebase facts and
+	// codebase summary take of the source byte limit.
 	sourceBytes uint32
 }
 

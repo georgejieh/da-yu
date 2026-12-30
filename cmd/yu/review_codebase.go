@@ -74,11 +74,9 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 			return 2, true
 		}
 	}
-	for _, name := range []string{"checks", "model-checks"} {
-		if seen[name] {
-			fmt.Fprintf(stderr, "yu review: --codebase runs no checks, so it cannot be combined with --%s.\n", name)
-			return 2, true
-		}
+	if seen["model-checks"] {
+		fmt.Fprintln(stderr, "yu review: --codebase asks the checker for no tests, so it cannot be combined with --model-checks.")
+		return 2, true
 	}
 	if len(options.issues) > 0 {
 		fmt.Fprintln(stderr, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue.")
@@ -91,8 +89,9 @@ func checkCodebaseReviewFlags(options *latestReviewOptions, seen map[string]bool
 // HEAD, under DIR when given, reviewed as existing code unit by unit. It
 // builds the index of HEAD, plans the units with it, prints the estimate and
 // starts only with consent (startConsent) and when the first run fits the
-// cost cap. A review of the commit that stopped is continued, or refused
-// when it cannot be. The setup's codebase-runs.lock is held from before
+// cost cap. With consent for the repository's checks (reviewChecksAllowed) it
+// runs them at HEAD before the first unit. A review of the commit that
+// stopped is continued, or refused when it cannot be. The setup's codebase-runs.lock is held from before
 // the earlier review is read until this one ends. It writes one report of
 // every unit, or a brief of it. It keeps the findings' keys and one record
 // in the review history, also for a review that stopped early (see
@@ -191,6 +190,11 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 		return refuse(1, fmt.Sprintf("The lock of this setup's codebase reviews could not be taken (%v). Nothing was sent.", err))
 	}
 	defer lock.Close()
+	input := reviewChecksInput
+	if options.stopOnStdinClose {
+		input = nil
+	}
+	checks := reviewChecksAllowed(ctx, w, repo.directory, options, input)
 	planning, stopPlanning := wallclock.WithTimeout(ctx, maxReviewIndexTime)
 	defer stopPlanning()
 	inputs.index.prepareTarget(planning)
@@ -198,7 +202,10 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	for _, member := range members {
 		labels = append(labels, memberLabel(member))
 	}
-	configDigest := codebaseRunConfigDigest(inputs, labels, dir, config.digest, options.note, options.units)
+	// The units are sized alike with and without checks, so a unit without a
+	// failing result has the same request in both.
+	sizingDigest := codebaseRunConfigDigest(inputs, labels, dir, config.digest, options.note, options.units, false)
+	configDigest := codebaseRunConfigDigest(inputs, labels, dir, config.digest, options.note, options.units, checks)
 	runPath := codebaseRunFolderPath(repo.directory, source.head, configDigest)
 	pruneCodebaseRuns(repo.directory)
 	var previous codebaseRunRecord
@@ -223,7 +230,7 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 		inputs.budgetTokens = gateway.NewTokenEstimator()
 		restoreTokenRatios(inputs.budgetTokens, previous.TokenRatios)
 	} else {
-		inputs.budgetTokens = codebaseSizingTokens(repo.directory, source.head, configDigest, inputs.budgetTokens)
+		inputs.budgetTokens = codebaseSizingTokens(repo.directory, source.head, sizingDigest, inputs.budgetTokens)
 	}
 	limits := codebaseplan.DefaultLimits(localreview.TargetUnitBytes(inputs.inventory, inputs.policy, inputs.budgetTokens))
 	if options.units > 0 {
@@ -248,9 +255,6 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	files, size := codebasePlanSize(plan.Units)
 	w.say("  Reviewing %s at %s as existing code: %d file%s, %d bytes.", terminalText(dir, 200), initShort(source.head), files, initPlural(files), size)
 	w.say("  A review sends the selected source to %s.", repo.setup.destination())
-	if allowed, _ := readChecksConsent(repo.directory, checksRepository(ctx, w.checkout)); allowed {
-		w.say("  %s Repository checks are on, but a codebase review runs no checks.", w.wait)
-	}
 	estimate, err := localreview.EstimateCodebase(plan, members, inputs.inventory, inputs.policy, inputs.budgetTokens)
 	if err != nil || len(estimate.Runs) != len(plan.Units)*len(members) {
 		return refuse(1, "The cost of the review could not be estimated. Nothing was sent.")
@@ -275,10 +279,6 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	unitIDs := make([]string, 0, len(plan.Units))
 	for _, unit := range plan.Units {
 		unitIDs = append(unitIDs, unit.ID)
-	}
-	input := reviewChecksInput
-	if options.stopOnStdinClose {
-		input = nil
 	}
 	free, done := estimate.Total.CostsNothing(), codebaseUnitsDone(spend, unitIDs, labels)
 	limit, limited := costCap.Limit()
@@ -313,8 +313,18 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if unfinished && !costCap.Allows(first) {
 		return refuse(2, capRefusal(costCap, first, done, len(plan.Units)))
 	}
-	if err := keepCodebaseSizing(ctx, repo.directory, source.head, configDigest, inputs.budgetTokens); err != nil {
+	if err := keepCodebaseSizing(ctx, repo.directory, source.head, sizingDigest, inputs.budgetTokens); err != nil {
 		w.say("  %s The size of this review's units could not be kept, so a later review of this commit may send runs again (%v).", w.wait, err)
+	}
+	var checked codebaseChecksRecord
+	if checks {
+		checked = codebaseChecks(ctx, parsed.objects, plan, configDigest, runPath, stderr)
+		if ctx.Err() != nil {
+			if !folder.recorded() {
+				_ = os.RemoveAll(runPath)
+			}
+			return refuse(3, "The review was stopped during the repository's checks. Nothing was sent.")
+		}
 	}
 	w.say("  Running the review. This can take several minutes; press Ctrl-C to stop.")
 	// Every run is sized at the ratios the estimate priced, so no request
@@ -327,9 +337,9 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	}
 	inputs.chatGPT = newPlanReview(inputs, stderr)
 	store := newCodebaseUnitStore(repo.directory, !options.noReuse)
-	pool := &codebasePool{options: parsed, inputs: inputs, head: source.head, costCap: costCap, store: store, folder: folder}
+	pool := &codebasePool{options: parsed, inputs: inputs, head: source.head, costCap: costCap, store: store, folder: folder, checks: checked}
 	result := runCodebaseUnits(ctx, pool, plan, members, estimate.Runs, w.bad, stderr)
-	result.StoredUnreadable = store.counts()
+	result.StoredUnreadable, result.RepositoryChecks = store.counts(), checked.Checks
 	result.finish(estimate.Total, costCap, capGiven)
 	if result.NotStored > 0 {
 		w.say("  %s %s", w.wait, result.notStoredText())
@@ -594,6 +604,7 @@ type codebasePool struct {
 	costCap *spending.Cap
 	store   *codebaseUnitStore
 	folder  *codebaseRunFolder
+	checks  codebaseChecksRecord
 	// mu orders what runs and answer retries reserve: the cost cap, the
 	// keys' spending limits and spend.json, together.
 	mu sync.Mutex
@@ -666,6 +677,9 @@ func (p *codebasePool) run(ctx context.Context, job codebaseRunJob, unit codebas
 	inputs, label, runID := p.inputs, memberLabel(specialist), "local-"+job.hostID
 	var indexMissing atomic.Bool
 	inputs.unit, inputs.hostID, inputs.indexMissing = &target, job.hostID, &indexMissing
+	// The entries were bounded when they were assigned or read, so the error
+	// is always nil.
+	inputs.targetCheckRuns, _ = p.checks.unit(unit.ID)
 	var retried atomic.Uint64
 	inputs.answerRetry = p.answerRetry(ctx, runID, &retried)
 	var stored atomic.Pointer[codebaseUnitResult]

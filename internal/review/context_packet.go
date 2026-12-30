@@ -692,6 +692,7 @@ type ContextPacket struct {
 	patternHygiene       ContextPatternHygiene
 	manifest             ContextManifest
 	checkRuns            CheckRuns
+	targetCheckRuns      TargetCheckRuns
 	codebase             *codebaseWire
 	conventions          codebaseConventions
 	codebaseSummary      ContextCodebaseSummary
@@ -962,13 +963,13 @@ func (p ContextPacket) validateFields() error {
 		previousStage, previousReference = source.Stage(), source.ReferenceID()
 		totalBytes += source.SizeBytes()
 	}
-	if totalBytes+p.statedIntent.TextBytes()+p.pathInstructions.Bytes()+p.learnings.Bytes()+p.codebaseSummary.Bytes() > int(p.limits.MaxSourceBytes()) {
+	if totalBytes+p.statedIntent.TextBytes()+p.pathInstructions.Bytes()+p.learnings.Bytes()+p.codebaseSummary.Bytes()+p.targetCheckRuns.Bytes() > int(p.limits.MaxSourceBytes()) {
 		return ErrContextSourceBudgetExceeded
 	}
 	sourceWires := contextSourceWireValues(p.sources)
-	if !validStatedIntentWire(p.statedIntent.wire()) || !validPathInstructionsWire(p.pathInstructions.wire(), p.pathInstructions.notListed) || !validLearningsWire(p.learnings.wire()) || !validPatternHygieneWire(p.patternHygiene.wire(), sourceWires) || !validContextManifestWire(p.manifest.manifestWire(), sourceWires) || !validRepositoryChecks(p.manifest.checksWire()) || !validCheckRunsWire(p.checkRuns.wire()) ||
+	if !validStatedIntentWire(p.statedIntent.wire()) || !validPathInstructionsWire(p.pathInstructions.wire(), p.pathInstructions.notListed) || !validLearningsWire(p.learnings.wire()) || !validPatternHygieneWire(p.patternHygiene.wire(), sourceWires) || !validContextManifestWire(p.manifest.manifestWire(), sourceWires) || !validRepositoryChecks(p.manifest.checksWire()) || !validCheckRunsWire(p.checkRuns.wire()) || !validTargetCheckRunsWire(p.targetCheckRuns.wire()) ||
 		!validGenerationCodebaseWire(p.conventions.object(p.codebase)) || !validCodebaseManifest(p.manifest.manifestWire(), p.codebase) || !validSummaryContextWire(p.codebaseSummary.wire) ||
-		!validReviewShape(contextPacketWire{Task: p.task.String(), Sources: sourceWires, ReviewTarget: p.reviewTarget, Codebase: p.conventions.object(p.codebase), StatedIntent: p.statedIntent.wire(), PatternHygiene: p.patternHygiene.wire(), CheckRuns: p.checkRuns.wire()}, false) {
+		!validReviewShape(contextPacketWire{Task: p.task.String(), Sources: sourceWires, ReviewTarget: p.reviewTarget, Codebase: p.conventions.object(p.codebase), StatedIntent: p.statedIntent.wire(), PatternHygiene: p.patternHygiene.wire(), CheckRuns: p.checkRuns.wire(), TargetCheckRuns: p.targetCheckRuns.wire()}, false) {
 		return ErrInvalidContextSource
 	}
 	previousOmission := ContextSourceOmission{}
@@ -1058,6 +1059,8 @@ type contextPacketWire struct {
 	ContextManifest  *contextManifestWire `json:"context_manifest,omitempty"`
 	RepositoryChecks []string             `json:"repository_checks,omitempty"`
 	CheckRuns        *checkRunsWire       `json:"check_runs,omitempty"`
+	// TargetCheckRuns exist only in a codebase review.
+	TargetCheckRuns *targetCheckRunsWire `json:"target_check_runs,omitempty"`
 }
 
 type contextSourceCoverageWire struct {
@@ -1162,7 +1165,7 @@ func encodeContextPacket(packet ContextPacket) ([]byte, error) {
 		PathInstructions: packet.pathInstructions.wire(), PathInstructionsNotListed: packet.pathInstructions.notListed, Learnings: packet.learnings.wire(),
 		StatedIntent: packet.statedIntent.wire(), PatternHygiene: packet.patternHygiene.wire(),
 		ContextManifest: packet.manifest.manifestWire(), RepositoryChecks: packet.manifest.checksWire(),
-		CheckRuns: packet.checkRuns.wire(),
+		CheckRuns: packet.checkRuns.wire(), TargetCheckRuns: packet.targetCheckRuns.wire(),
 	}
 	return json.Marshal(wire)
 }
@@ -1231,7 +1234,7 @@ func ValidateContextPacketRequest(
 		return ErrInvalidContextPacketRequest
 	}
 	if !validStatedIntentWire(wire.StatedIntent) || !validPathInstructionsWire(wire.PathInstructions, wire.PathInstructionsNotListed) || !validLearningsWire(wire.Learnings) || !validPatternHygieneWire(wire.PatternHygiene, wire.Sources) ||
-		!validContextManifestWire(wire.ContextManifest, wire.Sources) || !validRepositoryChecks(wire.RepositoryChecks) || !validCheckRunsWire(wire.CheckRuns) ||
+		!validContextManifestWire(wire.ContextManifest, wire.Sources) || !validRepositoryChecks(wire.RepositoryChecks) || !validCheckRunsWire(wire.CheckRuns) || !validTargetCheckRunsWire(wire.TargetCheckRuns) ||
 		!validGenerationCodebaseWire(wire.Codebase) || !validCodebaseManifest(wire.ContextManifest, wire.Codebase.facts()) || !validSummaryContextWire(wire.CodebaseSummary) {
 		return ErrInvalidContextPacketRequest
 	}
@@ -1262,7 +1265,7 @@ func ValidateContextPacketRequest(
 		}
 		sourceBytes += uint32(len(source.Content))
 	}
-	if sourceBytes != wire.SourceCoverage.SelectedBytes || uint64(sourceBytes)+uint64(statedIntentWireBytes(wire.StatedIntent))+uint64(pathInstructionWireBytes(wire.PathInstructions))+uint64(learningsWireBytes(wire.Learnings))+uint64(summaryContextBytes(wire.CodebaseSummary)) > uint64(wire.Limits.MaxSourceBytes) {
+	if sourceBytes != wire.SourceCoverage.SelectedBytes || uint64(sourceBytes)+uint64(statedIntentWireBytes(wire.StatedIntent))+uint64(pathInstructionWireBytes(wire.PathInstructions))+uint64(learningsWireBytes(wire.Learnings))+uint64(summaryContextBytes(wire.CodebaseSummary))+uint64(targetCheckRunsBytes(wire.TargetCheckRuns)) > uint64(wire.Limits.MaxSourceBytes) {
 		return ErrInvalidContextPacketRequest
 	}
 	return nil

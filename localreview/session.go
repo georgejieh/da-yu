@@ -170,6 +170,11 @@ type SessionOptions struct {
 	// it reports true nothing is sent and the run's result is Reused. The
 	// result carries the key either way (ReuseKey).
 	ReuseCheck func(key string) bool
+	// TargetCheckRuns, set only in a codebase session, are the failing entries
+	// of the repository's own checks on the reviewed commit that name the
+	// unit; the finder alone receives them, as the context's
+	// target_check_runs object. The zero value adds nothing.
+	TargetCheckRuns review.TargetCheckRuns
 }
 
 // reuseKeys records the reuse key a codebase session's finder request was
@@ -299,7 +304,7 @@ func NewRecheckSession(o SessionOptions, findings []review.RecordedFinding, find
 }
 
 func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolicy, specialist review.ContextSpecialist, turn *discussionTurn, codebase bool) (*Session, error) {
-	if codebase && !validTargetOptions(o, investigationPolicy, turn) || !codebase && o.ReuseCheck != nil {
+	if codebase && !validTargetOptions(o, investigationPolicy, turn) || !codebase && (o.ReuseCheck != nil || !o.TargetCheckRuns.IsZero()) {
 		return nil, ErrInvalidSession
 	}
 	if o.RetainedMemoryInput != nil && (investigationPolicy != nil || o.Egress != EgressLocalOnly) {
@@ -591,6 +596,9 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 			// A codebase review has no commit range; the finder and the
 			// verifier see the reviewer's note alone.
 			assembly, err = assembly.WithReviewTarget(o.ReviewerNote)
+			if err == nil && !o.TargetCheckRuns.IsZero() {
+				assembly, err = assembly.WithTargetCheckRuns(o.TargetCheckRuns)
+			}
 		} else {
 			assembly, err = assembly.WithChangeIntent(commitIntentSource{objects: objects, repository: o.Repository, note: o.ReviewerNote, issues: readLinkedIssues(o.LinkedIssues), uncommitted: o.UncommittedHead})
 		}

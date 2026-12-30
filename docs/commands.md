@@ -185,9 +185,14 @@ reviews. The specialists are the setup's choice
 unless `--specialists` gives another. With `auto` they are those of the
 highest priority, as many as `--max-specialists` allows (3 by default), since
 there is no change to choose them by. `--profile ID` runs that specialist
-alone. No checks run, even when repository checks are on; it says so. While it
-runs, a terminal shows the unit, its module and first file, and what was
-spent against the cap.
+alone. While it runs, a terminal shows the unit, its module and first file,
+and what was spent against the cap.
+
+When [repository checks](repository-checks.md#in-a-codebase-review) are allowed,
+by the saved answer or `--checks`, they run once at `HEAD` after the review was
+accepted and before the first unit. The finder of a unit receives the
+failing results that name its files, and the report lists all of them. They
+change neither the status nor the exit code. `--no-checks` skips them.
 
 Tests, generated, vendored, lock and minified files, other configuration,
 docs and data, empty files, links, files that are not UTF-8 text, files over
@@ -207,7 +212,7 @@ with the default branch, so a branch does not steer its own review. It names
 that commit when it is not `HEAD`. A setup whose review runs as an
 investigation or with retained memory is refused. It cannot be combined with
 `--branch`, `--since-last`, `--last-commit`, `--base`, `--head`,
-`--uncommitted`, `--staged`, `--checks`, `--model-checks` or `--issue`. A review config that lists custom `checks`
+`--uncommitted`, `--staged`, `--model-checks` or `--issue`. A review config that lists custom `checks`
 stops it before anything is sent; `--ignore-config` runs it without them.
 
 Before anything is sent, it prints an estimate on standard error. For

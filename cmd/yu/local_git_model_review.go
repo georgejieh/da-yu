@@ -571,6 +571,9 @@ type localModelReviewInputs struct {
 	// and hostID, when set, names its run in place of a fresh one.
 	reuseCheck func(key string) bool
 	hostID     string
+	// targetCheckRuns, set only with unit, are the failing results of the
+	// repository's checks at head that name the unit.
+	targetCheckRuns review.TargetCheckRuns
 	// indexMissing, set only with unit, is set when the run gets no context
 	// from index.
 	indexMissing *atomic.Bool
@@ -926,7 +929,7 @@ func memberSessionOptions(execution context.Context, options localModelReviewOpt
 		sessionOptions.IndexContext = inputs.index
 	}
 	if inputs.unit != nil {
-		sessionOptions.ReuseCheck = inputs.reuseCheck
+		sessionOptions.ReuseCheck, sessionOptions.TargetCheckRuns = inputs.reuseCheck, inputs.targetCheckRuns
 		if inputs.index != nil {
 			sessionOptions.IndexContext = codebaseRunIndex{inputs.index, inputs.indexMissing}
 		}

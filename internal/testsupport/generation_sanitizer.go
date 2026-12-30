@@ -217,6 +217,12 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 				StoppedRunning []string `json:"stopped_running"`
 			} `json:"runs"`
 		} `json:"check_runs"`
+		TargetCheckRuns *struct {
+			Runs []struct {
+				Name    string   `json:"name"`
+				Failing []string `json:"failing"`
+			} `json:"runs"`
+		} `json:"target_check_runs"`
 		Codebase *struct {
 			Overview struct {
 				Modules []struct {
@@ -428,6 +434,13 @@ func cleanSanitizedRequest(raw provider.Request, scopeIdentity string, expected 
 			}
 			for _, id := range slices.Concat(run.Regressions, run.NewFailures, run.StoppedRunning) {
 				appendField(review.FieldRoleCheckRunText, id)
+			}
+		}
+	}
+	if wire.TargetCheckRuns != nil {
+		for _, run := range wire.TargetCheckRuns.Runs {
+			for _, text := range append([]string{run.Name}, run.Failing...) {
+				appendField(review.FieldRoleCheckRunText, text)
 			}
 		}
 	}

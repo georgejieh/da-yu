@@ -195,8 +195,9 @@ type linter struct {
 	// place of program and args.
 	command func(repo) (string, []string)
 	// files, when set, are the endings of the scope's files the linter is
-	// limited to; they follow args. Without one in scope it runs with whole
-	// after args instead, or not at all when needsFiles is set.
+	// limited to; they follow args. Without one in scope, or when the scope
+	// is the whole tree and whole is set, it runs with whole after args
+	// instead; without one it does not run at all when needsFiles is set.
 	files      []string
 	whole      []string
 	needsFiles bool
@@ -294,8 +295,8 @@ func (l linter) checks(stackName string, r repo, scope Scope) []Check {
 	switch {
 	case len(check.Packages) == 0 && (l.needsFiles || l.selects != nil):
 		return nil
-	case len(check.Packages) == 0:
-		check.Args = append(slices.Clip(args), l.whole...)
+	case len(check.Packages) == 0, scope.Whole && l.whole != nil:
+		check.Args, check.Packages = append(slices.Clip(args), l.whole...), nil
 	case l.inFolders:
 		return folderChecks(check)
 	}

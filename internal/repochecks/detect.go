@@ -58,6 +58,8 @@ type Scope struct {
 	// Dependents are files that depend on the changed ones, from the
 	// repository index, slash-separated.
 	Dependents []string
+	// Whole is set when Changed lists every file of the tree.
+	Whole bool
 }
 
 func (scope Scope) paths() []string {

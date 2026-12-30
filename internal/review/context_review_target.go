@@ -350,14 +350,15 @@ func inReviewTargetFiles(files []reviewTargetFileWire, path string, line int) bo
 
 // validReviewShape checks that a generation context's shape fits its task;
 // a verification context is checked as the generation context it copies. A
-// change review has no review_target source or object, and its codebase
-// object has a change. A codebase review has review_target sources and no
-// changed_hunk, removed_lines or enclosing_symbol source, no pattern_hygiene
-// or check_runs, a codebase object without a change, and a stated intent
-// with only a reviewer note; its review_target object lists exactly the
-// ranges of its review_target sources, and only a packet not yet complete
-// may lack it. A context that mixes the two shapes is refused, never
-// repaired.
+// change review has no review_target source or object and no
+// target_check_runs, and its codebase object has a change. A codebase review
+// has review_target sources and no changed_hunk, removed_lines or
+// enclosing_symbol source, no pattern_hygiene or check_runs, a codebase
+// object without a change, and a stated intent with only a reviewer note;
+// its review_target object lists exactly the ranges of its review_target
+// sources and names the commit of any target_check_runs, and only a packet
+// not yet complete may lack it. A context that mixes the two shapes is
+// refused, never repaired.
 func validReviewShape(w contextPacketWire, complete bool) bool {
 	type lines struct {
 		path       string
@@ -371,7 +372,7 @@ func validReviewShape(w contextPacketWire, complete bool) bool {
 		}
 	}
 	if w.Task != ContextTaskTargetCandidateGeneration.String() {
-		return count == 0 && w.ReviewTarget == nil && (w.Codebase == nil || w.Codebase.Change != nil)
+		return count == 0 && w.ReviewTarget == nil && w.TargetCheckRuns == nil && (w.Codebase == nil || w.Codebase.Change != nil)
 	}
 	intent := w.StatedIntent
 	if count == 0 || w.PatternHygiene != nil || w.CheckRuns != nil || w.Codebase != nil && w.Codebase.Change != nil ||
@@ -388,7 +389,7 @@ func validReviewShape(w contextPacketWire, complete bool) bool {
 	if w.ReviewTarget == nil {
 		return !complete
 	}
-	if len(w.ReviewTarget.Files) != count {
+	if len(w.ReviewTarget.Files) != count || w.TargetCheckRuns != nil && w.TargetCheckRuns.CommitID != w.ReviewTarget.CommitID {
 		return false
 	}
 	for _, file := range w.ReviewTarget.Files {

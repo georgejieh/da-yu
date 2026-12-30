@@ -52,9 +52,9 @@ func (disagreeingTargetIndex) TargetContextPlan(context.Context, evidence.Reposi
 }
 
 // targetGenerationPayload runs a source, target and context task over a head
-// holding contents, with index as the context's index source, and returns
-// the context packet the context task built.
-func targetGenerationPayload(t *testing.T, contents map[string][]byte, ranges []targethandler.Range, index IndexContextSource) []byte {
+// holding contents, with index as the context's index source and runs as its
+// check results, and returns the context packet the context task built.
+func targetGenerationPayload(t *testing.T, contents map[string][]byte, ranges []targethandler.Range, index IndexContextSource, runs ...review.TargetCheckRuns) []byte {
 	t.Helper()
 	repository, _ := evidence.NewRepositoryIdentity("github.com", []string{"owner"}, "repo")
 	head, _ := evidence.NewRevisionIdentity(evidence.RevisionKindGitCommit, evidence.RevisionAlgorithmSHA1, strings.Repeat("2", 40))
@@ -90,6 +90,11 @@ func targetGenerationPayload(t *testing.T, contents map[string][]byte, ranges []
 	}
 	if contextTaskHandler, err = contextTaskHandler.WithReviewTarget(""); err != nil {
 		t.Fatal(err)
+	}
+	for _, runs := range runs {
+		if contextTaskHandler, err = contextTaskHandler.WithTargetCheckRuns(runs); err != nil {
+			t.Fatal(err)
+		}
 	}
 	headTask, _ := controlplane.NewTaskDefinition("source-head", controlplane.TaskAcquireSource, headArtifact.Identity(), sourceTaskHandler.HandlerIdentity(), nil, 1, 1000, 30000, true)
 	targetTask, _ := controlplane.NewTaskDefinition("target", controlplane.TaskBuildChange, unitArtifact.Identity(), targetTaskHandler.HandlerIdentity(), []string{"source-head"}, 1, 1000, 30000, true)
@@ -233,5 +238,36 @@ func TestTargetContextTakesTheUnitFromTheSnapshotOnly(t *testing.T) {
 	}
 	if _, ok := indexed.Codebase["change"]; ok {
 		t.Fatal("a codebase review's codebase object describes a change")
+	}
+}
+
+// The failing check results of a unit are carried as target_check_runs, and
+// change nothing else of the packet but its token estimate.
+func TestTargetContextCarriesTheUnitsCheckResults(t *testing.T) {
+	contents := map[string][]byte{
+		"a.go":   []byte("package p\nfunc A(x int) int { return 10 / x }\n"),
+		"use.go": []byte("package p\nfunc Use() int { return A(0) }\n"),
+	}
+	ranges := []targethandler.Range{{Path: "a.go", StartLine: 1, EndLine: 2, Part: 1, Parts: 1}}
+	runs, err := review.NewTargetCheckRuns(strings.Repeat("2", 40), []review.TargetCheckRun{{Name: "go vet ./...", Failing: []string{"a.go:2: divides by zero"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(payload []byte) map[string]json.RawMessage {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return fields
+	}
+	plain := decode(targetGenerationPayload(t, contents, ranges, disagreeingTargetIndex{}))
+	checked := decode(targetGenerationPayload(t, contents, ranges, disagreeingTargetIndex{}, runs))
+	if !strings.Contains(string(checked["target_check_runs"]), `"failing":["a.go:2: divides by zero"]`) || plain["target_check_runs"] != nil {
+		t.Fatalf("target_check_runs %s, then %s", plain["target_check_runs"], checked["target_check_runs"])
+	}
+	for name, want := range plain {
+		if !strings.Contains(name, "identity") && name != "context_manifest" && !strings.Contains(string(want), "retrieval_identity") && string(checked[name]) != string(want) {
+			t.Errorf("%s changed:\n%s\n%s", name, want, checked[name])
+		}
 	}
 }

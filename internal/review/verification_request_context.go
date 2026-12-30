@@ -93,8 +93,8 @@ func newVerificationRequestContext(
 	// check_runs, the codebase facts without their conventions and a codebase
 	// review's review_target object; pattern_hygiene, context_manifest and
 	// repository_checks are finder evidence and are not forwarded, and the
-	// learnings, the conventions and the codebase_summary are for the finder
-	// alone.
+	// learnings, the conventions, the codebase_summary and the
+	// target_check_runs are for the finder alone.
 	wire := verificationContextWire{
 		Contract: "da-yu/verification-context-packet", SchemaVersion: modelVerificationContextVersion, Codebase: generationWire.Codebase.facts(),
 		GenerationContextIdentity: generationContextIdentity, ReviewScopeIdentity: reviewScopeIdentity,

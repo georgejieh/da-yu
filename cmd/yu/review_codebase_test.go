@@ -53,7 +53,7 @@ type codebasePayload struct {
 // target, one target generation and one target verification request, and
 // reports the confirmed finding as found in existing code. Tests, generated
 // and vendored files are not part of the target, a working-tree edit is not
-// sent, and repository checks that are on are said not to run.
+// sent, and repository checks that are on find none that apply.
 func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 	checkout := latestChangeCheckout(t)
 	commitFiles(t, checkout, map[string]string{
@@ -73,7 +73,7 @@ func TestCodebaseReviewSendsTheTargetAndReportsAnExistingFinding(t *testing.T) {
 		t.Fatalf("exit=%d requests=%v\nstdout:\n%s\nstderr:\n%s", code, transport.requests, stdout, stderr)
 	}
 	assertCodebaseEstimateHoldsTheRequests(t, dir, stderr, transport.payloads)
-	for _, want := range []string{"Da Yu · review the codebase", "Reviewing . at " + initShort(head) + " as existing code: 2 files,", "A review sends the selected source to Ollama Cloud (https://ollama.com/v1).", "Repository checks are on, but a codebase review runs no checks."} {
+	for _, want := range []string{"Da Yu · review the codebase", "Reviewing . at " + initShort(head) + " as existing code: 2 files,", "A review sends the selected source to Ollama Cloud (https://ollama.com/v1).", "Repository checks: no checks apply to this repository"} {
 		if !initHas(stderr, want) {
 			t.Fatalf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -168,10 +168,9 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--head", "feature"}, fmt.Sprintf(change, "head")},
 		{[]string{"--codebase", "--path", "src", "--uncommitted"}, fmt.Sprintf(change, "uncommitted")},
 		{[]string{"--codebase", "--path", "src", "--staged"}, fmt.Sprintf(change, "staged")},
-		{[]string{"--codebase", "--path", "src", "--model-checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --model-checks."},
-		{[]string{"--codebase", "--path", "src", "--checks"}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
+		{[]string{"--codebase", "--path", "src", "--model-checks"}, "yu review: --codebase asks the checker for no tests, so it cannot be combined with --model-checks."},
 		{[]string{"--codebase", "--path", "src", "--issue", "7"}, "yu review: --codebase reads no linked issue, so it cannot be combined with --issue."},
-		{[]string{"--codebase", "--path", "src", "--checks", "--note-file", filepath.Join(t.TempDir(), "missing.txt")}, "yu review: --codebase runs no checks, so it cannot be combined with --checks."},
+		{[]string{"--codebase", "--path", "src", "--model-checks", "--note-file", filepath.Join(t.TempDir(), "missing.txt")}, "yu review: --codebase asks the checker for no tests, so it cannot be combined with --model-checks."},
 		{[]string{"--max-cost", "1"}, "yu review: --max-cost limits a codebase review; give it with --codebase."},
 		{[]string{"--max-units", "3"}, "yu review: --max-units limits a codebase review; give it with --codebase."},
 		{[]string{"--codebase", "--path", "src", "--max-cost", "1.234"}, "yu review: --max-cost: give the most the review may spend in US dollars, at most $1000000.00"},
@@ -182,6 +181,8 @@ func TestCodebaseReviewRefusesFlagsItCannotHonor(t *testing.T) {
 		{[]string{"--codebase", "--path", "src", "--max-units", "two"}, "yu review: --max-units must be a whole number from 1 to 1000000."},
 		{[]string{"--codebase"}, ""},
 		{[]string{"--codebase", "--path", "src"}, ""},
+		{[]string{"--codebase", "--path", "src", "--checks"}, ""},
+		{[]string{"--codebase", "--no-checks"}, ""},
 		{[]string{"--codebase", "--specialists", "auto", "--max-specialists", "2"}, ""},
 		{[]string{"--codebase", "--specialists", "security_probe"}, ""},
 		{[]string{"--codebase", "--path", "--checks"}, ""},

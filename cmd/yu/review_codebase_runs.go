@@ -22,7 +22,8 @@ import (
 
 // The run folder of a codebase review, codebase-runs/<head12>-<config8>/ in
 // the setup folder: run.json says what the review is and what it may
-// spend, and spend.json what its runs reserved and spent. A review that
+// spend, spend.json what its runs reserved and spent, and check-results.json
+// what the repository's checks found when they ran. A review that
 // stopped leaves it, and the next review of the same commit with the same
 // configuration continues from it. The setup's codebase-runs.lock is held
 // while these files are read or changed.
@@ -99,11 +100,16 @@ type codebaseFinishedWire struct {
 // commit the same review: the route inventory and runtime policy, the
 // report, stored result and reuse key contracts, the members, the folder
 // under review, the review config, the reviewer note, --max-units, the
-// learnings in force and the kept codebase summary sent.
-func codebaseRunConfigDigest(inputs localModelReviewInputs, members []string, dir, config, note string, maxUnits int) string {
-	encoded, _ := json.Marshal([]any{"da-yu/codebase-review-config/v1", inputs.inventory.Identity(), inputs.policy.Identity(),
+// learnings in force, the kept codebase summary sent and, when checks is
+// set, that the repository's checks run.
+func codebaseRunConfigDigest(inputs localModelReviewInputs, members []string, dir, config, note string, maxUnits int, checks bool) string {
+	parts := []any{"da-yu/codebase-review-config/v1", inputs.inventory.Identity(), inputs.policy.Identity(),
 		codebaseReviewContract, codebaseReviewVersion, codebaseUnitResultContract, codebaseUnitResultVersion, review.CodebaseUnitReuseContract, review.CodebaseUnitReuseVersion,
-		members, dir, config, note, maxUnits, inputs.learnings, inputs.index.summaryIdentity()})
+		members, dir, config, note, maxUnits, inputs.learnings, inputs.index.summaryIdentity()}
+	if checks {
+		parts = append(parts, "repository-checks")
+	}
+	encoded, _ := json.Marshal(parts)
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
 }

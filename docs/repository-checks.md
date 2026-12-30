@@ -75,6 +75,19 @@ Both models receive the outcomes as the `check_runs` object. For each check it h
 
 Regressions do not depend on the models. In every output format, the review reports each one as a [check regression](local-model-review.md#check-regressions) with source `repository_check`, naming the check and the test. The result is then `blocked` (exit 4 unless `--exit-code-policy always-zero`), even when the models found nothing or the model review failed, in which case the output says that the model review did not finish. New failing tests, new linter diagnostics, tests that stopped running and checks the change removes remain hints for the models. A removed check does not block the review, because removing a runner can be intended.
 
+## In a codebase review
+
+A [codebase review](commands.md#reviewing-existing-code) runs the checks of the whole tree at `HEAD`, whatever `--path` is, after you accept the review and before the first unit is sent. There is no base to compare with, so a failure is reported as failing on `HEAD`, not as a regression.
+
+- The checks, the sandbox and its limits are those above. Each test check runs twice and each linter once, and all of them share the same 10 minutes. ESLint, Biome and html-validate check the whole tree. The other linters that take files get every file of their kind, in more than one run when the names do not fit one command. The checks run again for each codebase review, also when every unit's result is reused.
+- A test counts as failing when both runs failed. One whose two runs disagree is flaky and is dropped.
+- The finder of a unit receives the failing results that name the unit, as the `target_check_runs` object: a diagnostic goes to the unit that holds its line, a Go test to every unit that holds a Go file of its package's folder, and a result that is a file's path to the units of that file. Any other failure, such as a test known only by its name, is in the report and in no request. Paths are only compared with the files of the units. A unit gets at most 32 entries, each at most 200 bytes, and the rest are counted. They are secret-scanned before any remote request. The checker does not receive them.
+- A unit whose failing results are the same as in an earlier review reuses that review's stored result. A changed result sends the runs of its units again.
+- Known advisories of locked package versions are in the report only, without those that an `osv-scanner.toml` beside the lock file at `HEAD` ignores.
+- The report has a `repository checks:` line and lists each failing result with its units. Nothing in it changes the status or the exit code.
+
+The results are kept in `check-results.json` in the review's [run folder](environment-and-files.md), so a review that stopped and is continued runs no check again. When the file is missing or cannot be read, the checks run again. A review with checks and one without are different reviews: to continue one that stopped, make the same choice. `--model-checks` cannot be used with `--codebase`.
+
 ## Model-written checks
 
 With `--model-checks`, the checker also writes a test for each of up to 3 verified findings, in the style of the repository's own tests. The review keeps a test only when it shows the regression.

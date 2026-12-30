@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -283,9 +284,7 @@ func runRepositoryChecks(ctx context.Context, objectsPath string, base, head evi
 		report = repochecks.Report{Results: []repochecks.Result{{Name: "repository checks", Reason: err.Error()}}}
 	}
 	fmt.Fprintln(stderr, terminalText(withoutHomeFolder(report.Summary()), 2000))
-	for _, leftover := range report.Leftovers {
-		fmt.Fprintf(stderr, "A check's scratch folder could not be removed: %s. A later review removes it, or delete it yourself.\n", terminalText(withoutHomeFolder(leftover), 500))
-	}
+	sayCheckLeftovers(stderr, report.Leftovers)
 	advisories := dependencyAdvisoriesOf(report)
 	if advisories != nil && advisories.DatabaseStale {
 		fmt.Fprintf(stderr, "The advisory database is %d days old. Run yu checks advisories update for newer advisories.\n", *advisories.DatabaseAgeDays)
@@ -310,6 +309,12 @@ func runRepositoryChecks(ctx context.Context, objectsPath string, base, head evi
 		return &value, nil, advisories
 	}
 	return &value, frameworks, advisories
+}
+
+func sayCheckLeftovers(stderr io.Writer, leftovers []string) {
+	for _, leftover := range leftovers {
+		fmt.Fprintf(stderr, "A check's scratch folder could not be removed: %s. A later review removes it, or delete it yourself.\n", terminalText(withoutHomeFolder(leftover), 500))
+	}
 }
 
 // dependencyAdvisoriesOf is the dependency advisory check's outcome for the
@@ -424,23 +429,33 @@ func repositoryChecksReport(ctx context.Context, objectsPath string, base, head 
 // verified object store, into a new scratch folder, calls use with them and
 // the changed paths, and removes the folder.
 func withChangeTrees(ctx context.Context, objectsPath string, base, head evidence.RevisionIdentity, use func(trees [2]string, changed []string) error) error {
-	objects, store, err := openCheckoutObjectStore(ctx, objectsPath, base.Algorithm())
+	return withCommitTrees(ctx, objectsPath, []evidence.RevisionIdentity{base, head}, func(store *scm.LocalGitObjectStore, trees []string) error {
+		changed, err := repochecks.ChangedPaths(ctx, store, base, head)
+		if err != nil {
+			return errors.New("the changed files cannot be listed")
+		}
+		return use([2]string(trees), changed)
+	})
+}
+
+// withCommitTrees writes the tree of each commit, read from the verified
+// object store, into a new scratch folder, calls use with the store and the
+// trees, and removes the folder.
+func withCommitTrees(ctx context.Context, objectsPath string, commits []evidence.RevisionIdentity, use func(store *scm.LocalGitObjectStore, trees []string) error) error {
+	objects, store, err := openCheckoutObjectStore(ctx, objectsPath, commits[0].Algorithm())
 	if err != nil {
 		return err
 	}
 	defer objects.Close()
 	defer store.Close(context.WithoutCancel(ctx))
-	changed, err := repochecks.ChangedPaths(ctx, store, base, head)
-	if err != nil {
-		return errors.New("the changed files cannot be listed")
-	}
 	scratch, err := os.MkdirTemp("", checksandbox.TreesFolderPrefix)
 	if err != nil {
 		return errors.New("a scratch folder cannot be created")
 	}
 	defer os.RemoveAll(scratch)
-	trees := [2]string{filepath.Join(scratch, "base"), filepath.Join(scratch, "head")}
-	for index, commit := range []evidence.RevisionIdentity{base, head} {
+	trees := make([]string, len(commits))
+	for index, commit := range commits {
+		trees[index] = filepath.Join(scratch, strconv.Itoa(index))
 		if err := os.Mkdir(trees[index], 0o700); err != nil {
 			return errors.New("a scratch folder cannot be created")
 		}
@@ -448,7 +463,7 @@ func withChangeTrees(ctx context.Context, objectsPath string, base, head evidenc
 			return err
 		}
 	}
-	return use(trees, changed)
+	return use(store, trees)
 }
 
 // openCheckoutObjectStore opens the verified object store of a checkout's

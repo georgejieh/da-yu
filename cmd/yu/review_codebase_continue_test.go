@@ -713,11 +713,14 @@ func TestTheRunConfigurationCoversLearningsAndTheKeptSummary(t *testing.T) {
 		"a summary":      {index: summary("Package p divides.")},
 		"a next summary": {index: summary("Package p adds.")},
 	} {
-		digest := codebaseRunConfigDigest(inputs, []string{"general"}, ".", "", "", 0)
+		digest := codebaseRunConfigDigest(inputs, []string{"general"}, ".", "", "", 0, false)
 		if other, ok := digests[digest]; ok {
 			t.Errorf("%s and %s are the same review", name, other)
 		}
 		digests[digest] = name
+		if codebaseRunConfigDigest(inputs, []string{"general"}, ".", "", "", 0, true) == digest {
+			t.Errorf("%s: a review with checks continues one without", name)
+		}
 	}
 }
 

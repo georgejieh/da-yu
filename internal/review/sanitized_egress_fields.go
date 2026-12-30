@@ -25,10 +25,12 @@ import (
 // numbers, so they add no scanned field. Each check_runs run name, reason,
 // regression ID, new-failure ID and stopped-running ID is repository text,
 // scanned as check_run_text; its source, authority, commit IDs, scope,
-// states and counts are host-derived. Each codebase module root, owner
-// name, changed file path, root of a module the base lacks, boundary path
-// and import, and feature path and name is repository text, scanned as
-// codebase_text; its IDs, commit ID, levels, languages, counts, rules,
+// states and counts are host-derived. Each target_check_runs run name and
+// failing entry is repository text, scanned as check_run_text; its source,
+// authority, commit ID and counts are host-derived. Each codebase module
+// root, owner name, changed file path, root of a module the base lacks,
+// boundary path and import, and feature path and name is repository text,
+// scanned as codebase_text; its IDs, commit ID, levels, languages, counts, rules,
 // kinds, feature changes, frameworks, methods, flags, reasons and lines are
 // host-derived. Each review_target module root, owner name, package, file
 // path, feature path and name, and breach path and import is repository
@@ -66,7 +68,7 @@ import (
 // request's sources are scanned the same way with the files they are read
 // from (see SanitizationFiles).
 const (
-	generationSanitizableWireShapeIdentity       = "e3dbec5d71e83443b9ca41111fad729099325ab8b9b0634a75c4be128b32bed8"
+	generationSanitizableWireShapeIdentity       = "548783811da7d07987792357c881b7b2be51bfb27fed8e3806bcfbeecee967c8"
 	verificationSanitizableWireShapeIdentity     = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
 	checkAuthoringSanitizableWireShapeIdentity   = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
 	customChecksSanitizableWireShapeIdentity     = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
@@ -204,6 +206,7 @@ func parseSanitizableRequest(request provider.Request, reviewScopeIdentity strin
 		document.fields = appendPathInstructionFieldReferences(document.fields, wire.PathInstructions)
 		document.fields = appendLearningFieldReferences(document.fields, wire.Learnings)
 		document.fields = appendCheckRunsFieldReferences(document.fields, wire.CheckRuns)
+		document.fields = appendTargetCheckRunsFieldReferences(document.fields, wire.TargetCheckRuns)
 		document.fields = appendGenerationCodebaseFieldReferences(document.fields, wire.Codebase)
 		document.fields = appendReviewTargetFieldReferences(document.fields, wire.ReviewTarget)
 		document.fields = appendSummaryContextFieldReferences(document.fields, wire.CodebaseSummary)

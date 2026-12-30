@@ -396,7 +396,8 @@ func (p ContextPacket) TargetFieldRoom() int {
 }
 
 // ownFields counts the scanned fields of the packet's sources, omissions,
-// memory, stated intent, path instructions, learnings and check runs.
+// memory, stated intent, path instructions, learnings, check runs and target
+// check runs.
 func (p ContextPacket) ownFields() int {
 	sources, omissions, memory := contextSourceWireValues(p.sources), contextSourceOmissionWireValues(p.sourceOmissions), contextMemoryWireValue(p.retrieval)
 	fields := appendContextFieldReferences(nil, &sources, &omissions, &memory, contextMemoryWireValues(p.additionalRetrievals))
@@ -404,6 +405,7 @@ func (p ContextPacket) ownFields() int {
 	fields = appendPathInstructionFieldReferences(fields, p.pathInstructions.wire())
 	fields = appendLearningFieldReferences(fields, p.learnings.wire())
 	fields = appendCheckRunsFieldReferences(fields, p.checkRuns.wire())
+	fields = appendTargetCheckRunsFieldReferences(fields, p.targetCheckRuns.wire())
 	return len(fields)
 }
 
