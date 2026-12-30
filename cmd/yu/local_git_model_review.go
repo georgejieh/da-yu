@@ -656,7 +656,7 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 				return inputs, "incomplete"
 			}
 		}
-		if len(inputs.customChecks) > 0 {
+		if len(inputs.customChecks) > 0 && !options.codebase {
 			// A review since your last review checks the whole branch, as a
 			// review of the branch does.
 			from := source.base
@@ -806,8 +806,10 @@ func keepsMemberOpen(options localModelReviewOptions, inputs localModelReviewInp
 // only when not even an unstarted result could be constructed. When
 // wantFeatures is set, the change features are read back from the run's own
 // recorded change and analysis artifacts before the session closes. A
-// session that keepsMemberOpen holds stays open, with its run's spend
-// recorded, until closeMember.
+// session that keepsMemberOpen holds stays open until closeMember. Its run's
+// spend is recorded at once, except in a codebase review, where closeMember
+// records it once with the custom check requests, so that an entry of a run
+// in the ledger always counts them.
 func runLocalModelReviewMember(ctx, execution context.Context, options localModelReviewOptions, inputs localModelReviewInputs, specialist review.ContextSpecialist, wantFeatures bool) (localModelReviewMember, bool) {
 	member := localModelReviewMember{specialist: specialist}
 	unstarted := func(status string) (localModelReviewMember, bool) {
@@ -874,6 +876,9 @@ func runLocalModelReviewMember(ctx, execution context.Context, options localMode
 	member.result = result
 	member.open = &openMemberSession{session: session, prepared: prepared, runID: scope.ReviewRunID(), close: closeSession, runErr: runErr}
 	if keepsMemberOpen(options, inputs, specialist, result, runErr) {
+		if inputs.unit != nil {
+			return member, true
+		}
 		// The run's spend is recorded now, so the limit check of a later
 		// member counts it; its check requests are recorded when sent.
 		inputs.spending.record(scope.ReviewRunID(), result, session.SpendObservation())

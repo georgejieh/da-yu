@@ -132,13 +132,7 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 			out.ModelChecks = append(out.ModelChecks, reviewapp.ModelCheck{Finding: check.FindingIdentity, Status: check.Status, Path: check.Path, Content: appText(check.Content), Tests: check.Tests})
 		}
 	}
-	for _, check := range view.customChecks {
-		item := reviewapp.Check{Name: check.Name, Mode: check.Mode, Status: check.Status, Reason: reviewViewText(check.Reason), Blocking: localreview.CustomChecksBlock([]localreview.CustomCheck{check})}
-		for _, cited := range check.Evidence {
-			item.Evidence = append(item.Evidence, reviewViewText(localreview.CustomCheckPlace(cited)))
-		}
-		out.Checks = append(out.Checks, item)
-	}
+	out.Checks = appChecks(view.customChecks)
 	if walk := view.walkthrough; walk != nil {
 		if walk.Risk != nil {
 			out.Risk = &reviewapp.Risk{Level: walk.Risk.Level, Summary: localreview.RiskText(walk.Risk)}
@@ -166,6 +160,20 @@ func appReview(view *reviewView, base, head string) *reviewapp.Review {
 			value.Title, value.Path = reviewViewText(value.Title), reviewViewText(value.Path)
 			out.Carried = append(out.Carried, reviewapp.CarriedFinding(value))
 		}
+	}
+	return out
+}
+
+// appChecks are the outcomes of the review config's checks as a review's
+// record keeps them.
+func appChecks(checks []localreview.CustomCheck) []reviewapp.Check {
+	var out []reviewapp.Check
+	for _, check := range checks {
+		item := reviewapp.Check{Name: check.Name, Mode: check.Mode, Status: check.Status, Reason: reviewViewText(check.Reason), Blocking: localreview.CustomChecksBlock([]localreview.CustomCheck{check})}
+		for _, cited := range check.Evidence {
+			item.Evidence = append(item.Evidence, reviewViewText(localreview.CustomCheckPlace(cited)))
+		}
+		out = append(out, item)
 	}
 	return out
 }

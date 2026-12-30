@@ -93,10 +93,14 @@ failure: policy: spending_limit_reached
 hint: the spend recorded for an API key this review uses has reached its spending limit for the current period, so the review was not started and nothing was sent: run yu usage to see it, then raise or clear the limit (yu usage set, yu usage clear) or wait for the next period; the figures are Da Yu's upper-bound estimate at the highest pinned price, not a bill, and the limit is best effort, so your provider's own limit is the guarantee
 ```
 
-If the review's worst case could take the recorded spend past a limit, the
-review runs with a warning. The worst case is two requests (one to each model) at
+A [codebase review](commands.md#reviewing-existing-code) counts the most each
+run can cost, its custom check requests included, before the run starts.
+
+If the worst case of a review of a change could take the recorded spend past a
+limit, the review runs with a warning. The worst case is two requests (one to each model) at
 the per-request bound, `max_cost_micro_usd`, or the budget of an
-`--investigation-policy` run. With `--model-checks`, the worst case adds three
+`--investigation-policy` run. [Custom checks](config.md#checks) add a request
+each, at most 2. With `--model-checks`, the worst case adds three
 more requests at the per-request bound, once for the command, because a review
 or a whole review set asks the checker for at most 3 tests. A check request is
 not sent while a limit is reached, and its spend is a ledger entry of the run
@@ -156,8 +160,8 @@ The per-request bound is not a spending limit. `yu init` sets it to the
 cost of one request that fills the whole context and writes the whole output
 allowance, rounded up to a cent, and shows it in the summary panel ("up to $0.69
 a request and $2.76 a review with retries, or $11.04 with 3 specialist
-reviews"). A review sends two requests, and each is sent once more when its
-answer is not usable. For CI and advanced use, `--max-cost-micro-usd` sets a
+reviews"). That counts two requests for a review, each sent once more when its
+answer is not usable; requests for custom or model-written checks come on top. For CI and advanced use, `--max-cost-micro-usd` sets a
 different bound.
 
 ## Seeing the state

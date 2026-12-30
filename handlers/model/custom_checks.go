@@ -70,7 +70,8 @@ func (e *CustomCheckEvaluator) Evaluate(ctx context.Context, runClock *controlpl
 	if err != nil {
 		return nil, ErrInvalidCustomCheckEvaluator
 	}
-	run := checkerRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification}
+	run := checkerRun{scope: scope, clock: clock, retryDelay: retryDelayMilliseconds, generation: generationResult.RouteExecution().Authorization(), checker: stored.RouteExecution().Authorization(), stored: verification,
+		files: contextSanitizationFiles(e.checker.store, scope, contextPacket, clock.Now().UTC())}
 	for _, request := range requests {
 		outcomes = append(outcomes, e.evaluate(ctx, run, request)...)
 	}

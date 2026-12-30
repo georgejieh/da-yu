@@ -37,7 +37,8 @@ earlier changes neither once a run finished. A review whose session did not
 shut down, that stopped on a repeating failure, or in which a run failed and
 none finished exits `1`, or `4` with a high or critical finding. Otherwise a
 failed run leaves the review incomplete, and it exits `4` or `3` by its
-findings. A finding you ignored does not block. An incomplete review never
+findings. A failed `error` [check](config.md#checks-in-a-codebase-review)
+exits `4`, whatever else ended the review. A finding you ignored does not block. An incomplete review never
 exits `0` under `findings` or `strict`, and `always-zero` exits `0` once a
 run finished. See [codebase review
 output](local-model-review.md#codebase-review-output).

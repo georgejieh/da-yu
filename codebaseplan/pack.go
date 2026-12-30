@@ -266,7 +266,7 @@ func (p *planner) plan() (Plan, error) {
 		}
 		paths := p.listed[reason]
 		slices.Sort(paths)
-		plan.LeftOut = append(plan.LeftOut, LeftOut{Reason: reason, Files: p.counts[reason], Paths: slices.Clone(paths[:min(len(paths), p.limits.MaxListedPaths)])})
+		plan.LeftOut = append(plan.LeftOut, LeftOut{Reason: reason, Files: p.counts[reason], Paths: slices.Clone(paths[:min(len(paths), p.limits.MaxListedPaths)]), all: paths})
 	}
 	for reason := range p.incomplete {
 		plan.Incomplete = append(plan.Incomplete, reason)

@@ -198,6 +198,15 @@ type Unit struct {
 	Ranges []Range
 }
 
+// Paths are the files the unit holds ranges of, in path order.
+func (u Unit) Paths() []string {
+	paths := make([]string, len(u.Ranges))
+	for i, r := range u.Ranges {
+		paths[i] = r.Path
+	}
+	return slices.Compact(paths)
+}
+
 // Range is one range of a unit.
 type Range struct {
 	target.Range
@@ -220,6 +229,20 @@ type LeftOut struct {
 	// Paths are the first of them in path order, at most
 	// Limits.MaxListedPaths.
 	Paths []string
+	// all are the paths of every one with a valid path.
+	all []string
+}
+
+// Count returns how many of the files have a path match accepts, those that
+// Paths does not list included.
+func (l LeftOut) Count(match func(path string) bool) int {
+	count := 0
+	for _, filePath := range l.all {
+		if match(filePath) {
+			count++
+		}
+	}
+	return count
 }
 
 // LeftOutOf returns the files left out for a reason.

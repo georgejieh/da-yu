@@ -124,9 +124,6 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	if !options.ignoreConfig && config.commit != source.head {
 		w.say("  %s is read at %s, not at HEAD: a branch does not steer its own review.", localreview.ReviewConfigPath, config.where)
 	}
-	if len(config.checks) > 0 {
-		return refuse(2, fmt.Sprintf("%s lists custom checks, which a codebase review cannot answer yet. Nothing was sent. Run it with --ignore-config, or without the checks.", localreview.ReviewConfigPath))
-	}
 	if !options.strictnessSet {
 		options.strictness = config.strictness
 	}
@@ -255,7 +252,7 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	files, size := codebasePlanSize(plan.Units)
 	w.say("  Reviewing %s at %s as existing code: %d file%s, %d bytes.", terminalText(dir, 200), initShort(source.head), files, initPlural(files), size)
 	w.say("  A review sends the selected source to %s.", repo.setup.destination())
-	estimate, err := localreview.EstimateCodebase(plan, members, inputs.inventory, inputs.policy, inputs.budgetTokens)
+	estimate, err := localreview.EstimateCodebase(plan, members, inputs.customChecks, inputs.inventory, inputs.policy, inputs.budgetTokens)
 	if err != nil || len(estimate.Runs) != len(plan.Units)*len(members) {
 		return refuse(1, "The cost of the review could not be estimated. Nothing was sent.")
 	}
@@ -340,6 +337,7 @@ func runCodebaseReview(ctx context.Context, w *initWizard, repo repositorySetup,
 	pool := &codebasePool{options: parsed, inputs: inputs, head: source.head, costCap: costCap, store: store, folder: folder, checks: checked}
 	result := runCodebaseUnits(ctx, pool, plan, members, estimate.Runs, w.bad, stderr)
 	result.StoredUnreadable, result.RepositoryChecks = store.counts(), checked.Checks
+	result.mergeCustomChecks(plan, inputs.customChecks, answersCustomChecks(parsed))
 	result.finish(estimate.Total, costCap, capGiven)
 	if result.NotStored > 0 {
 		w.say("  %s %s", w.wait, result.notStoredText())
@@ -584,6 +582,9 @@ type codebaseRunOutcome struct {
 	// that stood in for a run that sent nothing.
 	sent   bool
 	reused *codebaseUnitResult
+	// customChecks are the answers to the custom checks that cover the unit;
+	// a stored result has its own.
+	customChecks []localreview.CustomCheck
 	// indexMissing reports a run without context from the index, notStored a
 	// result that could not be written to the store, and unrecorded a run
 	// whose end could not be written to spend.json.
@@ -666,7 +667,9 @@ func (p *codebasePool) answerRetry(ctx context.Context, runID string, retried *a
 // the review's timeout, as a direct review of a change runs its one member,
 // once job's reservation is held. The finder's request is looked up in the
 // store first: when a stored result has its reuse key, nothing is sent and
-// the stored result stands in for the run. The run settles what it and its
+// the stored result stands in for the run. After a general review that
+// finished, the checker is asked about the custom checks that cover the unit.
+// The run settles what it and its
 // answer retries reserved once its spend is in the ledger, stores its result
 // when it is complete, and records how it ended in spend.json. A run whose
 // session did not close settles nothing: it may still send, so what it
@@ -680,12 +683,16 @@ func (p *codebasePool) run(ctx context.Context, job codebaseRunJob, unit codebas
 	// The entries were bounded when they were assigned or read, so the error
 	// is always nil.
 	inputs.targetCheckRuns, _ = p.checks.unit(unit.ID)
+	inputs.customChecks = nil
+	if specialist.IsZero() {
+		inputs.customChecks = localreview.MatchingCustomChecks(p.inputs.customChecks, unit.Paths())
+	}
 	var retried atomic.Uint64
 	inputs.answerRetry = p.answerRetry(ctx, runID, &retried)
 	var stored atomic.Pointer[codebaseUnitResult]
 	inputs.reuseCheck = func(key string) bool {
 		found, ok := p.store.lookup(key)
-		if !ok || found.Unit != unit.ID || found.Member != label || found.Head != p.head {
+		if !ok || found.Unit != unit.ID || found.Member != label || found.Head != p.head || !answersAll(found.CustomChecks, inputs.customChecks) {
 			return false
 		}
 		stored.Store(&found)
@@ -697,12 +704,14 @@ func (p *codebasePool) run(ctx context.Context, job codebaseRunJob, unit codebas
 		unrecorded = p.folder.finish(ctx, codebaseFinishedWire{RunID: runID, Kind: codebaseRunInterrupted, SpentMicroUSD: held}) != nil
 	}
 	member, _ := runLocalModelReviewMember(ctx, execution, p.options, inputs, specialist, false)
+	var customChecks []localreview.CustomCheck
 	if member.open != nil {
+		customChecks = askCustomChecks(execution, &member)
 		closeMember(inputs, &member)
 		inputs.chatGPT.finish(execution)
 	}
 	held := spending.Sum(job.reservation, retried.Load())
-	outcome := codebaseRunOutcome{result: member.result, reserved: held, partialCheckout: member.partialCheckout, indexMissing: indexMissing.Load(),
+	outcome := codebaseRunOutcome{result: member.result, reserved: held, partialCheckout: member.partialCheckout, indexMissing: indexMissing.Load(), customChecks: customChecks,
 		sent: member.spent.RequestsSent > 0 || member.spent.Plan.RequestsSent > 0}
 	if member.closeFailed {
 		outcome.spent, outcome.undrained, outcome.unrecorded = held, true, unrecorded
@@ -724,9 +733,9 @@ func (p *codebasePool) run(ctx context.Context, job codebaseRunJob, unit codebas
 		ended.Kind, ended.Stored = codebaseRunReused, true
 	case err == nil && report.RunStatus == "succeeded":
 		ended.Kind = codebaseRunSucceeded
-		if member.result.ReuseKey() != "" && !outcome.indexMissing && completeCodebaseRun(report) {
+		if member.result.ReuseKey() != "" && !outcome.indexMissing && completeCodebaseRun(report) && answersAll(customChecks, inputs.customChecks) {
 			err := p.store.keep(ctx, codebaseUnitResult{Key: member.result.ReuseKey(), Head: p.head, Unit: unit.ID, Member: label, Status: report.Status, Independence: report.Independence,
-				Findings: localreview.StoreFindings(report.Findings), VerifiedFindings: len(report.Findings), OutsideTargetOmitted: report.OutsideTargetOmitted, CodebaseSummary: report.CodebaseSummary,
+				Findings: localreview.StoreFindings(report.Findings), VerifiedFindings: len(report.Findings), OutsideTargetOmitted: report.OutsideTargetOmitted, CodebaseSummary: report.CodebaseSummary, CustomChecks: customChecks,
 				SpentMicroUSD: outcome.spent, UsageKnown: outcome.known, CreatedAt: spendingNow().UTC().Format(time.RFC3339)})
 			ended.Stored, outcome.notStored = err == nil, err != nil
 		}

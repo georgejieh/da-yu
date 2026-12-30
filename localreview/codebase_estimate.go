@@ -1,6 +1,8 @@
 package localreview
 
 import (
+	"slices"
+
 	"github.com/georgejieh/da-yu/codebaseplan"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -9,7 +11,9 @@ import (
 )
 
 // CodebaseRun is the estimate of one review run of a codebase review: one
-// member reviewing one unit with a finder and a checker request.
+// member reviewing one unit with a finder and a checker request and, for the
+// general review, the requests that ask the checker the custom checks that
+// cover the unit.
 type CodebaseRun struct {
 	Unit       string
 	Specialist review.ContextSpecialist
@@ -17,13 +21,18 @@ type CodebaseRun struct {
 	// gateway's reservation counts.
 	FinderBytes, CheckerBytes spending.RequestSize
 	Finder, Checker           spending.RequestCost
+	CustomChecks              []spending.RequestCost
 }
 
 // Reservation is what the run reserves against a cost cap before it starts:
-// both requests at the gateway's reservation. An answer retry reserves its
+// its requests at the gateway's reservation. An answer retry reserves its
 // own when it is about to be sent.
 func (r CodebaseRun) Reservation() uint64 {
-	return spending.Sum(r.Finder.Reserved, r.Checker.Reserved)
+	reserved := spending.Sum(r.Finder.Reserved, r.Checker.Reserved)
+	for _, request := range r.CustomChecks {
+		reserved = spending.Sum(reserved, request.Reserved)
+	}
+	return reserved
 }
 
 // CodebaseEstimate is the estimate of a codebase review: its runs, in unit
@@ -34,7 +43,9 @@ type CodebaseEstimate struct {
 }
 
 // EstimateCodebase estimates the runs of members, the zero specialist for
-// the general review, over every unit of plan, before anything is sent.
+// the general review, over every unit of plan, before anything is sent. The
+// general review also asks the checker checks, in requests that carry a
+// unit's ranges the checks cover.
 //
 // A finder request carries its unit, the context the review adds within the
 // source budget the session uses (routeContextBudget) and its system channel.
@@ -45,7 +56,7 @@ type CodebaseEstimate struct {
 // Generation takes the route the policy pins, or any route of the inventory
 // when it pins none; verification the policy's verification route when it
 // names one.
-func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist, inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) (CodebaseEstimate, error) {
+func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist, checks []CustomCheckConfig, inventory runtimeconfig.RouteInventory, policy runtimeconfig.RuntimePolicy, tokens *gateway.TokenEstimator) (CodebaseEstimate, error) {
 	if tokens == nil {
 		tokens = gateway.NewTokenEstimator()
 	}
@@ -70,11 +81,46 @@ func EstimateCodebase(plan codebaseplan.Plan, members []review.ContextSpecialist
 			run.Checker = spending.PriceRequest(checker.Routes, run.CheckerBytes, declared)
 			estimate.Total.Add(run.Finder, true)
 			estimate.Total.Add(run.Checker, true)
+			if specialist.IsZero() {
+				sizes, err := customCheckRequestSizes(unit, checks, checker.Most)
+				if err != nil {
+					return CodebaseEstimate{}, err
+				}
+				for _, size := range sizes {
+					cost := spending.PriceRequest(checker.Routes, size, declared)
+					run.CustomChecks = append(run.CustomChecks, cost)
+					estimate.Total.Add(cost, true)
+				}
+			}
 			estimate.Total.LargestRunMicroUSD = max(estimate.Total.LargestRunMicroUSD, run.Reservation())
 			estimate.Runs = append(estimate.Runs, run)
 		}
 	}
 	return estimate, nil
+}
+
+// customCheckRequestSizes are the sizes of the requests that ask about the
+// checks that cover unit, of at most most bytes each. A unit's ranges always
+// fit one request, so only the number of checks splits them.
+func customCheckRequestSizes(unit codebaseplan.Unit, checks []CustomCheckConfig, most uint64) ([]spending.RequestSize, error) {
+	system, err := review.TargetCustomChecksSystemChannelBytes()
+	if err != nil {
+		return nil, err
+	}
+	var sizes []spending.RequestSize
+	for asked := range slices.Chunk(MatchingCustomChecks(checks, unit.Paths()), review.MaxCustomChecksPerRequest) {
+		payload := uint64(0)
+		for _, check := range asked {
+			payload += uint64(len(check.Text))
+		}
+		for _, r := range unit.Ranges {
+			if len(MatchingCustomChecks(asked, []string{r.Path})) > 0 {
+				payload += uint64(r.Bytes)
+			}
+		}
+		sizes = append(sizes, spending.RequestSize{Expected: min(review.ModelRequestFramedBytes(payload, system), most), Most: most})
+	}
+	return sizes, nil
 }
 
 // EstimatedRoutes are the routes a request may take, as an estimate prices

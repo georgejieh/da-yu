@@ -45,7 +45,8 @@ var (
 // codebaseUnitResult is one stored run: its reuse key, the commit, unit and
 // member it reviewed, how it finished, its verified findings as the review
 // history keeps a finding, its counts, what it did with the kept codebase
-// summary and what it cost.
+// summary, its answers to the custom checks that cover the unit and what it
+// cost.
 type codebaseUnitResult struct {
 	Contract             string                       `json:"contract"`
 	Version              int                          `json:"schema_version"`
@@ -59,6 +60,7 @@ type codebaseUnitResult struct {
 	VerifiedFindings     int                          `json:"verified_findings"`
 	OutsideTargetOmitted int                          `json:"outside_target_candidates_omitted"`
 	CodebaseSummary      *localreview.CodebaseSummary `json:"codebase_summary,omitempty"`
+	CustomChecks         []localreview.CustomCheck    `json:"custom_checks,omitempty"`
 	SpentMicroUSD        uint64                       `json:"spent_micro_usd"`
 	UsageKnown           bool                         `json:"usage_known"`
 	CreatedAt            string                       `json:"created_at"`
@@ -137,7 +139,7 @@ func decodeCodebaseUnitResult(content []byte, key string) (codebaseUnitResult, b
 	}
 	if r.Contract != codebaseUnitResultContract || r.Version != codebaseUnitResultVersion || r.Key != key || !codebaseHeadDigest.MatchString(r.Head) ||
 		r.Unit == "" || len(r.Unit) > 128 || r.Member == "" || len(r.Member) > 128 || len(r.Independence) > 128 ||
-		len(r.Findings) > maxCodebaseUnitFindings || r.VerifiedFindings != len(r.Findings) || r.OutsideTargetOmitted < 0 || !r.CodebaseSummary.Valid() ||
+		len(r.Findings) > maxCodebaseUnitFindings || r.VerifiedFindings != len(r.Findings) || r.OutsideTargetOmitted < 0 || !r.CodebaseSummary.Valid() || !localreview.ValidCustomChecks(r.CustomChecks) ||
 		r.Status != map[bool]string{true: "findings", false: "no_candidates"}[len(r.Findings) > 0] {
 		return r, false
 	}

@@ -73,8 +73,8 @@ func (value FileCheckingVerificationSanitizer) SanitizeVerification(ctx context.
 // at its lines: the base file for removed_lines, the head file for any other.
 // A codebase summary request's signatures, headings, excerpts and entry
 // points are held in their head files, the headings and the steering file
-// (in review.SummarySteeringPath) after leading space. A custom checks
-// request reads no file.
+// (in review.SummarySteeringPath) after leading space. The custom checks
+// request of a change reads no file.
 func checkSentFiles(ctx context.Context, raw provider.Request, files review.SanitizationFiles) error {
 	type sent struct {
 		Stage     string `json:"stage"`

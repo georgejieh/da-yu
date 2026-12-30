@@ -24,13 +24,14 @@ var ErrNoCodebaseReuseKey = errors.New("no codebase reuse key")
 // CodebaseReuseBinding is what a reuse key binds besides the finder's
 // request: the route the request was authorized for, the identity of the
 // routes the checker is chosen from, the runtime policy, which chooses it
-// and bounds both requests, and whether an unusable answer may be asked for
-// again.
+// and bounds both requests, whether an unusable answer may be asked for
+// again, and the custom checks the checker answers about the unit.
 type CodebaseReuseBinding struct {
 	GenerationRoute    provider.RouteReference
 	VerificationRoutes string
 	RuntimePolicy      string
 	AnswerRetries      bool
+	CustomChecks       []CustomCheckDefinition
 }
 
 // codebaseRunBoundFields are the fields of a target generation context that
@@ -101,6 +102,12 @@ func CodebaseUnitReuseKey(payload []byte, binding CodebaseReuseBinding) (string,
 	if err != nil {
 		return "", ErrNoCodebaseReuseKey
 	}
+	customChecks := ""
+	if len(binding.CustomChecks) > 0 {
+		if customChecks, err = targetCustomChecksIdentity(binding.CustomChecks); err != nil {
+			return "", ErrNoCodebaseReuseKey
+		}
+	}
 	route := binding.GenerationRoute
 	preimage, err := json.Marshal(struct {
 		Contract                   string   `json:"contract"`
@@ -113,10 +120,11 @@ func CodebaseUnitReuseKey(payload []byte, binding CodebaseReuseBinding) (string,
 		VerificationInstructions   string   `json:"verification_instructions_identity"`
 		RuntimePolicy              string   `json:"runtime_policy_identity"`
 		AnswerRetries              bool     `json:"answer_retries"`
+		CustomChecks               string   `json:"custom_checks_identity,omitempty"`
 	}{
 		CodebaseUnitReuseContract, CodebaseUnitReuseVersion, digestText(instructions), digestText(string(encoded)),
 		[]string{route.Zone().String(), route.ProviderID(), route.AdapterID(), route.ConnectionID(), route.ModelID(), route.ModelVersion()},
-		binding.VerificationRoutes, modelVerificationContextVersion, modelInstructionsIdentity(verification), binding.RuntimePolicy, binding.AnswerRetries,
+		binding.VerificationRoutes, modelVerificationContextVersion, modelInstructionsIdentity(verification), binding.RuntimePolicy, binding.AnswerRetries, customChecks,
 	})
 	if err != nil {
 		return "", ErrNoCodebaseReuseKey

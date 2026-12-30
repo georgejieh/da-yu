@@ -53,6 +53,13 @@ func TargetSystemChannelBytes(specialist ContextSpecialist) (finder, checker uin
 	return uint64(len(generation) + len(specialistGuidance(task, specialist))), uint64(len(verification)), nil
 }
 
+// TargetCustomChecksSystemChannelBytes returns the trusted system channel
+// bytes of a custom checks request of a codebase review run.
+func TargetCustomChecksSystemChannelBytes() (uint64, error) {
+	instructions, _, err := customChecksOutputContract(targetCustomChecksTask)
+	return uint64(len(instructions)), err
+}
+
 // modelRequestEstimateParts returns the payload ModelRequestBudget measures and
 // the system channel bytes sent with it.
 func modelRequestEstimateParts(request provider.Request) ([]byte, uint32) {

@@ -55,6 +55,17 @@ func (c CustomCheckConfig) Matches(path string) bool {
 	return slices.ContainsFunc(c.Paths, func(glob string) bool { return pathglob.Match(glob, path) })
 }
 
+// MatchingCustomChecks returns the checks that cover one of paths, in order.
+func MatchingCustomChecks(checks []CustomCheckConfig, paths []string) []CustomCheckConfig {
+	var matching []CustomCheckConfig
+	for _, check := range checks {
+		if slices.ContainsFunc(paths, check.Matches) {
+			matching = append(matching, check)
+		}
+	}
+	return matching
+}
+
 // CustomCheck is one check's outcome in a result: passed, failed,
 // inconclusive, could_not_evaluate or not_applicable, the checker's reason or
 // the host's on one line, and the lines the answer cites.
@@ -115,9 +126,9 @@ func (c CustomCheck) valid() bool {
 	return true
 }
 
-// validCustomChecks checks a parsed list: valid checks with distinct names,
+// ValidCustomChecks checks a parsed list: valid checks with distinct names,
 // at most review.MaxCustomChecks.
-func validCustomChecks(checks []CustomCheck) bool {
+func ValidCustomChecks(checks []CustomCheck) bool {
 	if len(checks) > review.MaxCustomChecks {
 		return false
 	}
@@ -173,7 +184,7 @@ func WithCustomChecks(result Result, checks []CustomCheck) Result {
 	if !result.valid || checks == nil {
 		return result
 	}
-	if !validCustomChecks(checks) {
+	if !ValidCustomChecks(checks) {
 		return Result{}
 	}
 	result.sealedJSON, result.sealedText = nil, nil

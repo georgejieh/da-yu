@@ -84,7 +84,7 @@ A [codebase review](commands.md#reviewing-existing-code) runs the checks of the 
 - The finder of a unit receives the failing results that name the unit, as the `target_check_runs` object: a diagnostic goes to the unit that holds its line, a Go test to every unit that holds a Go file of its package's folder, and a result that is a file's path to the units of that file. Any other failure, such as a test known only by its name, is in the report and in no request. Paths are only compared with the files of the units. A unit gets at most 32 entries, each at most 200 bytes, and the rest are counted. They are secret-scanned before any remote request. The checker does not receive them.
 - A unit whose failing results are the same as in an earlier review reuses that review's stored result. A changed result sends the runs of its units again.
 - Known advisories of locked package versions are in the report only, without those that an `osv-scanner.toml` beside the lock file at `HEAD` ignores.
-- The report has a `repository checks:` line and lists each failing result with its units. Nothing in it changes the status or the exit code.
+- The report has a `repository checks:` line and lists the failing results with the units they name, at most 200 for each check, and as many advisories, and counts the rest. Nothing in it changes the status or the exit code.
 
 The results are kept in `check-results.json` in the review's [run folder](environment-and-files.md), so a review that stopped and is continued runs no check again. When the file is missing or cannot be read, the checks run again. A review with checks and one without are different reviews: to continue one that stopped, make the same choice. `--model-checks` cannot be used with `--codebase`.
 

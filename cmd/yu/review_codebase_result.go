@@ -110,6 +110,10 @@ type codebaseReview struct {
 	// RepositoryChecks are the results of the repository's own checks at
 	// HEAD, absent when they did not run. They change neither Status nor CI.
 	RepositoryChecks []codebaseCheckWire `json:"repository_checks,omitzero"`
+	// CustomChecks are the outcomes of the review config's checks, which the
+	// general review of each unit answers, absent when it has none. A failed
+	// error-mode check blocks CI.
+	CustomChecks []codebaseCustomCheckWire `json:"custom_checks,omitempty"`
 	// OutsideTargetOmitted counts the candidates the runs dropped as located
 	// outside their unit. Ignored lists the findings that match findings you
 	// ignored, when any does. Findings are in rank order.
@@ -149,6 +153,8 @@ type codebaseUnitWire struct {
 	// findings of the runs that succeeded, aligned.
 	labels, independence []string
 	findings             [][]localreview.ReportFinding
+	// customChecks are the general review's answers.
+	customChecks []localreview.CustomCheck
 }
 
 type codebaseRangeWire struct {
@@ -296,9 +302,11 @@ func (r *codebaseReview) addRun(index int, specialist review.ContextSpecialist, 
 	if stored := outcome.reused; stored != nil {
 		r.RunsReused++
 		r.summaries, r.reached = append(r.summaries, stored.CodebaseSummary), true
+		unit.customChecks = append(unit.customChecks, stored.CustomChecks...)
 		unit.add(wire.Member, stored.Independence, stored.findings())
 		return wire
 	}
+	unit.customChecks = append(unit.customChecks, outcome.customChecks...)
 	if outcome.sent {
 		r.RunsSent++
 	}
@@ -398,7 +406,7 @@ func (r *codebaseReview) merge() {
 // general review finished, runs that failed do not fail a review that ran
 // to its end and finished another run: it is judged by its findings and
 // stays incomplete. Nor do they change the status of a stop once a run
-// finished.
+// finished. A failed error-mode custom check blocks any review.
 func (r *codebaseReview) judge() {
 	complete, worst, stopped, clean, finished := r.Stop == nil, "", "", true, false
 	if r.Stop != nil {
@@ -437,13 +445,17 @@ func (r *codebaseReview) judge() {
 			r.Status = "no_candidates"
 		}
 	}
+	if localreview.CustomChecksFailed(r.customChecks()) {
+		r.CI = "blocked"
+	}
 }
 
 // statusCI is the CI disposition of a review that its status judges, not
-// its findings: blocked by a high or critical finding you do not ignore or
-// by a refusal, an error after a failure, and inconclusive otherwise.
+// its findings: blocked by a high or critical finding you do not ignore, a
+// failed error-mode custom check or a refusal, an error after a failure, and
+// inconclusive otherwise.
 func (r codebaseReview) statusCI() string {
-	if hasErrorSeverityFinding(r.setFindings()) {
+	if hasErrorSeverityFinding(r.setFindings()) || localreview.CustomChecksFailed(r.customChecks()) {
 		return "blocked"
 	}
 	return cmp.Or(map[string]string{"failed": "error", "refused": "blocked"}[r.Status], "inconclusive")
@@ -459,7 +471,8 @@ func (r codebaseReview) setFindings() []setFindingWire {
 
 // exitCode applies the exit policy as a review set's exitCode does: 4
 // blocked, 3 inconclusive, 1 error; findings and strict exit 0 only for a
-// complete review, and always-zero once a run finished, as a set's once its
+// complete review whose error-mode custom checks were all answered and none
+// failed, and always-zero once a run finished, as a set's once its
 // general review did.
 func (r codebaseReview) exitCode(policy localreview.ExitPolicy) int {
 	code := 1
@@ -477,11 +490,11 @@ func (r codebaseReview) exitCode(policy localreview.ExitPolicy) int {
 			return 0
 		}
 	case localreview.ExitPolicyFindings:
-		if r.Complete && !hasErrorSeverityFinding(r.setFindings()) {
+		if r.Complete && !hasErrorSeverityFinding(r.setFindings()) && !localreview.CustomChecksBlock(r.customChecks()) {
 			return 0
 		}
 	case localreview.ExitPolicyStrict:
-		if r.Complete && (r.Status == "no_candidates" || r.onlyIgnored()) {
+		if r.Complete && (r.Status == "no_candidates" || r.onlyIgnored()) && !localreview.CustomChecksBlock(r.customChecks()) {
 			return 0
 		}
 	}
@@ -498,9 +511,9 @@ func (r codebaseReview) onlyIgnored() bool {
 // finding with the key of an ignored finding it resembles, as a review set's
 // are marked: reasons maps a finding identity to your reason, keys to its
 // tracked key and resembles to the key it resembles. When no finding that
-// is not ignored blocks, a blocked review with findings becomes
-// inconclusive, and a review its status judges is no longer blocked by its
-// findings.
+// is not ignored blocks and no error-mode custom check failed, a blocked
+// review with findings becomes inconclusive, and a review its status judges
+// is no longer blocked by its findings.
 func (r *codebaseReview) ignore(keys, reasons, resembles map[string]string) {
 	refs := make([]*setFindingWire, len(r.Findings))
 	for index := range r.Findings {
@@ -515,7 +528,7 @@ func (r *codebaseReview) ignore(keys, reasons, resembles map[string]string) {
 	switch {
 	case r.Status != "findings":
 		r.CI = r.statusCI()
-	case r.CI == "blocked" && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking):
+	case r.CI == "blocked" && !localreview.CustomChecksFailed(r.customChecks()) && !slices.ContainsFunc(reported, localreview.MergedFinding.Blocking):
 		r.CI = "inconclusive"
 	}
 }
@@ -611,7 +624,7 @@ func encodeCodebaseReviewSARIFOf(r codebaseReview, count int) ([]byte, error) {
 		}
 	}
 	report := localreview.Report{Status: r.Status, CIDisposition: r.CI, RunStatus: runStatus, Limitations: append([]string{}, r.Incomplete...), HeadRevision: r.HeadDigest,
-		Findings: []localreview.ReportFinding{}, Omissions: []localreview.ReportOmission{}}
+		Findings: []localreview.ReportFinding{}, Omissions: []localreview.ReportOmission{}, CustomChecks: r.customChecks()}
 	if r.Stop != nil {
 		report.Failure = r.Stop.Reason
 	}
@@ -640,6 +653,8 @@ func encodeCodebaseReviewSARIFOf(r codebaseReview, count int) ([]byte, error) {
 	invocation := &log.Runs[0].Invocations[0]
 	if !r.Complete {
 		invocation.ToolExecutionNotifications = []sarifNotification{{Level: "error", Message: sarifMessage{Text: "Not every unit of the codebase review was reviewed to the end (status=" + r.Status + "); the results list only verified findings of the runs that finished. This is not a clean result."}}}
+		_, _, unevaluated := customCheckSARIFResults(report.CustomChecks)
+		invocation.ToolExecutionNotifications = append(invocation.ToolExecutionNotifications, unevaluated...)
 	}
 	if left := len(r.Findings) - count; left > 0 {
 		invocation.ToolExecutionNotifications = append(invocation.ToolExecutionNotifications, sarifNotification{Level: "warning", Message: sarifMessage{Text: fmt.Sprintf("The log keeps the %d top-ranked of the review's %d findings; the %d lowest-ranked do not fit its %d-byte bound. The JSON report lists every finding.", count, len(r.Findings), left, maxDiagnosticSARIFBytes)}})
@@ -877,6 +892,7 @@ func renderCodebaseReviewText(r codebaseReview, options localreview.RenderOption
 	for _, entry := range codebaseChecksEntries(r.RepositoryChecks) {
 		fmt.Fprintf(&buffer, "check at HEAD: %s: %s\n", entry[0], entry[1])
 	}
+	buffer.WriteString(r.customChecksText())
 	if !r.reported() {
 		buffer.WriteString("confirmed findings (ranked): 0\n")
 	}
@@ -910,6 +926,7 @@ func renderCodebaseReviewMarkdown(r codebaseReview, options localreview.RenderOp
 		fmt.Fprintf(&buffer, "- %s did not finish: %s.\n", localreview.MarkdownCode(run[0]), localreview.MarkdownText(run[1]))
 	}
 	buffer.WriteString(codebaseChecksMarkdown(r.RepositoryChecks))
+	buffer.WriteString(r.customChecksMarkdown())
 	if !r.reported() {
 		buffer.WriteString("\n### Confirmed findings\n\nNone listed.\n")
 	}

@@ -58,7 +58,9 @@ const (
 	// well: the change_summary of a candidate batch never reaches the checker.
 	// Version 20 answers a version 19 generation context and adds the
 	// target_candidate_verification and target_finding_discussion tasks,
-	// which copy its review_target object unchanged. It answers a version 20
+	// which copy its review_target object unchanged, and the
+	// target_custom_checks request, which answers the review config's checks
+	// about the ranges of a unit under review. It answers a version 20
 	// generation context as well: the conventions of its codebase object and
 	// its codebase_summary never reach the checker.
 	modelVerificationContextVersion = 20
@@ -575,8 +577,9 @@ func trustedModelRequestOutputContract(payload []byte) (string, json.RawMessage,
 	case header.Contract == "da-yu/verification-context-packet" && header.SchemaVersion == modelVerificationContextVersion && header.Task == checkAuthoringTask:
 		instructions, schema, contractErr = checkAuthoringOutputContract()
 		identity = ModelCheckAuthoringSchemaIdentity
-	case header.Contract == "da-yu/verification-context-packet" && header.SchemaVersion == modelVerificationContextVersion && header.Task == customChecksTask:
-		instructions, schema, contractErr = customChecksOutputContract()
+	case header.Contract == "da-yu/verification-context-packet" && header.SchemaVersion == modelVerificationContextVersion &&
+		(header.Task == customChecksTask || header.Task == targetCustomChecksTask):
+		instructions, schema, contractErr = customChecksOutputContract(header.Task)
 		identity = ModelCustomCheckSchemaIdentity
 	case header.Contract == "da-yu/review-context-packet" && header.SchemaVersion == investigationContextVersion && header.Task == ContextTaskCandidateGeneration.String():
 		instructions = investigationContract

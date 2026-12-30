@@ -116,11 +116,11 @@ func (u codebaseUnitWire) finished() bool {
 }
 
 // record is the review as the review history keeps it: kind codebase, the
-// head and no base, what it covered and its findings in rank order with
-// their keys.
+// head and no base, what it covered, its custom checks and its findings in
+// rank order with their keys.
 func (r codebaseReview) record() *reviewapp.Review {
 	out := &reviewapp.Review{Status: r.Status, CI: r.CI, Finished: r.Complete, Head: r.HeadDigest, Kind: reviewKindCodebase, Reviewers: r.Members,
-		Findings: []reviewapp.Finding{}, CostMicroUSD: r.SpentMicroUSD, CostKnown: r.SpentExact}
+		Findings: []reviewapp.Finding{}, Checks: appChecks(r.customChecks()), CostMicroUSD: r.SpentMicroUSD, CostKnown: r.SpentExact}
 	if r.Stop != nil {
 		out.Failure = reviewViewText(r.Stop.Message)
 	}

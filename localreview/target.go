@@ -31,15 +31,15 @@ const outsideTargetAnchorOmittedLimitation = "outside_target_candidates_omitted"
 // the checker, with no base, deterministic analysis, memory or publication
 // readiness. Prepare it with PrepareTarget. A zero specialist is the general
 // review. It refuses retained memory, check runs, model-written checks,
-// linked issues, a policy tree, custom checks, NoPreExisting, uncommitted
-// changes and an index source that cannot plan a unit.
+// linked issues, a policy tree, NoPreExisting, uncommitted changes and an
+// index source that cannot plan a unit.
 func NewTargetSession(o SessionOptions, specialist review.ContextSpecialist) (*Session, error) {
 	return newSession(o, nil, specialist, nil, true)
 }
 
 func validTargetOptions(o SessionOptions, investigationPolicy *review.InvestigationPolicy, turn *discussionTurn) bool {
 	if investigationPolicy != nil || turn != nil || o.RetainedMemoryInput != nil || o.CheckRuns != nil || o.ModelCheckFrameworks != nil || o.LinkedIssues != nil || o.LinkedIssuesNotListed != 0 ||
-		o.PolicyTree != (evidence.RevisionIdentity{}) || o.CustomChecks != nil || o.NoPreExisting || o.OverlayObjectsRoot != nil || o.UncommittedHead != (evidence.RevisionIdentity{}) {
+		o.PolicyTree != (evidence.RevisionIdentity{}) || o.NoPreExisting || o.OverlayObjectsRoot != nil || o.UncommittedHead != (evidence.RevisionIdentity{}) {
 		return false
 	}
 	if !nilValue(o.IndexContext) {

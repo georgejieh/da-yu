@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,8 +98,13 @@ type remoteModelTransport struct {
 	discussionStatuses []int
 	discussionHook     func()
 	// customCheckStatus is the status every custom check is answered with,
-	// "pass" when empty; a fail cites line 1 of the check's first source.
-	customCheckStatus string
+	// "pass" when empty, unless customCheckStatuses names the check; a fail
+	// cites the first line of the check's first source. customCheckHook runs
+	// while a custom checks request is in flight, with the request's context;
+	// a request whose context it ends fails.
+	customCheckStatus   string
+	customCheckStatuses map[string]string
+	customCheckHook     func(ctx context.Context)
 	// summaryAnswer, when set, answers each codebase summary request in
 	// place of remoteSummaryAnswer; summaryInvalid answers that many first
 	// ones with text that is not JSON; summaryHook runs while one is in
@@ -245,7 +251,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	target := strings.HasPrefix(packet.Task, "target_")
 	var changed, caller, first localModelSource
 	for _, source := range packet.Sources {
-		if target && source.Stage != "review_target" {
+		if target && packet.Task != "target_custom_checks" && source.Stage != "review_target" {
 			continue
 		}
 		if first.ID == "" {
@@ -258,7 +264,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			caller = source
 		}
 	}
-	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && packet.Task != "custom_checks" && packet.Task != "codebase_summary" && packet.Task != "codebase_question" {
+	if (changed.ID == "" || caller.ID == "") && !r.otherFiles && !strings.HasSuffix(packet.Task, "custom_checks") && packet.Task != "codebase_summary" && packet.Task != "codebase_question" {
 		return nil, errors.New("remote request omitted changed code or caller")
 	}
 	evidenceIDs := []string{changed.ID, caller.ID}
@@ -302,7 +308,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			outcome, severity = r.discussionOutcome, "none"
 		}
 		output = map[string]any{"schema_version": 1, "verdicts": []any{map[string]any{"candidate_id": packet.Candidates[0].ID, "outcome": outcome, "severity": severity, "rationale": "The cited caller passes zero to the unguarded integer division.", "evidence_ids": evidenceIDs}}, "answer": remoteDiscussionAnswer}
-	case "custom_checks":
+	case "custom_checks", "target_custom_checks":
 		var asked struct {
 			Checks []struct {
 				Name      string   `json:"name"`
@@ -312,15 +318,19 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil || json.Unmarshal(payload, &asked) != nil {
 			return nil, errors.New("invalid custom checks request")
 		}
-		status := r.customCheckStatus
-		if status == "" {
-			status = "pass"
+		if r.customCheckHook != nil {
+			r.customCheckHook(request.Context())
+			if err := request.Context().Err(); err != nil {
+				return nil, err
+			}
 		}
 		checks := []any{}
 		for _, check := range asked.Checks {
-			evidence := []any{}
+			status, evidence := cmp.Or(r.customCheckStatuses[check.Name], r.customCheckStatus, "pass"), []any{}
 			if status == "fail" {
-				evidence = append(evidence, map[string]any{"source_id": check.SourceIDs[0], "start_line": 1, "end_line": 1})
+				cited := packet.Sources[slices.IndexFunc(packet.Sources, func(source localModelSource) bool { return source.ID == check.SourceIDs[0] })]
+				line := max(cited.Start, 1)
+				evidence = append(evidence, map[string]any{"source_id": cited.ID, "start_line": line, "end_line": line})
 			}
 			checks = append(checks, map[string]any{"name": check.Name, "status": status, "reason": "The migration has no down step.", "evidence": evidence})
 		}

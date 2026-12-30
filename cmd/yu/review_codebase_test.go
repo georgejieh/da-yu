@@ -274,8 +274,8 @@ func TestCodebaseReviewSendsTheFolderOfHEADNotALinkedOne(t *testing.T) {
 // A codebase review reads the review config where a change review of HEAD
 // would: at HEAD on the default branch, and at the merge base with it on
 // another branch, which it names. A file paths.exclude matches is not
-// reviewed, and custom checks refuse the review. The review config is
-// repository configuration, which forms a unit of its own.
+// reviewed. The review config is repository configuration, which forms a
+// unit of its own.
 func TestCodebaseReviewUsesTheReviewConfigOfItsPolicyCommit(t *testing.T) {
 	checkout := latestChangeCheckout(t)
 	checkoutGit(t, checkout, "checkout", "-q", "main")
@@ -345,13 +345,6 @@ func TestCodebaseReviewUsesTheReviewConfigOfItsPolicyCommit(t *testing.T) {
 	}
 	if !slices.Equal(paths, []string{"src/keep.go"}) || !initHas(stderr, ".da-yu/config.yaml is read at "+initShort(mainHead)+", the merge base with main, not at HEAD") {
 		t.Fatalf("on a branch reviewed %v\n%s", paths, stderr)
-	}
-	checkoutGit(t, checkout, "checkout", "-q", "main")
-	commitFiles(t, checkout, map[string]string{".da-yu/config.yaml": checksConfig})
-	transport = latestFixtureTransport(t)
-	code, stdout, stderr = runReviewCommand(t, checkout, "--codebase", "--path", ".")
-	if code != 2 || stdout != "" || len(transport.requests) != 0 || !initHas(stderr, ".da-yu/config.yaml lists custom checks, which a codebase review cannot answer yet. Nothing was sent.") {
-		t.Fatalf("custom checks: exit=%d requests=%v\n%s", code, transport.requests, stderr)
 	}
 }
 
@@ -441,7 +434,7 @@ func codebaseTestEstimate(t *testing.T, dir, stderr string) (localreview.Codebas
 		t.Fatal(err)
 	}
 	plan := codebaseplan.Plan{Units: []codebaseplan.Unit{{ID: "u1", Bytes: unitBytes}}}
-	estimate, err := localreview.EstimateCodebase(plan, []review.ContextSpecialist{{}}, inventory, policy, nil)
+	estimate, err := localreview.EstimateCodebase(plan, []review.ContextSpecialist{{}}, nil, inventory, policy, nil)
 	if err != nil || len(estimate.Runs) != 1 {
 		t.Fatalf("estimate %+v: %v", estimate, err)
 	}
@@ -687,7 +680,7 @@ func codebaseTestUnitsSent(t *testing.T, transport *remoteModelTransport) []stri
 	units := []string{}
 	for i, raw := range transport.payloads {
 		var payload codebasePayload
-		if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.ReviewTarget == nil {
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.ReviewTarget == nil && payload.Task != "target_custom_checks" {
 			t.Fatalf("request %d has no review target: %v", i, err)
 		}
 		if payload.Task == "target_candidate_generation" {

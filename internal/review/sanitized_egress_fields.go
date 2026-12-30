@@ -71,7 +71,7 @@ const (
 	generationSanitizableWireShapeIdentity       = "548783811da7d07987792357c881b7b2be51bfb27fed8e3806bcfbeecee967c8"
 	verificationSanitizableWireShapeIdentity     = "d4fe78930ff38e6292ac1c064b1f0fa8af0da66e103067af1cd6215a22269a13"
 	checkAuthoringSanitizableWireShapeIdentity   = "e7071340dafd887136101e2c9a1ed9c36703cab349bb3cd6e89e7e83eda03e5d"
-	customChecksSanitizableWireShapeIdentity     = "b750d0eb2006d0923c88e7023cd1db0ac8946aa79a823d32ccbd7d242c3eb0e0"
+	customChecksSanitizableWireShapeIdentity     = "f6c9d6f49c1c39769cba91cc0a0e1ab35f3487f2562bd676fb64f01cfdf4782b"
 	codebaseSummarySanitizableWireShapeIdentity  = "983a818dde83b5eacb2e78f1e107daaac5cbd75290f33a695331896400966b79"
 	codebaseQuestionSanitizableWireShapeIdentity = "41dbc7292a86002790288d36bc45f3873f6b91c84c9449126324e2938dd2e1c1"
 )

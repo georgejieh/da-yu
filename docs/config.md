@@ -147,6 +147,35 @@ reached the limit during the review, the checks that apply are `could not
 evaluate`. If it was at the limit before the review started, the review is
 refused and the checks that apply are `could not evaluate` too.
 
+### Checks in a codebase review
+
+`yu review --codebase` answers the checks over the existing code. A check
+covers a unit when one of its globs matches a file of the unit. The general
+review of the unit is followed by those checks, in at most 2 requests of up to
+8 checks each, sent with the parts of the matching files that the unit holds
+and nothing about a change. Lines cited must be in those parts.
+
+The outcome over the review is the first that applies:
+
+| Outcome | When |
+| --- | --- |
+| `failed` | A unit failed it. |
+| `could not evaluate` | The general review of a unit it covers did not finish or did not answer it, or a source file it covers was not reviewed: past `--max-units` or the read limit, too large, unreadable, or under a path a request cannot name. |
+| `inconclusive` | A unit's answer was inconclusive. |
+| `passed` | Every unit it covers passed. |
+| `not applicable` | It covers no file under review. |
+
+Tests, generated and vendored files, docs, files that are not text, files the
+ignore file or `paths.exclude` removes and files outside `--path` do not
+count; a check that matches only such files is `not applicable`, and the output says so. The modes work as
+above. With `--profile` no check is sent, and those that cover a unit are
+`could not evaluate`.
+
+The check requests belong to the run they follow: the estimate, the cost cap
+and the spending limits count them before the run starts. A stored run keeps
+its answers. Changing the name, text, mode or globs of a check sends again
+only the general reviews of the units it covers or covered before.
+
 ## Excluded files
 
 A changed file that a `paths.exclude` glob matches is not reviewed: its changes

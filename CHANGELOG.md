@@ -8,10 +8,15 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 - `yu review --codebase` runs the repository checks at `HEAD` when they are allowed, tests twice and
   linters once. The finder of a unit receives the failing results that name its files or Go
-  packages, and the report lists every one, with the known advisories of locked packages. They do
-  not change the status or the exit code. A continued review uses the results it kept, and a
+  packages, and the report lists up to 200 a check, with the known advisories of locked packages. They
+  do not change the status or the exit code. A continued review uses the results it kept, and a
   changed result sends only its units again. See [repository
   checks](docs/repository-checks.md#in-a-codebase-review).
+- `yu review --codebase` answers the custom checks of `.da-yu/config.yaml`. The checks that match a
+  unit's files follow its general review, and the report gives each one outcome over the review. A
+  failed `error` check blocks it. The estimate and the cost cap count the check requests, and a
+  stored run keeps its answers. See [checks in a codebase
+  review](docs/config.md#checks-in-a-codebase-review).
 - `yu codebase` and codebase reviews no longer count the `.da-yu` folder as a module.
 - `yu review --codebase` stores each run that finished with no inconclusive verdict, keyed by what
   its finder request carries, the routes, the checker's instructions and the runtime policy, and a

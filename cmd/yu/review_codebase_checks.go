@@ -64,8 +64,8 @@ type codebaseCheckWire struct {
 	AdvisoriesOmitted int                        `json:"advisories_omitted,omitempty"`
 }
 
-// codebaseCheckFailureWire is one failing result and the units whose finder
-// received it; without any it names no file or package of a unit.
+// codebaseCheckFailureWire is one failing result and the units it names,
+// whose finders receive it within the bounds of a request.
 type codebaseCheckFailureWire struct {
 	Text  string   `json:"text"`
 	Units []string `json:"unit_ids,omitempty"`
@@ -300,9 +300,8 @@ func codebaseChecksText(checks []codebaseCheckWire) string {
 }
 
 // codebaseChecksEntries lists what the checks found at HEAD, each entry with
-// the name of its check: the failing results with the units whose reviewers
-// received them, the known advisories, and what to know about a check that
-// ran.
+// the name of its check: the failing results with the units they name, the
+// known advisories, and what to know about a check that ran.
 func codebaseChecksEntries(checks []codebaseCheckWire) [][2]string {
 	var entries [][2]string
 	add := func(check codebaseCheckWire, text string) { entries = append(entries, [2]string{check.Name, text}) }

@@ -36,7 +36,8 @@ type SanitizationFiles interface {
 // one scanned text, else a window around each edge of each source. It
 // returns the files it read, for the caller to clear, and fails for a source
 // whose file cannot be read or does not hold the source's text at its lines.
-// A custom checks request rebuilds its own contexts and reads no file.
+// The custom checks request of a change rebuilds its own contexts and reads
+// no file.
 func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, files SanitizationFiles) ([][]byte, secretscan.FailureClass) {
 	var sources []contextSourceWire
 	var texts []sentText
@@ -51,6 +52,11 @@ func addFileContexts(ctx context.Context, document *sanitizedRequestDocument, fi
 		texts = summarySentTexts(document.summary)
 	case document.question != nil:
 		texts = questionSentTexts(document.question)
+	case document.customChecks != nil && document.customChecks.Task == targetCustomChecksTask:
+		for index := range document.customChecks.Sources {
+			source := &document.customChecks.Sources[index]
+			texts = append(texts, sentText{side: LineSideHead, path: source.Path, line: source.StartLine, value: &source.Content})
+		}
 	}
 	for index := range sources {
 		source := &sources[index]

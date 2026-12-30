@@ -308,8 +308,8 @@ func (w *initWizard) changeLimits() error {
 	return w.costLimit()
 }
 
-// initCostBound words the most one request and one review can cost. A review
-// sends two requests, each sent once more when its answer is not usable, and
+// initCostBound words the most one request and one review without checks can
+// cost. Such a review sends two requests, each sent once more when its answer is not usable, and
 // each specialist review is a review of its own.
 func initCostBound(limit uint64, specialists bool) string {
 	review := 4 * limit

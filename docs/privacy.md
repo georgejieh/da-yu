@@ -63,8 +63,10 @@ request. Read your provider's terms.
 The result, the setup folder and the usage ledger stay on your machine. The
 ledger holds amounts, not a key, source, prompt or reply. A codebase review
 keeps the confirmed findings of the runs that finished in the setup folder, so
-a later run with the same request sends nothing. It keeps no source file,
-prompt or raw reply; a finding's claim or fix can quote code. While a codebase
+a later run with the same request sends nothing, with their answers to the
+[custom checks](config.md#checks-in-a-codebase-review). It keeps no source file,
+prompt or raw reply; a finding's claim or fix, or the reason of a check, can
+quote code. While a codebase
 review that ran the [repository checks](repository-checks.md) is unfinished, its
 run folder also keeps their failing test names and linter diagnostics, which
 can quote code too.

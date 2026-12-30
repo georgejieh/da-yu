@@ -126,7 +126,7 @@ func parseCompletedResult(encoded []byte, observe bool) (Result, error) {
 		expected = "blocked"
 	}
 	if wire.CustomChecks != nil {
-		if wire.Version != tokenUsageResultVersion || !validCustomChecks(wire.CustomChecks) {
+		if wire.Version != tokenUsageResultVersion || !ValidCustomChecks(wire.CustomChecks) {
 			return Result{}, ErrInvalidResult
 		}
 		if CustomChecksFailed(wire.CustomChecks) {

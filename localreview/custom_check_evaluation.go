@@ -56,6 +56,11 @@ func validCustomCheckConfigs(checks []CustomCheckConfig) bool {
 // those files and how they changed, read back from the run's snapshots and,
 // for changed, the policy tree, never the review's own context. A check that
 // does not apply is not_applicable and is never sent.
+//
+// In a codebase session a check applies when one of its globs matches a file
+// of the run's unit, its sources are the unit's ranges of those files, as
+// the verification request holds them, and changed is not used.
+//
 // When refusal is set nothing is sent, and every check that applies could
 // not be evaluated, with refusal as the reason. It returns the run's result
 // read again, so its token usage and cost count the requests, and the checks
@@ -93,11 +98,10 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 		}
 		return s.store.Get(execution, scope, task.OutputIdentity(), now)
 	}
-	changeArtifact, changeErr := output("change")
 	inputArtifact, inputErr := output("context")
 	generationArtifact, generationErr := output("candidates")
 	verificationArtifact, verificationErr := output("verification")
-	if changeErr != nil || inputErr != nil || generationErr != nil || verificationErr != nil {
+	if inputErr != nil || generationErr != nil || verificationErr != nil {
 		return Result{}, nil, ErrCustomChecksUnavailable
 	}
 	input, err := modelhandler.ParseGenerationInput(inputArtifact.Payload())
@@ -108,13 +112,23 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 	if err != nil {
 		return Result{}, nil, ErrCustomChecksUnavailable
 	}
-	recorded, err := s.readRecordedChange(execution, scope, changeArtifact.Identity(), now)
-	if err != nil {
-		return Result{}, nil, ErrCustomChecksUnavailable
-	}
-	checks, inputs, notText, err := s.customCheckSources(execution, scope, recorded, changed, now)
-	if err != nil {
-		return Result{}, nil, ErrCustomChecksUnavailable
+	var checks []CustomCheck
+	var inputs []review.CustomCheckInput
+	var notText map[string]int
+	if s.codebase {
+		checks, inputs = s.targetCustomChecks(prepared)
+	} else {
+		changeArtifact, err := output("change")
+		if err != nil {
+			return Result{}, nil, ErrCustomChecksUnavailable
+		}
+		recorded, err := s.readRecordedChange(execution, scope, changeArtifact.Identity(), now)
+		if err != nil {
+			return Result{}, nil, ErrCustomChecksUnavailable
+		}
+		if checks, inputs, notText, err = s.customCheckSources(execution, scope, recorded, changed, now); err != nil {
+			return Result{}, nil, ErrCustomChecksUnavailable
+		}
 	}
 	var outcomes []review.CustomCheckOutcome
 	switch {
@@ -153,7 +167,37 @@ func (s *Session) EvaluateCustomChecks(ctx context.Context, prepared runtimecata
 	if err != nil {
 		return Result{}, checks, nil
 	}
+	result.reuseKey = s.reuse.get()
 	return result, checks, nil
+}
+
+// targetCustomChecks returns every check of the options in config order and
+// the inputs of those that cover a file of the run's unit.
+func (s *Session) targetCustomChecks(prepared runtimecatalog.PreparedReviewRun) ([]CustomCheck, []review.CustomCheckInput) {
+	unit, _ := prepared.Unit()
+	var paths []string
+	for _, r := range unit.Ranges() {
+		if !slices.Contains(paths, r.Path) {
+			paths = append(paths, r.Path)
+		}
+	}
+	checks := make([]CustomCheck, 0, len(s.options.CustomChecks))
+	var inputs []review.CustomCheckInput
+	for _, config := range s.options.CustomChecks {
+		input := review.CustomCheckInput{Name: config.Name, Text: config.Text}
+		for _, path := range paths {
+			if config.Matches(path) {
+				input.Paths = append(input.Paths, path)
+			}
+		}
+		outcome := review.CustomCheckOutcome{Name: config.Name, Status: CustomCheckNotApplicable}
+		if len(input.Paths) > 0 {
+			inputs = append(inputs, input)
+			outcome.Status, outcome.Reason = review.CustomCheckCouldNotEvaluate, review.CustomCheckNotAnswered
+		}
+		checks = append(checks, newCustomCheck(config, outcome))
+	}
+	return checks, inputs
 }
 
 func (s *Session) customCheckConfig(name string) CustomCheckConfig {

@@ -147,7 +147,8 @@ type SessionOptions struct {
 	PathInstructions []review.PathInstruction
 	// CustomChecks are the checks of the repository's review config, read
 	// from the policy tree, which EvaluateCustomChecks asks the checker
-	// about after the run, at most review.MaxCustomChecks. An investigation
+	// about after the run, at most review.MaxCustomChecks. A codebase
+	// session's ReuseCheck key covers them. An investigation
 	// session and a discussion refuse them.
 	CustomChecks []CustomCheckConfig
 	// NoPreExisting classifies no finding as pre-existing. A review of the
@@ -703,12 +704,16 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 				generation = generation.WithAnswerRetry(retry)
 			}
 			if o.ReuseCheck != nil {
+				var definitions []review.CustomCheckDefinition
+				for _, custom := range o.CustomChecks {
+					definitions = append(definitions, review.CustomCheckDefinition(custom))
+				}
 				reuse = &reuseKeys{}
 				check := o.ReuseCheck
 				generation = generation.WithReuseCheck(func(key string) bool {
 					reuse.set(key)
 					return check(key)
-				}, review.CodebaseReuseBinding{VerificationRoutes: verificationInventory.Identity(), RuntimePolicy: o.Policy.Identity()})
+				}, review.CodebaseReuseBinding{VerificationRoutes: verificationInventory.Identity(), RuntimePolicy: o.Policy.Identity(), CustomChecks: definitions})
 			}
 			verification, err := modelhandler.NewVerificationHandler(store, dispatchers, ledger, verificationAuthority, o.Clock, verificationSanitizer)
 			if err != nil {

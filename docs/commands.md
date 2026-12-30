@@ -191,8 +191,13 @@ and what was spent against the cap.
 When [repository checks](repository-checks.md#in-a-codebase-review) are allowed,
 by the saved answer or `--checks`, they run once at `HEAD` after the review was
 accepted and before the first unit. The finder of a unit receives the
-failing results that name its files, and the report lists all of them. They
-change neither the status nor the exit code. `--no-checks` skips them.
+failing results that name its files, and the report lists up to 200 a check,
+also those that name no unit. They change neither the status nor the exit code. `--no-checks` skips them.
+
+When the review config lists [custom checks](config.md#checks-in-a-codebase-review),
+the general review of each unit is followed by the checks that cover its files,
+in at most 2 more requests. A failed `error` check blocks the review.
+`--ignore-config` runs it without them.
 
 Tests, generated, vendored, lock and minified files, other configuration,
 docs and data, empty files, links, files that are not UTF-8 text, files over
@@ -212,8 +217,7 @@ with the default branch, so a branch does not steer its own review. It names
 that commit when it is not `HEAD`. A setup whose review runs as an
 investigation or with retained memory is refused. It cannot be combined with
 `--branch`, `--since-last`, `--last-commit`, `--base`, `--head`,
-`--uncommitted`, `--staged`, `--model-checks` or `--issue`. A review config that lists custom `checks`
-stops it before anything is sent; `--ignore-config` runs it without them.
+`--uncommitted`, `--staged`, `--model-checks` or `--issue`.
 
 Before anything is sent, it prints an estimate on standard error. For
 `yu review --codebase --path src --max-cost 1`:
@@ -229,7 +233,7 @@ Left out: 40 outside the folder, 1 generated, 3 test files (context only).
 Then it asks `Start?`.
 
 "Expected" is what the requests are likely to cost at each route's price;
-"at most" is every request and every retry at what the gateway reserves for
+"at most" is every request, those of the custom checks included, and every retry at what the gateway reserves for
 it, never more than the setup's per-request bound, and a route with no
 declared price counts at that bound. A model on this machine, the Ollama
 sign-in route and a ChatGPT plan cost nothing; when every request goes to one
@@ -285,11 +289,12 @@ depends on how many went at once. Ctrl-C starts no new run and stops the ones
 going.
 
 A run that finished with findings or with none, with no inconclusive
-verdict and nothing left out of what it was to send, is stored in the
+verdict, no custom check that could not be evaluated and nothing left out of
+what it was to send, is stored in the
 setup folder, keyed by everything its finder request carries except its
 token budget and the run's own IDs, and by the routes, the checker's
-instructions and the runtime policy. A later run with the same key sends
-nothing, costs nothing and reports the stored findings. Before a stored
+instructions, the custom checks that cover its unit and the runtime policy. A later run with the same key sends
+nothing, costs nothing and reports the stored findings and check answers. Before a stored
 result is looked up, the run still has to fit the cost cap and the spending
 limits. A second review of an unchanged commit with the same setup keeps the
 unit size of the first and sends nothing for the runs that are stored, unless
@@ -332,7 +337,7 @@ keeps each finding apart; see
 The exit status follows a change review's: `4` when a finding blocks, `3`
 when the review is inconclusive, `1` on error, by the rules of a
 [review set](local-model-review.md#review-set-output), with each run as a
-member. A review that stopped early or has a run that did not finish is
+member. A failed `error` check exits `4`. A review that stopped early or has a run that did not finish is
 incomplete: it never exits `0` under `--exit-code-policy findings` or
 `strict`, and under `always-zero` only when a run finished. See
 [exit codes](exit-codes.md#reviews).
