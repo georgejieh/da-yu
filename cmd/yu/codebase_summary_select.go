@@ -124,7 +124,7 @@ func findStoredSummary(ctx context.Context, dir, checkout, commit, modulesDigest
 // maxSummaryRecordsRead of the first maxSummaryEntriesListed entries,
 // until ctx ends, counting in s those it could not read or did not.
 func readSummaryRecords(ctx context.Context, folder string, s *storedSummary) []reviewcontext.SummaryRecord {
-	info, err := os.Lstat(folder)
+	info, err := fileauthority.Lstat(folder)
 	if err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return nil
 	}

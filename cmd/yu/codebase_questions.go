@@ -93,7 +93,7 @@ func readConversation(folder, id string) (reviewapp.Conversation, int, error) {
 	if !conversationID.MatchString(id) {
 		return reviewapp.Conversation{}, 0, errors.New("not a conversation ID")
 	}
-	info, err := os.Lstat(folder)
+	info, err := fileauthority.Lstat(folder)
 	if err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return reviewapp.Conversation{}, 0, errors.New("the questions folder is not a private folder")
 	}

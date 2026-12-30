@@ -142,7 +142,7 @@ func ensurePrivateFolder(folder string) error {
 		if err = fileauthority.MkdirPrivate(folder); !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		info, err = os.Lstat(folder)
+		info, err = fileauthority.Lstat(folder)
 	}
 	if err != nil || !fileauthority.PrivateDirectory(folder, info) {
 		return errors.New("the " + filepath.Base(folder) + " folder is not a private folder")
