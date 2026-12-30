@@ -439,7 +439,7 @@ review. See [repository checks](repository-checks.md).
 | Command | Meaning |
 | --- | --- |
 | `yu checks on` | Run the checks before every review of this repository. |
-| `yu checks off` | Never run them, and stop asking. |
+| `yu checks off` | Do not run them unless a review is started with `--checks`, and stop asking. |
 | `yu checks status` | Show the saved answer and whether this machine has what the sandbox needs. |
 | `yu checks advisories update [--yes]` | Download the advisory databases for the ecosystems of this repository's lock files, which the [dependency advisory check](repository-checks.md#dependency-advisories) reads offline. It lists the ecosystems and asks first; `--yes` skips the question. |
 
