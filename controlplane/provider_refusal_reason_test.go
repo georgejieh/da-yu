@@ -164,7 +164,7 @@ func TestProviderRefusalReasonIsModelTaskOnly(t *testing.T) {
 			t.Fatalf("%s through the context constructor err=%v", test.token, err)
 		}
 	}
-	for _, reason := range []TaskFailureReason{0, TaskFailureReasonNoMergeBase, TaskFailureReasonNoEligibleRoute, TaskFailureReasonProviderRequestRejected + 1} {
+	for _, reason := range []TaskFailureReason{0, TaskFailureReasonNoMergeBase, TaskFailureReasonNoEligibleRoute, TaskFailureReasonReused + 1} {
 		if _, err := NewModelTaskFailureWithReason(RunFailurePolicy, reason, plan, candidates); !errors.Is(err, ErrInvalidTaskCompletion) {
 			t.Fatalf("reason %d accepted on a model task err=%v", reason, err)
 		}
@@ -275,5 +275,34 @@ func TestProviderRefusalRecordsValidateAgainstSchemas(t *testing.T) {
 				t.Fatalf("%d records carry the reason, want completion, event and receipt", reasoned)
 			}
 		})
+	}
+}
+
+// A reused result is recorded only on candidate generation, with the policy
+// failure, and its records validate against their schemas.
+func TestReusedReasonIsCandidateGenerationOnly(t *testing.T) {
+	plan := inventoryPlan(t, "tenant", "repository", "run-reused-scope")
+	candidates, _ := plan.Task("candidates")
+	verification, _ := plan.Task("verification")
+	if parsed, err := ParseTaskFailureReason("reused"); err != nil || parsed != TaskFailureReasonReused || TaskFailureReasonReused.String() != "reused" {
+		t.Fatalf("token reused = (%v, %v)", parsed, err)
+	}
+	if _, err := NewModelTaskFailureWithReason(RunFailurePolicy, TaskFailureReasonReused, plan, candidates); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewModelTaskFailureWithReason(RunFailurePolicy, TaskFailureReasonReused, plan, verification); !errors.Is(err, ErrInvalidTaskCompletion) {
+		t.Fatalf("reused on verification err=%v", err)
+	}
+	if _, err := NewModelTaskFailureWithReason(RunFailureInternal, TaskFailureReasonReused, plan, candidates); !errors.Is(err, ErrInvalidTaskCompletion) {
+		t.Fatalf("reused with another failure err=%v", err)
+	}
+	registry, err := schemacheck.Load(filepath.Join("..", "schemas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, encoded := range providerSchemaRecords(t, TaskFailureReasonReused, RunFailurePolicy) {
+		if err := registry.Validate(recordSchemaID(t, name, encoded), encoded); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, encoded)
+		}
 	}
 }

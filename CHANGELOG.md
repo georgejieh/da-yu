@@ -6,6 +6,20 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- `yu review --codebase` stores each run that finished with no inconclusive verdict, keyed by what
+  its finder request carries, the routes, the checker's instructions and the runtime policy, and a
+  later run with the same key sends nothing and costs nothing. A second review of an unchanged
+  commit with the same setup sends nothing for the stored runs, unless the model used more tokens
+  per byte than the first was sized for. The report counts the runs sent, reused and not stored.
+  `--no-reuse` sends every run and still stores them. See [reviewing existing
+  code](docs/commands.md#reviewing-existing-code).
+- A codebase review that stopped continues where it stopped: it asks
+  `Stopped after 31 of 57 units ($0.52 spent). Continue under the cost cap of $2.00?`, reuses the
+  stored runs and counts what it spent before against the cap. Without a terminal it continues with
+  `--max-cost`. `--fresh` starts over. One codebase review of a setup runs at a time.
+- A codebase review sends up to 3 runs at once, each checked against the cost cap and the
+  spending limits before it starts, and one at a time for a model on this machine. The report lists
+  them in plan order.
 - `yu codebase summary` asks the setup's finder model to summarize a commit for someone new to the
   codebase, in seven sections, with a citation for every statement. It sends the codebase facts,
   the steering file `.da-yu/codebase.md`, an optional `--note`, the most used signatures, the
@@ -37,7 +51,7 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds
   the index of `HEAD`, plans the code as units ranked by the index, and reviews every unit in that
-  order, one run at a time, with the general review and then each specialist the setup or
+  order, with the general review and then each specialist the setup or
   `--specialists` chooses. A unit holds the source files of one module, or only repository
   configuration such as CI workflows, Dockerfiles and dependency manifests, at most 16 files and
   64 KiB; a larger file is split at the end of a definition. Tests, generated, vendored and

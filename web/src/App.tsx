@@ -110,6 +110,8 @@ const failureReasonLabels: Record<FailureReason, string> = {
     "Model answer not a review document: the model's answer was not a valid review document (for example malformed JSON, the wrong shape or a refusal)",
   provider_request_rejected:
     "Provider request rejected: the provider rejected the request as invalid, for example an unknown model ID or a parameter the model or endpoint does not accept",
+  reused:
+    "Reused: a stored result of a run that sends the same request stood in, so nothing was sent",
 };
 /** The fixed action for each provider refusal, as the local review prints it. */
 const failureReasonHints: Partial<Record<FailureReason, string>> = {

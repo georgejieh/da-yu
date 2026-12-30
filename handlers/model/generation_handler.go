@@ -36,6 +36,25 @@ type GenerationHandler struct {
 	// answerRetry, when set, lets a request whose answer was not usable be
 	// sent once more.
 	answerRetry AnswerRetryGate
+	// reuse, when set, is asked before dispatch whether a stored result
+	// stands in for the request; reuseBinding is what its key binds.
+	reuse        ReuseCheck
+	reuseBinding review.CodebaseReuseBinding
+}
+
+// ReuseCheck is asked, after sanitization and before dispatch, whether the
+// result stored under key stands in for the request. It is not part of a
+// handler's identity.
+type ReuseCheck func(key string) bool
+
+// WithReuseCheck returns a copy of h that derives the reuse key of each
+// target generation request under binding, whose generation route and
+// answer retries h fills in, and asks check with it. When check reports a
+// stored result the task fails with reason reused and nothing is sent.
+func (h *GenerationHandler) WithReuseCheck(check ReuseCheck, binding review.CodebaseReuseBinding) *GenerationHandler {
+	copied := *h
+	copied.reuse, copied.reuseBinding = check, binding
+	return &copied
 }
 
 // WithAnswerRetry returns a copy of h that sends a request once more when its
@@ -221,6 +240,21 @@ func (h *GenerationHandler) Execute(ctx context.Context, task controlplane.TaskE
 	dispatchProof, err = bindSanitizedDispatchProofScope(dispatchProof, task.Plan().Scope())
 	if err != nil {
 		return generationFailure(controlplane.RunFailureInvalidInput)
+	}
+	if h.reuse != nil {
+		binding := h.reuseBinding
+		binding.GenerationRoute, binding.AnswerRetries = input.Authorization().RouteReference(), h.answerRetry != nil
+		payload, err := review.SanitizedCandidatePayload(providerRequest, sanitized.ReviewScopeIdentity())
+		if err != nil {
+			return generationFailure(controlplane.RunFailureInvalidInput)
+		}
+		if key, err := review.CodebaseUnitReuseKey(payload, binding); err == nil && h.reuse(key) {
+			completion, err := controlplane.NewModelTaskFailureWithReason(controlplane.RunFailurePolicy, controlplane.TaskFailureReasonReused, task.Plan(), task.Task())
+			if err != nil {
+				return generationFailure(controlplane.RunFailureInternal)
+			}
+			return completion
+		}
 	}
 	dispatch := func(ctx context.Context, authorization gateway.RouteAttemptAuthorization) (gateway.RouteDispatchResult, error) {
 		return dispatchAuthorizedSanitizedRouteFromCatalog(ctx, h.catalog, authorization, providerRequest, dispatchProof)

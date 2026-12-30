@@ -726,7 +726,7 @@ func TestCodebaseReviewReviewsEveryUnit(t *testing.T) {
 	for _, format := range []string{"json", "text", "markdown", "sarif", "brief"} {
 		transport := latestFixtureTransport(t)
 		transport.otherFiles = true
-		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", format, "--max-cost", "1")
+		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", format, "--max-cost", "1", "--no-reuse")
 		if code != 4 || !slices.Equal(codebaseTestUnitsSent(t, transport), []string{"u1", "u2", "u3"}) || codebaseTestRequests(transport, "target_candidate_verification") != 3 || initHas(stderr, "Unit 1 of 3") {
 			t.Fatalf("%s: exit=%d requests=%v\nstdout:\n%s\nstderr:\n%s", format, code, transport.requests, stdout, stderr)
 		}
@@ -837,7 +837,7 @@ func TestCodebaseReviewRunsEachSpecialistWithTheTargetNote(t *testing.T) {
 		{nil, []string{"general"}},
 	} {
 		transport := latestFixtureTransport(t)
-		code, stdout, stderr := runReviewCommand(t, checkout, append([]string{"--codebase", "--format", "json", "--max-cost", "1"}, test.args...)...)
+		code, stdout, stderr := runReviewCommand(t, checkout, append([]string{"--codebase", "--format", "json", "--max-cost", "1", "--no-reuse"}, test.args...)...)
 		result := codebaseTestResult(t, stdout)
 		if code != 4 || !slices.Equal(result.Members, test.members) || len(result.Units[0].Members) != len(test.members) || codebaseTestRequests(transport, "target_candidate_generation") != len(test.members) || len(result.Findings) != 1 || len(result.Findings[0].Contributors) != len(test.members) {
 			t.Fatalf("%v: exit=%d requests=%v\n%s\n%s", test.args, code, transport.requests, stdout, stderr)
@@ -911,7 +911,7 @@ func TestCodebaseReviewGoesOnAfterAFailedUnit(t *testing.T) {
 	for _, policy := range []string{"default", "findings"} {
 		transport := latestFixtureTransport(t)
 		transport.otherFiles, transport.generation, transport.targetInvalid = true, "empty", map[string]bool{"u2": true}
-		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--exit-code-policy", policy)
+		code, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--exit-code-policy", policy, "--no-reuse")
 		result := codebaseTestResult(t, stdout)
 		sent := codebaseTestUnitsSent(t, transport)
 		if code != 3 || result.Status != "incomplete" || result.Complete || result.Stop != nil || !slices.Contains(sent, "u3") {
@@ -924,7 +924,7 @@ func TestCodebaseReviewGoesOnAfterAFailedUnit(t *testing.T) {
 	}
 	transport := latestFixtureTransport(t)
 	transport.otherFiles, transport.generation, transport.targetInvalid = true, "empty", map[string]bool{"u2": true}
-	code, stdout, _ := runReviewCommand(t, checkout, "--codebase", "--max-cost", "1")
+	code, stdout, _ := runReviewCommand(t, checkout, "--codebase", "--max-cost", "1", "--no-reuse")
 	if code != 3 || !strings.Contains(stdout, "not finished: u2 general (failed: ") || !strings.Contains(stdout, "incomplete: not every unit was reviewed to the end") {
 		t.Fatalf("text: exit=%d\n%s", code, stdout)
 	}

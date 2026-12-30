@@ -275,21 +275,17 @@ func (s *reviewSpending) allowAnswerRetry(reserved uint64) bool {
 }
 
 // reserve holds amount, the reservation of a codebase review run, before
-// the run starts, or prints why not and reports false, holding nothing: a
+// the run starts, or returns the lines that say why not, holding nothing: a
 // limited key's recorded spend plus what is held and amount could reach its
 // limit, or a limit that is set cannot be read. Without a usage folder no
 // limit can be set.
-func (s *reviewSpending) reserve(amount uint64) bool {
+func (s *reviewSpending) reserve(amount uint64) []string {
 	if s == nil || s.store == nil {
-		return true
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if lines := s.hold(amount); lines != nil {
-		s.say(lines...)
-		return false
-	}
-	return true
+	return s.hold(amount)
 }
 
 // hold adds amount to what strict mode holds, or returns why a limited key

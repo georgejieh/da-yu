@@ -26,6 +26,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -566,6 +567,16 @@ type localModelReviewInputs struct {
 	// answerRetry, when set, decides the answer retries in place of
 	// spending: a codebase review checks its cost cap too.
 	answerRetry func(reservedMicroUSD uint64) bool
+	// reuseCheck, set only with unit, is the run's localreview ReuseCheck,
+	// and hostID, when set, names its run in place of a fresh one.
+	reuseCheck func(key string) bool
+	hostID     string
+	// indexMissing, set only with unit, is set when the run gets no context
+	// from index.
+	indexMissing *atomic.Bool
+	// notClosed, set only with unit, is called when the run's session does
+	// not close, before its spend so far is in the usage ledger.
+	notClosed func()
 }
 
 // prepareLocalModelReview loads protected configuration and resolves the source
@@ -756,6 +767,9 @@ func closeMember(inputs localModelReviewInputs, member *localModelReviewMember) 
 		member.result = open.session.FailureResult()
 	}
 	member.spent = open.session.SpendObservation()
+	if member.closeFailed && inputs.notClosed != nil {
+		inputs.notClosed()
+	}
 	if !open.recorded {
 		// The ledger entry uses the result's settled cost when its usage is
 		// known, and otherwise the requests the session saw sent, at their
@@ -911,6 +925,12 @@ func memberSessionOptions(execution context.Context, options localModelReviewOpt
 	if inputs.index != nil {
 		sessionOptions.IndexContext = inputs.index
 	}
+	if inputs.unit != nil {
+		sessionOptions.ReuseCheck = inputs.reuseCheck
+		if inputs.index != nil {
+			sessionOptions.IndexContext = codebaseRunIndex{inputs.index, inputs.indexMissing}
+		}
+	}
 	if options.investigation == "" {
 		sessionOptions.PolicyTree, sessionOptions.PathFilters, sessionOptions.PathInstructions = inputs.policyTree, inputs.pathFilters, inputs.pathInstructions
 		sessionOptions.NoPreExisting = inputs.sinceLast
@@ -953,12 +973,13 @@ func prepareMemberSession(execution context.Context, options localModelReviewOpt
 		defer stop()
 		return errors.Join(session.Close(cleanup), closeScan())
 	}
-	nonce := make([]byte, 32)
-	if _, err := rand.Read(nonce); err != nil {
-		_ = closeSession()
-		return nil, nil, scope, prepared, "failed"
+	hostID := inputs.hostID
+	if hostID == "" {
+		if hostID, err = newReviewHostID(); err != nil {
+			_ = closeSession()
+			return nil, nil, scope, prepared, "failed"
+		}
 	}
-	hostID := hex.EncodeToString(nonce)
 	if scope, err = audit.NewReviewScope(options.tenant, options.repository, "local-"+hostID); err != nil {
 		_ = closeSession()
 		return nil, nil, scope, prepared, "failed"
@@ -979,6 +1000,16 @@ func prepareMemberSession(execution context.Context, options localModelReviewOpt
 	}
 	return session, closeSession, scope, prepared, ""
 }
+
+// newReviewHostID is a fresh host ID; its run ID is "local-" and the ID.
+func newReviewHostID() (string, error) {
+	nonce := make([]byte, 32)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(nonce), nil
+}
+
 func localModelCleanupTimeout(configured time.Duration) time.Duration {
 	if configured < 3*time.Second {
 		return 3 * time.Second

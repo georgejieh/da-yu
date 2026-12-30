@@ -83,7 +83,14 @@ func loadTokenRatios(path string) *gateway.TokenEstimator {
 	if _, err := time.Parse(time.RFC3339, record.RecordedAt); err != nil {
 		return tokens
 	}
-	for _, route := range record.Routes {
+	restoreTokenRatios(tokens, record.Routes)
+	return tokens
+}
+
+// restoreTokenRatios gives tokens the ratios of routes. A route that does
+// not parse or whose ratio is out of bounds is skipped.
+func restoreTokenRatios(tokens *gateway.TokenEstimator, routes []tokenRatioRoute) {
+	for _, route := range routes {
 		zone, err := provider.ParseProviderZone(route.Zone)
 		if err != nil {
 			continue
@@ -94,25 +101,30 @@ func loadTokenRatios(path string) *gateway.TokenEstimator {
 			tokens.Restore(reference, ratio)
 		}
 	}
-	return tokens
+}
+
+// tokenRatioRoutes are the reported ratios of tokens in route order.
+func tokenRatioRoutes(tokens *gateway.TokenEstimator) []tokenRatioRoute {
+	routes := []tokenRatioRoute{}
+	for route, ratio := range tokens.Reported() {
+		input, bytes := ratio.Parts()
+		routes = append(routes, tokenRatioRoute{Zone: route.Zone().String(), ProviderID: route.ProviderID(), AdapterID: route.AdapterID(), ConnectionID: route.ConnectionID(), ModelID: route.ModelID(), ModelVersion: route.ModelVersion(), InputTokens: input, InputBytes: bytes})
+	}
+	key := func(r tokenRatioRoute) string {
+		return strings.Join([]string{r.Zone, r.ProviderID, r.AdapterID, r.ConnectionID, r.ModelID, r.ModelVersion}, "\x00")
+	}
+	slices.SortFunc(routes, func(a, b tokenRatioRoute) int { return strings.Compare(key(a), key(b)) })
+	return routes
 }
 
 // saveTokenRatios replaces the record at path with the estimator's reported
 // ratios. A failure is silent: the record only sizes later reviews.
 func saveTokenRatios(ctx context.Context, path string, tokens *gateway.TokenEstimator) {
-	reported := tokens.Reported()
-	if path == "" || ctx == nil || len(reported) == 0 {
+	routes := tokenRatioRoutes(tokens)
+	if path == "" || ctx == nil || len(routes) == 0 {
 		return
 	}
-	record := tokenRatiosRecord{Contract: tokenRatiosContract, Version: 1, RecordedAt: spendingNow().UTC().Format(time.RFC3339), Routes: []tokenRatioRoute{}}
-	for route, ratio := range reported {
-		input, bytes := ratio.Parts()
-		record.Routes = append(record.Routes, tokenRatioRoute{Zone: route.Zone().String(), ProviderID: route.ProviderID(), AdapterID: route.AdapterID(), ConnectionID: route.ConnectionID(), ModelID: route.ModelID(), ModelVersion: route.ModelVersion(), InputTokens: input, InputBytes: bytes})
-	}
-	key := func(r tokenRatioRoute) string {
-		return strings.Join([]string{r.Zone, r.ProviderID, r.AdapterID, r.ConnectionID, r.ModelID, r.ModelVersion}, "\x00")
-	}
-	slices.SortFunc(record.Routes, func(a, b tokenRatioRoute) int { return strings.Compare(key(a), key(b)) })
+	record := tokenRatiosRecord{Contract: tokenRatiosContract, Version: 1, RecordedAt: spendingNow().UTC().Format(time.RFC3339), Routes: routes}
 	encoded, err := json.Marshal(record)
 	if err != nil {
 		return

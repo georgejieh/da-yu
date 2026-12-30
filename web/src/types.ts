@@ -35,8 +35,16 @@ export type ProviderFailureReason =
   | "provider_response_invalid"
   | "model_output_invalid"
   | "provider_request_rejected";
+/**
+ * A codebase review's candidate generation that sent nothing because the
+ * stored result of a run with the same request stood in for it.
+ */
+export type ReuseFailureReason = "reused";
 export type FailureReason =
-  SourceFailureReason | ContextFailureReason | ProviderFailureReason;
+  | SourceFailureReason
+  | ContextFailureReason
+  | ProviderFailureReason
+  | ReuseFailureReason;
 /** The counts of a route_context_insufficient refusal. */
 export interface ContextShortfall {
   required_tokens: number;

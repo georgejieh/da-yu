@@ -92,6 +92,16 @@ type codebaseReview struct {
 	SpentExact    bool                 `json:"spent_exact"`
 	CapMicroUSD   *uint64              `json:"cap_micro_usd,omitempty"`
 	CapGiven      bool                 `json:"cap_given"`
+	// RunsSent counts the runs that sent a request, RunsReused those whose
+	// stored result stood in for them, StoredUnreadable the stored results
+	// that could not be read and were not used, NotStored the results that
+	// could not be stored, and WithoutIndex the runs without context from the
+	// repository index, whose results are not stored.
+	RunsSent         int `json:"runs_sent"`
+	RunsReused       int `json:"runs_reused"`
+	StoredUnreadable int `json:"stored_results_unreadable"`
+	NotStored        int `json:"results_not_stored"`
+	WithoutIndex     int `json:"runs_without_index_context"`
 	// Stop is set when the review stopped before its last run.
 	Stop *codebaseStopWire `json:"stop,omitempty"`
 	// CodebaseSummary says what the review did with the kept codebase
@@ -169,6 +179,10 @@ type codebaseMemberWire struct {
 	ReservedMicroUSD uint64 `json:"reserved_micro_usd"`
 	SpentMicroUSD    uint64 `json:"spent_micro_usd"`
 	UsageKnown       bool   `json:"usage_known"`
+	// Reused marks a run that sent nothing because a stored result of a run
+	// with its reuse key stood in for it; its status and counts are the
+	// stored run's.
+	Reused bool `json:"reused,omitempty"`
 	// failureHint explains a run that did not finish.
 	failureHint string
 }
@@ -215,6 +229,10 @@ type codebaseEstimateWire struct {
 	Costless         int    `json:"costless_requests"`
 }
 
+func codebaseEstimateOf(e spending.Estimate) codebaseEstimateWire {
+	return codebaseEstimateWire{Requests: e.Requests, Retries: e.Retries, ExpectedMicroUSD: e.ExpectedMicroUSD, MostMicroUSD: e.MostMicroUSD, PriceUnknown: e.PriceUnknown, Costless: e.Costless}
+}
+
 // codebaseStopWire says why the review stopped before its last run, after
 // how many units whose every run finished, and in a line for people.
 type codebaseStopWire struct {
@@ -245,35 +263,67 @@ func newCodebaseReview(plan codebaseplan.Plan, members []review.ContextSpecialis
 	return r
 }
 
+// codebaseMemberOf is the run of specialist as a report holds it.
+func codebaseMemberOf(specialist review.ContextSpecialist, outcome codebaseRunOutcome) codebaseMemberWire {
+	wire := codebaseMemberWire{Member: memberLabel(specialist), ReservedMicroUSD: outcome.reserved, SpentMicroUSD: outcome.spent, UsageKnown: outcome.known}
+	report, err := outcome.result.Report()
+	stored := outcome.reused
+	switch {
+	case stored != nil:
+		wire.Status, wire.RunStatus, wire.Reused, wire.ReviewRunID = stored.Status, "succeeded", true, report.ReviewRunID
+		wire.VerifiedFindings, wire.OutsideTargetOmitted = stored.VerifiedFindings, stored.OutsideTargetOmitted
+	case err != nil:
+		wire.Status, wire.RunStatus = "failed", "unknown"
+	default:
+		wire.Status, wire.RunStatus, wire.Failure, wire.FailureTask, wire.FailureDetail = report.Status, report.RunStatus, report.Failure, report.FailureTask, report.FailureDetail
+		wire.ReviewRunID, wire.failureHint = report.ReviewRunID, report.FailureHint
+		wire.VerifiedFindings, wire.OutsideTargetOmitted = len(report.Findings), report.OutsideTargetOmitted
+	}
+	return wire
+}
+
 // addRun records the run of specialist on the unit at index, and returns
 // it as recorded.
 func (r *codebaseReview) addRun(index int, specialist review.ContextSpecialist, outcome codebaseRunOutcome) codebaseMemberWire {
 	unit := &r.Units[index]
-	wire := codebaseMemberWire{Member: memberLabel(specialist), ReservedMicroUSD: outcome.reserved, SpentMicroUSD: outcome.spent, UsageKnown: outcome.known}
-	if report, err := outcome.result.Report(); err != nil {
-		wire.Status, wire.RunStatus = "failed", "unknown"
-	} else {
-		wire.Status, wire.RunStatus, wire.Failure, wire.FailureTask, wire.FailureDetail = report.Status, report.RunStatus, report.Failure, report.FailureTask, report.FailureDetail
-		wire.ReviewRunID, wire.failureHint = report.ReviewRunID, report.FailureHint
-		wire.VerifiedFindings, wire.OutsideTargetOmitted = len(report.Findings), report.OutsideTargetOmitted
+	wire := codebaseMemberOf(specialist, outcome)
+	unit.Members = append(unit.Members, wire)
+	r.OutsideTargetOmitted += wire.OutsideTargetOmitted
+	r.partialCheckout = r.partialCheckout || outcome.partialCheckout
+	if stored := outcome.reused; stored != nil {
+		r.RunsReused++
+		r.summaries, r.reached = append(r.summaries, stored.CodebaseSummary), true
+		unit.add(wire.Member, stored.Independence, stored.findings())
+		return wire
+	}
+	if outcome.sent {
+		r.RunsSent++
+	}
+	if outcome.notStored {
+		r.NotStored++
+	}
+	if outcome.indexMissing {
+		r.WithoutIndex++
+	}
+	if report, err := outcome.result.Report(); err == nil {
 		r.summaries, r.reached = append(r.summaries, report.CodebaseSummary), r.reached || report.ContextIdentity != ""
-		r.OutsideTargetOmitted += report.OutsideTargetOmitted
 		if report.RunStatus == "succeeded" {
-			unit.labels = append(unit.labels, wire.Member)
-			unit.independence = append(unit.independence, report.Independence)
-			unit.findings = append(unit.findings, report.Findings)
+			unit.add(wire.Member, report.Independence, report.Findings)
 		}
 	}
-	r.partialCheckout = r.partialCheckout || outcome.partialCheckout
-	unit.Members = append(unit.Members, wire)
 	return wire
+}
+
+// add keeps the verified findings of a run that succeeded for the merge.
+func (u *codebaseUnitWire) add(label, independence string, findings []localreview.ReportFinding) {
+	u.labels, u.independence, u.findings = append(u.labels, label), append(u.independence, independence), append(u.findings, findings)
 }
 
 // finish completes the report once the runs are done: the estimate, what
 // the runs spent against costCap, which given says --max-cost set, the
 // coverage, the merged findings and the judgement.
 func (r *codebaseReview) finish(estimate spending.Estimate, costCap *spending.Cap, given bool) {
-	r.Estimate = codebaseEstimateWire{Requests: estimate.Requests, Retries: estimate.Retries, ExpectedMicroUSD: estimate.ExpectedMicroUSD, MostMicroUSD: estimate.MostMicroUSD, PriceUnknown: estimate.PriceUnknown, Costless: estimate.Costless}
+	r.Estimate = codebaseEstimateOf(estimate)
 	r.SpentMicroUSD, r.SpentExact = costCap.Spent()
 	// A run whose session did not close still holds its reservation.
 	if held := costCap.Held(); held > 0 {
@@ -644,6 +694,19 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 		items = append(items, codebaseSummaryItem{"files left out", text})
 	}
 	items = append(items, codebaseSummaryItem{"cost", r.costText()})
+	if r.RunsReused > 0 || r.StoredUnreadable > 0 {
+		text := fmt.Sprintf("%d run%s sent nothing: a stored result of the same request stood in", r.RunsReused, initPlural(r.RunsReused))
+		if r.StoredUnreadable > 0 {
+			text += fmt.Sprintf("; %d stored result%s could not be read and %s not used", r.StoredUnreadable, initPlural(r.StoredUnreadable), map[bool]string{true: "was", false: "were"}[r.StoredUnreadable == 1])
+		}
+		items = append(items, codebaseSummaryItem{"reused", text})
+	}
+	if r.NotStored > 0 {
+		items = append(items, codebaseSummaryItem{"not stored", r.notStoredText()})
+	}
+	if r.WithoutIndex > 0 {
+		items = append(items, codebaseSummaryItem{"without index context", fmt.Sprintf("%d run%s got no context from the repository index; a later review sends %s again", r.WithoutIndex, initPlural(r.WithoutIndex), map[bool]string{true: "it", false: "them"}[r.WithoutIndex == 1])})
+	}
 	if r.Stop != nil {
 		items = append(items, codebaseSummaryItem{"stopped", r.Stop.Message})
 	}
@@ -661,6 +724,11 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 		items = append(items, codebaseSummaryItem{"ranking incomplete", text})
 	}
 	return items
+}
+
+// notStoredText says how many run results could not be stored.
+func (r codebaseReview) notStoredText() string {
+	return fmt.Sprintf("%d run result%s could not be stored, so a later review sends %s again", r.NotStored, initPlural(r.NotStored), map[bool]string{true: "that run", false: "those runs"}[r.NotStored == 1])
 }
 
 // costText says what the review was expected to cost, what it spent and

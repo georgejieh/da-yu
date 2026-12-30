@@ -52,6 +52,7 @@ const providerFailureReasons = new Map<FailureReason, Failure>([
   ["provider_response_invalid", "internal"],
   ["model_output_invalid", "internal"],
   ["provider_request_rejected", "policy"],
+  ["reused", "policy"],
 ]);
 const contextFailureReasons = new Set<FailureReason>([
   "route_context_insufficient",
@@ -276,9 +277,11 @@ function parseTask(value: unknown): RunTask {
         ? ["acquire_source"]
         : contextFailureReasons.has(reason as FailureReason)
           ? ["assemble_context"]
-          : providerFailure !== undefined
-            ? ["generate_candidates", "verify_candidates"]
-            : [];
+          : reason === "reused"
+            ? ["generate_candidates"]
+            : providerFailure !== undefined
+              ? ["generate_candidates", "verify_candidates"]
+              : [];
   if (
     "output_kind" in value !== linkedOutput ||
     (linkedOutput &&

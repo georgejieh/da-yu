@@ -61,7 +61,10 @@ zero-data-retention requirement that Da Yu puts in an OpenRouter
 request. Read your provider's terms.
 
 The result, the setup folder and the usage ledger stay on your machine. The
-ledger holds amounts, not a key, source, prompt or reply.
+ledger holds amounts, not a key, source, prompt or reply. A codebase review
+keeps the confirmed findings of the runs that finished in the setup folder, so
+a later run with the same request sends nothing. It keeps no source file,
+prompt or raw reply; a finding's claim or fix can quote code.
 
 ## What a discussion turn sends
 

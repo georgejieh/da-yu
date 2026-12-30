@@ -295,6 +295,9 @@ type latestReviewOptions struct {
 	maxCostMicroUSD   uint64
 	maxCostSet        bool
 	units             int
+	// noReuse is --no-reuse, which reads no stored run result; fresh is
+	// --fresh, which drops the unfinished review of this commit and setup.
+	noReuse, fresh bool
 }
 
 // latestReviewCommand is the saved review command with fresh commits and the
@@ -401,9 +404,11 @@ func writeLatestReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "       --uncommitted: your staged, unstaged and untracked changes against HEAD; --staged: only the staged ones")
 	fmt.Fprintln(w, "       with none of them: the commits since your last review of the branch when nothing else changed,")
 	fmt.Fprintln(w, "       else the branch when HEAD has commits since that merge base, else the last commit")
-	fmt.Fprintln(w, "       yu review --codebase [--path DIR] [--max-cost USD] [--max-units N] [--format text|json|sarif|markdown|brief] [--profile ID | --specialists auto|none|ID[,ID...] [--max-specialists N]] [--note TEXT | --note-file PATH]")
+	fmt.Fprintln(w, "       yu review --codebase [--path DIR] [--max-cost USD] [--max-units N] [--no-reuse] [--fresh] [--format text|json|sarif|markdown|brief] [--profile ID | --specialists auto|none|ID[,ID...] [--max-specialists N]] [--note TEXT | --note-file PATH]")
 	fmt.Fprintln(w, "       --codebase: the code at HEAD as existing code, unit by unit; --path DIR: only the code under DIR")
 	fmt.Fprintln(w, "       --max-cost USD: stop before spending could pass USD; without a terminal a review that costs money needs it; --max-units N: at most N units")
+	fmt.Fprintln(w, "       --no-reuse: send every run, without reading the stored results of earlier runs; their complete results are still stored")
+	fmt.Fprintln(w, "       --fresh: start over instead of continuing a stopped review of this commit; the stored results are kept")
 	fmt.Fprintln(w, "       yu review <path>   (review a local fixture file)")
 }
 
@@ -431,6 +436,8 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 	flags.BoolVar(&options.ignoreConfig, "ignore-config", false, "ignore-config")
 	flags.BoolVar(&options.noIssues, "no-issues", false, "no-issues")
 	flags.BoolVar(&options.codebase, "codebase", false, "codebase")
+	flags.BoolVar(&options.noReuse, "no-reuse", false, "no-reuse")
+	flags.BoolVar(&options.fresh, "fresh", false, "fresh")
 	flags.Func("issue", "issue", func(value string) error {
 		mention, ok := parseIssueArgument(value)
 		if !ok {

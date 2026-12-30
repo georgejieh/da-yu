@@ -165,7 +165,35 @@ type SessionOptions struct {
 	// UncommittedHead, when set, is that built head commit. Its message is
 	// not the author's, so it is left out of the stated intent.
 	UncommittedHead evidence.RevisionIdentity
+	// ReuseCheck, set only in a codebase session, is asked with the reuse key
+	// of the finder's request after sanitization and before it is sent; when
+	// it reports true nothing is sent and the run's result is Reused. The
+	// result carries the key either way (ReuseKey).
+	ReuseCheck func(key string) bool
 }
+
+// reuseKeys records the reuse key a codebase session's finder request was
+// asked about.
+type reuseKeys struct {
+	mu  sync.Mutex
+	key string
+}
+
+func (r *reuseKeys) set(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.key = key
+}
+
+func (r *reuseKeys) get() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.key
+}
+
 type Session struct {
 	mu                               sync.Mutex
 	options                          SessionOptions
@@ -207,6 +235,8 @@ type Session struct {
 	// codebase marks a session of one unit of a codebase review
 	// (NewTargetSession).
 	codebase bool
+	// reuse records the reuse key of a session with ReuseCheck.
+	reuse *reuseKeys
 }
 
 // NewSession transfers root ownership only on success and never starts work.
@@ -269,7 +299,7 @@ func NewRecheckSession(o SessionOptions, findings []review.RecordedFinding, find
 }
 
 func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolicy, specialist review.ContextSpecialist, turn *discussionTurn, codebase bool) (*Session, error) {
-	if codebase && !validTargetOptions(o, investigationPolicy, turn) {
+	if codebase && !validTargetOptions(o, investigationPolicy, turn) || !codebase && o.ReuseCheck != nil {
 		return nil, ErrInvalidSession
 	}
 	if o.RetainedMemoryInput != nil && (investigationPolicy != nil || o.Egress != EgressLocalOnly) {
@@ -497,6 +527,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	var checkWriter *modelhandler.CheckWriter
 	var customChecks *modelhandler.CustomCheckEvaluator
 	var codebaseWriter *modelhandler.CodebaseWriter
+	var reuse *reuseKeys
 	if investigationPolicy == nil {
 		policyGenerationAuthority, err := runtimecatalog.NewGenerationPolicyAuthorizerFromRuntimePolicy(o.Policy, o.Inventory, ledger)
 		if err != nil {
@@ -663,6 +694,14 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 			if retry != nil {
 				generation = generation.WithAnswerRetry(retry)
 			}
+			if o.ReuseCheck != nil {
+				reuse = &reuseKeys{}
+				check := o.ReuseCheck
+				generation = generation.WithReuseCheck(func(key string) bool {
+					reuse.set(key)
+					return check(key)
+				}, review.CodebaseReuseBinding{VerificationRoutes: verificationInventory.Identity(), RuntimePolicy: o.Policy.Identity()})
+			}
 			verification, err := modelhandler.NewVerificationHandler(store, dispatchers, ledger, verificationAuthority, o.Clock, verificationSanitizer)
 			if err != nil {
 				return nil, ErrInvalidSession
@@ -731,7 +770,7 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 	}
 	// This nonce binds a live opened root capability, not a pathname or Git origin.
 	rootID := digest("da-yu/local-root-session/v1:" + hex.EncodeToString(nonce))
-	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, codebaseWriter: codebaseWriter, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil, codebase: codebase}
+	session := &Session{options: o, rootID: rootID, adapter: source.Identity(), objectStore: objects, classification: classification, catalog: catalog, store: store, diagnostics: diagnosticStore, ledger: ledger, journal: journal, coordinator: coordinator, finalizer: finalizer, issued: map[string]bool{}, admitted: map[string]bool{}, specialist: specialist, routeFailures: routeFailures, checkWriter: checkWriter, customChecks: customChecks, codebaseWriter: codebaseWriter, discussing: turn != nil && turn.recheck == nil, rechecking: turn != nil && turn.recheck != nil, codebase: codebase, reuse: reuse}
 	if investigationPolicy != nil {
 		profile, err := runtimecatalog.NewInvestigationProfileFromRuntimePolicy(o.Policy, o.Inventory, *investigationPolicy, dispatchers.Identity())
 		if err != nil {
@@ -973,6 +1012,7 @@ func (s *Session) Run(ctx context.Context, prepared runtimecatalog.PreparedRevie
 	if err != nil {
 		return Result{}, err
 	}
+	result.reuseKey, result.reused = s.reuse.get(), reusedRun(prepared, state)
 	if runnerErr != nil && (s.investigation != nil || execution.Err() == nil) {
 		result.wire.Status = "failed"
 		result.wire.CI = "error"

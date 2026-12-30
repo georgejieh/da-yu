@@ -16,11 +16,11 @@ import (
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 )
 
-// codebaseKeysByPath runs a codebase review of checkout in JSON and returns
-// the report and its findings by path.
+// codebaseKeysByPath runs a codebase review of checkout in JSON, sending
+// every run, and returns the report and its findings by path.
 func codebaseKeysByPath(t *testing.T, checkout string) (codebaseReview, map[string]codebaseFindingWire) {
 	t.Helper()
-	_, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1")
+	_, stdout, stderr := runReviewCommand(t, checkout, "--codebase", "--format", "json", "--max-cost", "1", "--no-reuse")
 	result := codebaseTestResult(t, stdout)
 	if initHas(stderr, "could not be used") || initHas(stderr, "could not be kept") {
 		t.Fatalf("the review did not keep everything:\n%s", stderr)
@@ -67,7 +67,7 @@ func TestCodebaseFindingsKeepTheirKeys(t *testing.T) {
 		severity, baseline string
 	}{{"", baselineUnchanged}, {"medium", baselineUpdated}} {
 		transport.verificationSeverity = test.severity
-		_, stdout, _ := runReviewCommand(t, checkout, "--codebase", "--format", "sarif", "--max-cost", "1")
+		_, stdout, _ := runReviewCommand(t, checkout, "--codebase", "--format", "sarif", "--max-cost", "1", "--no-reuse")
 		var keys []string
 		for _, finding := range first {
 			keys = append(keys, finding.Key)

@@ -391,7 +391,8 @@ func reserveSummaryRequest(ctx context.Context, inputs localModelReviewInputs, c
 		need := strings.TrimPrefix(spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation)), "$")
 		return fmt.Sprintf("The next request may cost up to %s, which could pass the cost cap of %s; run it again with --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
 	}
-	if !inputs.spending.reserve(reservation) {
+	if refused := inputs.spending.reserve(reservation); refused != nil {
+		inputs.spending.say(refused...)
 		costCap.Settle(reservation, 0, true)
 		return "The next request could reach a key's spending limit."
 	}

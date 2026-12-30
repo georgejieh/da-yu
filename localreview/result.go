@@ -306,6 +306,30 @@ type Result struct {
 	// WithCarriedFindings); a parsed result's incremental list is never
 	// applied to exit policies.
 	carried CarriedCount
+	// reused and reuseKey are what a codebase session's ReuseCheck decided;
+	// neither is part of the result's JSON.
+	reused   bool
+	reuseKey string
+}
+
+// Reused reports a run of a codebase review that sent nothing because the
+// stored result of a run with the same reuse key stands in for it: its host
+// status is reused, whatever its JSON status says.
+func (r Result) Reused() bool { return r.reused }
+
+// ReuseKey is the reuse key of a codebase review run's finder request, or ""
+// when none was derived.
+func (r Result) ReuseKey() string { return r.reuseKey }
+
+// reusedRun reports a run whose candidate generation ended with reason
+// reused.
+func reusedRun(p runtimecatalog.PreparedReviewRun, state controlplane.ReviewRunState) bool {
+	for _, definition := range p.Plan().Tasks() {
+		if task, ok := state.Task(definition.Key()); ok && definition.Kind() == controlplane.TaskGenerateCandidates && task.Status() == controlplane.TaskRuntimeFailed && task.FailureReason() == controlplane.TaskFailureReasonReused {
+			return true
+		}
+	}
+	return false
 }
 
 func emptyResult(status string) Result {

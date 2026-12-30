@@ -148,6 +148,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--path DIR` | With `--codebase`: review only the code under `DIR`. |
 | `--max-cost USD` | With `--codebase`: stop before spending could pass `USD`, such as `2` or `0.50`. Without a terminal, a codebase review that costs money needs it. |
 | `--max-units N` | With `--codebase`: plan at most `N` units, from 1 to 1,000,000; the default is 200. |
+| `--no-reuse` | With `--codebase`: send every run, without reading the stored results of earlier runs. Their results are still stored. |
+| `--fresh` | With `--codebase`: start over instead of continuing a review of this commit that stopped. Stored run results are still used. |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
 default branch. An invalid file, or one that lists `checks`, stops the review
@@ -176,10 +178,10 @@ when it cannot be built in time, the review plans without it and the
 report says the ranking is incomplete. Planning has the same time an index
 build has, 2 minutes; when it takes longer, nothing is sent and it exits `3`.
 
-The units are reviewed in that order, one run at a time, each in a session of
-its own. Each unit is reviewed by the general review and then by each
-specialist, in order of profile ID; a specialist is told to apply its guidance
-about a change to the code it reviews. The specialists are the setup's choice
+Runs start in that order, each in a session of its own. Each unit is reviewed
+by the general review and then by each specialist, in order of profile ID; a
+specialist is told to apply its guidance about a change to the code it
+reviews. The specialists are the setup's choice
 unless `--specialists` gives another. With `auto` they are those of the
 highest priority, as many as `--max-specialists` allows (3 by default), since
 there is no change to choose them by. `--profile ID` runs that specialist
@@ -228,7 +230,8 @@ declared price counts at that bound. A model on this machine, the Ollama
 sign-in route and a ChatGPT plan cost nothing; when every request goes to one
 of them, there is no cost cap unless `--max-cost` gives one.
 
-In a terminal it always asks; the default is no, and no sends nothing.
+In a terminal it always asks; the default is no, and no sends nothing. For a
+review that stopped, it asks `Continue?` instead, and the default is yes.
 `--max-cost` takes US dollars with at most two decimals. With it, a run is
 not started when what it may cost, its requests at their reservation, could
 pass that amount with what was spent. Without it, no new run starts once spending passes 1.5 times the expected
@@ -258,11 +261,58 @@ stops early at the cost cap or a spending limit, on Ctrl-C, and:
   failure;
 - when a run's spend could not be recorded in the usage ledger; that spend
   stays held against the spending limits;
+- when a run's end could not be written to the setup folder; when the review
+  continues, that run counts as one that was going when the review was killed;
 - when a run's session did not shut down; what the run reserved stays held,
   and the report counts it as spent.
 
 A unit is reviewed when one of its runs was opened. The units it did not
 review are reported as left out with the reason it stopped.
+
+Up to 3 runs go at once, each in a session of its own; a model on this
+machine, a service on a loopback address, or spending limits that could be
+reached by 3 runs at once make them go one at a time. Every run checks the
+cost cap and the spending limits before it starts, counting the runs still
+going, and waits for them when it would fit without what they hold. No run
+starts more than 6 places past the first one still going. The report lists
+the runs in plan order. Which runs a review that stops had already started
+depends on how many went at once. Ctrl-C starts no new run and stops the ones
+going.
+
+A run that finished with findings or with none, with no inconclusive
+verdict and nothing left out of what it was to send, is stored in the
+setup folder, keyed by everything its finder request carries except its
+token budget and the run's own IDs, and by the routes, the checker's
+instructions and the runtime policy. A later run with the same key sends
+nothing, costs nothing and reports the stored findings. Before a stored
+result is looked up, the run still has to fit the cost cap and the spending
+limits. A second review of an unchanged commit with the same setup keeps the
+unit size of the first and sends nothing for the runs that are stored, unless
+the model used more tokens per byte than the first review was sized for. The report counts the runs
+sent and the runs reused, the results that could not be stored, and the runs
+that got no context from the repository index, which are not stored. A
+stored result that cannot be read is counted and the run is sent. The store
+keeps at most 8,192 results in 256 MiB and drops first those the review did
+not use, the least recently used before the others.
+
+One codebase review of a setup runs at a time; a second one is refused with
+exit `2` and sends nothing.
+
+A review that stops keeps what its runs spent in the setup folder until it
+finishes. Run again with the same commit, setup, flags, learnings and kept
+codebase summary, it asks
+`Stopped after 31 of 57 units ($0.52 spent). Continue under the cost cap of $2.00? (Y/n)`;
+without a terminal it continues only when `--max-cost` is given or the review
+costs nothing. The runs it finished and stored are reused, and what it spent
+before counts against the cap, which is the last one accepted unless
+`--max-cost` gives another. A run that was going when the review was killed
+counts at what the usage ledger recorded for it, or else at all it reserved.
+A stopped review that cannot be continued, because its units would no longer
+be the same or its files cannot be read, is refused with exit `2`. `--fresh`
+drops the stopped review and starts over; with `--no-reuse`, a review that
+has one to continue is refused, since it would send the finished runs again.
+A stopped review older than 7 days is not continued. When the setup folder
+cannot be written, nothing is sent.
 
 The report is one document for the whole review. Text and Markdown start
 with a summary: what was reviewed, the units and files reviewed and left
@@ -305,7 +355,7 @@ partial fingerprint `daYuFindingKey/v1`, a `baselineState` of `new`,
 results and counts the rest in a notification. `--format brief` prints a
 [brief](brief.md) for a coding agent.
 
-Every codebase review that got past `Start?`, also one that stopped early,
+Every codebase review that was started or continued, also one that stopped early,
 is kept in the review history as one record of kind `codebase`, with its
 head and no base. A record that would pass 4 MiB keeps the top-ranked
 findings and counts the rest. `yu brief` prints it, and the terminal app and web UI list it as a codebase
@@ -313,8 +363,7 @@ review. It is never your last review of a branch: `--since-last` and the
 automatic choice of a review ignore it, and so does `yu discuss` without
 `--review`.
 
-Not yet: `yu discuss` does not work on a codebase finding, and a later
-review reviews every unit again.
+Not yet: `yu discuss` does not work on a codebase finding.
 
 #### Uncommitted changes
 

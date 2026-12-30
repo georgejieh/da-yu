@@ -241,7 +241,8 @@
               "provider_rate_limited",
               "provider_response_invalid",
               "model_output_invalid",
-              "provider_request_rejected"
+              "provider_request_rejected",
+              "reused"
             ]
           },
           "retry_at_milliseconds": {
@@ -439,7 +440,8 @@
                     "provider_rate_limited",
                     "provider_response_invalid",
                     "model_output_invalid",
-                    "provider_request_rejected"
+                    "provider_request_rejected",
+                    "reused"
                   ]
                 }
               }
@@ -524,7 +526,8 @@
               "provider_rate_limited",
               "provider_response_invalid",
               "model_output_invalid",
-              "provider_request_rejected"
+              "provider_request_rejected",
+              "reused"
             ]
           }
         },

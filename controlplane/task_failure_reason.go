@@ -59,6 +59,10 @@ const (
 	// failure, like the other refusals of the request, and names nothing the
 	// provider said.
 	TaskFailureReasonProviderRequestRejected
+	// TaskFailureReasonReused records that a codebase review's candidate
+	// generation sent nothing because the host holds the result of a run that
+	// would send the same request. It is a policy failure of that task alone.
+	TaskFailureReasonReused
 )
 
 // TaskFailureContextShortfall carries the counts of a
@@ -132,6 +136,8 @@ func (r TaskFailureReason) String() string {
 		return "model_output_invalid"
 	case TaskFailureReasonProviderRequestRejected:
 		return "provider_request_rejected"
+	case TaskFailureReasonReused:
+		return "reused"
 	default:
 		return ""
 	}
@@ -149,7 +155,7 @@ func ParseTaskFailureReason(value string) (TaskFailureReason, error) {
 	if value == "" {
 		return 0, nil
 	}
-	for reason := TaskFailureReasonNoMergeBase; reason <= TaskFailureReasonProviderRequestRejected; reason++ {
+	for reason := TaskFailureReasonNoMergeBase; reason <= TaskFailureReasonReused; reason++ {
 		if reason.String() == value {
 			return reason, nil
 		}
@@ -173,6 +179,8 @@ func taskFailureReasonAllowed(kind TaskKind, reason TaskFailureReason, shortfall
 		return kind == TaskAssembleContext && shortfall.valid()
 	case TaskFailureReasonNoEligibleRoute:
 		return kind == TaskAssembleContext && !shortfall.Present()
+	case TaskFailureReasonReused:
+		return kind == TaskGenerateCandidates && !shortfall.Present()
 	}
 	if _, provider := providerRefusalFailure(reason); provider {
 		return (kind == TaskGenerateCandidates || kind == TaskVerifyCandidates) && !shortfall.Present()
@@ -181,11 +189,12 @@ func taskFailureReasonAllowed(kind TaskKind, reason TaskFailureReason, shortfall
 }
 
 // providerRefusalFailure returns the one run failure a model task reason (a
-// provider refusal, a refused reply or an invalid model answer) is recorded
-// with, and whether reason is one.
+// provider refusal, a refused reply, an invalid model answer or a reused
+// result) is recorded with, and whether reason is one.
 func providerRefusalFailure(reason TaskFailureReason) (RunFailure, bool) {
 	switch reason {
-	case TaskFailureReasonProviderPaymentRequired, TaskFailureReasonProviderModelUnavailable, TaskFailureReasonProviderModelRetired,
+	case TaskFailureReasonReused,
+		TaskFailureReasonProviderPaymentRequired, TaskFailureReasonProviderModelUnavailable, TaskFailureReasonProviderModelRetired,
 		TaskFailureReasonProviderAuthenticationFailed, TaskFailureReasonProviderAuthorizationDenied, TaskFailureReasonProviderRequestRejected:
 		return RunFailurePolicy, true
 	case TaskFailureReasonProviderRateLimited:

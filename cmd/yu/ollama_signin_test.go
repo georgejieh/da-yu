@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 		os.Exit(runIndex(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
 	ollamaReadTags = func(context.Context, string) ([]ollamaTag, bool, error) { return nil, false, errOllamaTagsUnavailable }
+	// A codebase review runs one run at a time, so its requests come in plan
+	// order; the pool's tests allow more.
+	codebaseWorkers = 1
 	ollamaSigninProbe = func(context.Context, string, string) (ollamaProbeOutcome, string) {
 		return ollamaProbeFailed, "no daemon in tests"
 	}

@@ -132,6 +132,11 @@
   "spent_exact": true,
   "cap_micro_usd": 1000000,
   "cap_given": true,
+  "runs_sent": 3,
+  "runs_reused": 0,
+  "stored_results_unreadable": 0,
+  "results_not_stored": 0,
+  "runs_without_index_context": 0,
   "codebase_summary": {
     "state": "none"
   },

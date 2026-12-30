@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -51,6 +52,11 @@ type reviewIndexContext struct {
 	conventionsOnce sync.Once
 	conventions     repoprofile.Conventions
 	conventionsErr  error
+	// headGraph and headMap are the graph and the map of the head, which the
+	// runs of a codebase review share read-only once one is loaded.
+	headMu    sync.Mutex
+	headGraph *repoindex.Graph
+	headMap   *repoarch.Map
 }
 
 var reviewIndexContextIdentity = func() string {
@@ -213,7 +219,7 @@ func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.R
 	}
 	bounded, cancel := review.WithContextPlanDeadline(ctx)
 	defer cancel()
-	headGraph, err := c.session.index.Load(bounded, c.session.algorithm, head.Digest())
+	headGraph, err := c.loadHead(bounded)
 	if errors.Is(err, repoindex.ErrNotIndexed) || err != nil && review.ContextPlanAbandoned(ctx, bounded) {
 		return review.UnavailableContextPlan(review.ContextIndexOverBudget), facts, nil
 	}
@@ -239,8 +245,8 @@ func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.R
 	plan.Complete = plan.Complete && c.state == review.ContextIndexUsed
 	bounded, cancelFacts := review.WithContextPlanDeadline(ctx)
 	defer cancelFacts()
-	headMap, err := reviewCommitMap(bounded, c.session, headGraph)
-	if err != nil || bounded.Err() != nil {
+	headMap, err := c.mapHead(bounded, headGraph)
+	if err != nil {
 		return plan, facts, nil
 	}
 	plan.Codebase = reviewcontext.Codebase(headMap, headMap, repoarch.GraphInput(headGraph, nil), nil)
@@ -257,6 +263,76 @@ func (c *reviewIndexContext) TargetContextPlan(ctx context.Context, _ evidence.R
 	c.selectSummary(ctx, head.Digest(), headMap)
 	plan.CodebaseSummary = c.summary.Load().sendable()
 	return plan, facts, nil
+}
+
+// loadHead returns the graph of the indexed head, loaded once.
+func (c *reviewIndexContext) loadHead(ctx context.Context) (*repoindex.Graph, error) {
+	c.headMu.Lock()
+	defer c.headMu.Unlock()
+	if c.headGraph == nil {
+		graph, err := c.session.index.Load(ctx, c.session.algorithm, c.head.Digest())
+		if err != nil {
+			return nil, err
+		}
+		c.headGraph = graph
+	}
+	return c.headGraph, nil
+}
+
+// mapHead returns the map of the head, whose graph is graph, built once.
+func (c *reviewIndexContext) mapHead(ctx context.Context, graph *repoindex.Graph) (repoarch.Map, error) {
+	c.headMu.Lock()
+	defer c.headMu.Unlock()
+	if c.headMap == nil {
+		built, err := reviewCommitMap(ctx, c.session, graph)
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return repoarch.Map{}, err
+		}
+		c.headMap = &built
+	}
+	return *c.headMap, ctx.Err()
+}
+
+// prepareTarget loads what the runs of a codebase review share and selects
+// the kept summary, within ctx. What cannot be loaded is left to the runs.
+func (c *reviewIndexContext) prepareTarget(ctx context.Context) {
+	graph, err := c.loadHead(ctx)
+	if err != nil {
+		return
+	}
+	if headMap, err := c.mapHead(ctx, graph); err == nil {
+		c.selectSummary(ctx, c.head.Digest(), headMap)
+	}
+}
+
+// summaryIdentity names the kept summary the review's finder requests
+// carry, or is empty when they carry none.
+func (c *reviewIndexContext) summaryIdentity() string {
+	selected := c.summary.Load()
+	if selected.sendable().IsZero() {
+		return ""
+	}
+	encoded, _ := json.Marshal(selected.record)
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
+}
+
+// codebaseRunIndex is the index context of one run of a codebase review. It
+// sets missing when the run gets no context from the index.
+type codebaseRunIndex struct {
+	*reviewIndexContext
+	missing *atomic.Bool
+}
+
+func (c codebaseRunIndex) TargetContextPlan(ctx context.Context, repository evidence.RepositoryIdentity, head evidence.RevisionIdentity, files []review.ReviewTargetFile) (review.ContextPlan, review.ReviewTargetFacts, error) {
+	plan, facts, err := c.reviewIndexContext.TargetContextPlan(ctx, repository, head, files)
+	if err != nil || plan.State != review.ContextIndexUsed {
+		c.missing.Store(true)
+	}
+	return plan, facts, err
 }
 
 // loadedIndex is what a plan was made from.
