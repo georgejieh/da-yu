@@ -42,7 +42,7 @@
       "unit_id": "u2",
       "config": false,
       "module": "app",
-      "score": 166666666667,
+      "score": 200000000000,
       "bytes": 29,
       "ranges": [
         {
@@ -53,7 +53,7 @@
           "parts": 1,
           "bytes": 29,
           "file_bytes": 29,
-          "module_rank": 166666666667,
+          "module_rank": 200000000000,
           "package_rank": 1000000000000,
           "file_rank": 0
         }
@@ -63,7 +63,7 @@
       "unit_id": "u3",
       "config": false,
       "module": "tool",
-      "score": 166666666667,
+      "score": 200000000000,
       "bytes": 59,
       "ranges": [
         {
@@ -74,7 +74,7 @@
           "parts": 1,
           "bytes": 31,
           "file_bytes": 31,
-          "module_rank": 166666666667,
+          "module_rank": 200000000000,
           "package_rank": 500000000000,
           "file_rank": 0
         },
@@ -86,7 +86,7 @@
           "parts": 1,
           "bytes": 28,
           "file_bytes": 28,
-          "module_rank": 166666666667,
+          "module_rank": 200000000000,
           "package_rank": 500000000000,
           "file_rank": 0
         }
@@ -174,4 +174,4 @@
     "index_missing"
   ]
 }
-digest: fc24669ca34e4b21b88ff720a4b80d0cc9332ac2c8d245bdbdf0fdd5e3e62988
+digest: 34ba15ff49a238916d9f68faa148420ad3e6097838380e785058d3d381702535

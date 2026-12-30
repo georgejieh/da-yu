@@ -221,7 +221,20 @@ func TestAreasGroupGeneratedVendoredAndIgnoredFiles(t *testing.T) {
 		roots = append(roots, fmt.Sprintf("%s=%d", mod.Root, mod.Files))
 	}
 	assertLines(t, areas, []string{"generated gen/ 2", "generated pkg/x.pb.go 1", "ignored docs/old/ 2", "vendored vendor/ 2"})
-	assertLines(t, roots, []string{".da-yu=1", "docs=1", "gen=2", "pkg=2"})
+	assertLines(t, roots, []string{"docs=1", "gen=2", "pkg=2"})
+}
+
+func TestTheConfigurationFolderIsNoModule(t *testing.T) {
+	roots := func(paths ...string) []string {
+		var out []string
+		for _, mod := range Build(newInput(paths, nil, nil), Limits{}).Modules {
+			out = append(out, fmt.Sprintf("%s=%d", mod.Root, mod.Files))
+		}
+		return out
+	}
+	assertLines(t, roots(".da-yu/config.yaml", ".da-yu/tool/go.mod", "app/a.go"), []string{"app=1"})
+	assertLines(t, roots(".da-yu/config.yaml", ".da-yutools/a.go", "go.mod"), []string{".=3"})
+	assertLines(t, roots(".da-yutools/a.go"), []string{".da-yutools=1"})
 }
 
 func TestOwnersComeFromTheFirstFileGitHubReads(t *testing.T) {
@@ -355,7 +368,7 @@ func TestEachLimitMakesTheMapIncomplete(t *testing.T) {
 		imp("a/index.js", 2, "a/lib/x.js"), imp("a/lib/x.js", 1, "a/index.js"),
 	}
 	contents := map[string]string{".github/CODEOWNERS": "* @x\n/a/ @y\n", ".da-yu/ignore": "*.tmp\n*.bak\n"}
-	if m := Build(newInput(paths, imports, contents), Limits{}); !m.Complete || len(m.Incomplete) != 0 || len(m.Edges) != 2 || len(m.Modules[2].Edges) != 2 {
+	if m := Build(newInput(paths, imports, contents), Limits{}); !m.Complete || len(m.Incomplete) != 0 || len(m.Edges) != 2 || len(m.Modules[1].Edges) != 2 {
 		t.Fatalf("the full map: complete = %t %v\n%s", m.Complete, m.Incomplete, strings.Join(summary(m), "\n"))
 	}
 	for _, test := range []struct {

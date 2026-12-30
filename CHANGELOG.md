@@ -6,6 +6,7 @@ All notable changes to released versions of Da Yu will be documented in this fil
 
 ### Added
 
+- `yu codebase` and codebase reviews no longer count the `.da-yu` folder as a module.
 - `yu review --codebase` stores each run that finished with no inconclusive verdict, keyed by what
   its finder request carries, the routes, the checker's instructions and the runtime policy, and a
   later run with the same key sends nothing and costs nothing. A second review of an unchanged

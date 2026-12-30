@@ -7,7 +7,10 @@ import (
 
 // IgnorePath is the file whose patterns remove paths from the map. It is
 // read from the commit the map describes, at the repository root only.
-const IgnorePath = ".da-yu/ignore"
+const IgnorePath = configFolder + "/ignore"
+
+// configFolder holds Da Yu's own configuration of a repository.
+const configFolder = ".da-yu"
 
 // ignoreFile holds the rules of an ignore file and remembers which
 // directories they remove.

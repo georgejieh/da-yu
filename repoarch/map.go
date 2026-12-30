@@ -500,7 +500,8 @@ type member struct {
 }
 
 // modules finds the modules and packages, assigns each file, and adds the
-// edges, levels, cycles and owners.
+// edges, levels, cycles and owners. Da Yu's own configuration folder is no
+// module.
 func (b *builder) modules(kinds []string) {
 	regular := regularFiles(b.in.Files)
 	roots := map[string][]string{}
@@ -528,8 +529,12 @@ func (b *builder) modules(kinds []string) {
 	keys := map[string]bool{}
 	for i, f := range b.in.Files {
 		if kinds[i] == "" || kinds[i] == AreaGenerated {
-			fileRoots[i] = rootOf(f.Path)
-			keys[fileRoots[i]] = true
+			root := rootOf(f.Path)
+			if top, _, _ := strings.Cut(root, "/"); top == configFolder {
+				continue
+			}
+			fileRoots[i] = root
+			keys[root] = true
 		}
 	}
 	sorted := make([]string, 0, len(keys))
