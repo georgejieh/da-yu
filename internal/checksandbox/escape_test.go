@@ -40,7 +40,17 @@ func runTests(m *testing.M) int {
 }
 
 func testLimits() Limits {
-	return Limits{Time: 30 * time.Second, MemoryBytes: 1 << 30, Processes: 64, OutputBytes: 1 << 20, DiskBytes: 64 << 20}
+	return Limits{Time: 30 * time.Second, MemoryBytes: 1 << 30, Processes: 64, OutputBytes: 1 << 20, DiskBytes: DefaultLimits().DiskBytes}
+}
+
+// fillSpec is a probe that fills the disk, with a limit it soon passes.
+// Other probes keep the default one: where the limit is measured from the
+// volume's free space, other programs' writes count too.
+func fillSpec(t *testing.T, args ...string) Spec {
+	t.Helper()
+	spec := probeSpec(t, args...)
+	spec.Limits.DiskBytes = 64 << 20
+	return spec
 }
 
 // probeSpec runs this test binary in probe mode inside the sandbox.
@@ -211,7 +221,7 @@ func TestEscapeForkBombIsBounded(t *testing.T) {
 	alive, ok := strings.CutPrefix(strings.TrimSpace(string(result.Stdout)), "alive ")
 	count, err := strconv.Atoi(alive)
 	if !ok || err != nil {
-		t.Fatalf("stdout %q stderr %q", result.Stdout, result.Stderr)
+		t.Fatalf("result %+v stdout %q stderr %q", result, result.Stdout, result.Stderr)
 	}
 	if count == 0 {
 		t.Fatalf("no process stayed alive, so the limit was not exercised; stderr %q", result.Stderr)
@@ -223,7 +233,7 @@ func TestEscapeForkBombIsBounded(t *testing.T) {
 }
 
 func TestEscapeDiskFillIsBounded(t *testing.T) {
-	spec := probeSpec(t, "fill")
+	spec := fillSpec(t, "fill")
 	result := runProbe(t, spec)
 	if !result.DiskExceeded {
 		t.Fatalf("disk limit not reported; result %+v stdout %q", result, result.Stdout)
@@ -242,7 +252,7 @@ func TestEscapeDiskFillIsBounded(t *testing.T) {
 // TestEscapeDiskFillOfADeletedFileIsBounded writes to a file deleted while
 // open, which no folder walk can see.
 func TestEscapeDiskFillOfADeletedFileIsBounded(t *testing.T) {
-	spec := probeSpec(t, "fill-deleted")
+	spec := fillSpec(t, "fill-deleted")
 	result := runProbe(t, spec)
 	if result.TimedOut || result.Duration > spec.Limits.Time/3 {
 		t.Fatalf("the writes ran for %v under a %v time limit", result.Duration, spec.Limits.Time)
