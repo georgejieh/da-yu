@@ -46,11 +46,21 @@ func run(ctx context.Context, spec Spec, readOnly []fileID) (result Result, err 
 		return Result{}, unavailable("an AppContainer could not be created (%v)", err)
 	}
 	defer container.close()
-	for index, path := range spec.ReadOnly {
-		if err := ensureReadable(path, readOnly[index], container.capability, container.logon); err != nil {
-			return Result{}, unavailable("the sandbox could not be given read access to %s (%v)", path, err)
+	release, err := useGrants(ctx, func() error {
+		for index, path := range spec.ReadOnly {
+			if err := ensureReadable(path, readOnly[index], container.capability, container.logon); err != nil {
+				return unavailable("the sandbox could not be given read access to %s (%v)", path, err)
+			}
 		}
+		return nil
+	})
+	if IsUnavailable(err) {
+		return Result{}, err
 	}
+	if err != nil {
+		return Result{}, unavailable("access to the toolchain folders could not be locked (%v)", err)
+	}
+	defer release()
 	scratch, err := os.MkdirTemp("", scratchFolderPrefix)
 	if err != nil {
 		return Result{}, unavailable("the scratch folder could not be created")

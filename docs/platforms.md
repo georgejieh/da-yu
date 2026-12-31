@@ -66,8 +66,9 @@ that have no Windows counterpart yet.
 ## Paths
 
 The defaults use the XDG layout (`~/.config`, `~/.local/state`,
-`~/.local/share`), on Windows too, because it has no separate locations yet.
-See [environment variables and files](environment-and-files.md#paths).
+`~/.local/share`), on Windows too, except for the few files that
+[environment variables and files](environment-and-files.md#paths) lists under
+`%LOCALAPPDATA%`.
 
 ## Protected files on Windows
 

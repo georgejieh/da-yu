@@ -514,6 +514,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
   the protected files and folders of `yu` and `wenming`, such as saved keys and the state folder.
   Before, the check compared the opened object with whatever was at the path by then, so a
   replacement passed.
+- On Windows, `yu checks off` no longer takes back the sandbox's access to toolchain folders while a
+  check is using them, which could make that check fail as a regression. It waits up to a minute for
+  running checks, and running it again retries.
 
 ### Security
 

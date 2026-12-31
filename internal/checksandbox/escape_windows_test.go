@@ -160,11 +160,11 @@ func profileProbeSpec(t *testing.T, mode string) Spec {
 }
 
 func TestEscapeDiskFillThroughTheProfileFolderIsBounded(t *testing.T) {
-	requireDiskBounded(t, profileProbeSpec(t, "fill-profile"))
+	requireDiskBounded(t, fillSpec(t, "fill-profile", os.Getenv("LOCALAPPDATA")))
 }
 
 func TestEscapeDiskFillThroughAnAlternateStreamIsBounded(t *testing.T) {
-	requireDiskBounded(t, probeSpec(t, "fill-stream"))
+	requireDiskBounded(t, fillSpec(t, "fill-stream"))
 }
 
 func requireDiskBounded(t *testing.T, spec Spec) {

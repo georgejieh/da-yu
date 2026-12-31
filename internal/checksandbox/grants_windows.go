@@ -98,6 +98,13 @@ func removeToolchainGrants() error {
 	if err != nil {
 		return err
 	}
+	if _, err := os.Stat(record); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return withoutRuns(removalWait, func() error { return removeRecordedGrants(record) })
+}
+
+func removeRecordedGrants(record string) error {
 	paths := recordedGrants(record)
 	if len(paths) == 0 {
 		return ignoreMissing(os.Remove(record))
