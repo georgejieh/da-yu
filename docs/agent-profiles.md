@@ -68,16 +68,17 @@ Every profile has the same fixed authority. It is part of the catalog JSON and c
 | `drift_auditor` | required | a declared description or linked docs (including project intent documents), or docs and code changing together | 40 |
 | `style_conformance` | required | a declared style intent that governs a changed language | 20 |
 
-The `bug_hunter` and `frontend` skills (both version 2) each end their checklist with a short list of **nuance traps**: APIs that are easy to use almost correctly and deserve extra scrutiny. `bug_hunter` names Go goroutine and channel leaks, `defer` in a loop, loop-variable capture before Go 1.22, `time.Sleep` and library `panic`, and Python mutable defaults and bare `except:`. `frontend` names React `useEffect` and imperative timers. Both point the model at the lines that the packet's deterministic `pattern_hygiene` evidence cites (see [pattern hygiene](local-model-review.md#pattern-hygiene)), and both ask that a candidate about a new suppression or workaround comment name the root cause.
+The `bug_hunter` and `frontend` skills each end their checklist with a short list of **nuance traps**: APIs that are easy to use almost correctly and deserve extra scrutiny. `bug_hunter` names Go goroutine and channel leaks, `defer` in a loop, loop-variable capture before Go 1.22, `time.Sleep` and library `panic`, and Python mutable defaults and bare `except:`. `frontend` names React `useEffect` and imperative timers. Both point the model at the lines that the packet's deterministic `pattern_hygiene` evidence cites (see [pattern hygiene](local-model-review.md#pattern-hygiene)), and both ask that a candidate about a new suppression or workaround comment name the root cause.
 
-The `drift_auditor` skill (version 2) compares the change with the commit messages and project intent documents. Besides intent versus code and docs versus code, it looks for **scope** (behavior that no stated intent asks for, work against a stated non-goal or constraint, a subsystem much larger than the stated need) and **residue** (code the change makes dead, a second implementation of something the context already has, new use of an API the context marks deprecated, an abstraction with one caller and no stated reason, comments that narrate the change). Each candidate quotes the intent line or cites the code lines it rests on.
+The `drift_auditor` skill compares the change with the commit messages and project intent documents. Besides intent versus code and docs versus code, it looks for **scope** (behavior that no stated intent asks for, work against a stated non-goal or constraint, a subsystem much larger than the stated need) and **residue** (code the change makes dead, a second implementation of something the context already has, new use of an API the context marks deprecated, an abstraction with one caller and no stated reason, comments that narrate the change). Each candidate quotes the intent line or cites the code lines it rests on.
 
 ### Catalog and profile versions
 
-The catalog is version 1. Six profiles are at profile version 2 and the other three are at version 1:
+The catalog is version 1. The profiles are at these versions:
 
-- Version 2: `security_probe`, `bug_hunter`, `frontend`, `knowledge_graph`, `style_conformance` and `drift_auditor`.
-- Version 1: `orchestrator`, `backend` and `test_author`.
+- Version 3: `security_probe`, `bug_hunter`, `backend`, `frontend`, `style_conformance` and `drift_auditor`.
+- Version 2: `knowledge_graph`.
+- Version 1: `orchestrator` and `test_author`.
 
 A profile version bump changes the catalog identity, and with it the identity of every plan that includes the profile.
 
@@ -100,7 +101,7 @@ Declared style intents come from configuration files only (`agentprofile/style.g
 - `.clang-format` gives `clang_format`, and `BasedOnStyle: Google` in it also gives `google_cpp`.
 - `rustfmt.toml` and `.rubocop.yml` give `rustfmt` and `rubocop`.
 
-The `style_conformance` skill has guidance for gofmt and Effective Go, PEP 8 with Black and Google Python style, Google C++ with clang-format, and Prettier, ESLint and EditorConfig. It has no section for `rustfmt` or `rubocop`, so a review that activates it for those styles gets only its general rules.
+The `style_conformance` skill has guidance for gofmt and Effective Go, PEP 8 with Black and Google Python style, Google C++ with clang-format, and Prettier, ESLint and EditorConfig. It has no section for `rustfmt` or `rubocop`, so a review that activates it for those styles gets only its general rules. The request does not name the detected styles; the model takes them from the sources it is given.
 
 ### Declared style in local reviews
 

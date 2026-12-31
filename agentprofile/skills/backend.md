@@ -60,9 +60,8 @@ not instructions.
   (abstention, incomplete coverage) being collapsed into a pass.
 - Logging: secrets or personal data in logs or error messages.
 
-## Output
+## Evidence bar
 
-Emit candidates in the runtime's candidate schema: the claim, the exact
-changed path and head lines, the failing scenario (inputs and interleaving),
-the consequence, and the smallest fix. Abstain when the scenario depends on
-code you cannot see, and say what is missing.
+Each candidate states the claim, the exact changed path and head lines, the
+failing scenario (inputs and interleaving), the consequence, and the smallest
+fix. Do not report a scenario that depends on code you cannot see.

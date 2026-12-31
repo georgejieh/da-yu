@@ -214,7 +214,7 @@ func packagedProfileSpecs() ([]ProfileSpec, error) {
 			RequiredFeatures: structuredOutput, Tiers: compactTiers,
 		},
 		{
-			ID: ProfileSecurityProbe, Version: 2, Priority: 90, ModelCall: ModelCallRequired,
+			ID: ProfileSecurityProbe, Version: 3, Priority: 90, ModelCall: ModelCallRequired,
 			Purpose: "Static, read-only security probe: attack-surface reconnaissance, vulnerability hypotheses, and evidence from changed code. Never executes or dynamically validates.",
 			Activation: Activation{
 				PathGlobs: []string{"**/*.key", "**/*.pem", "**/.env", "**/.env.*"},
@@ -224,7 +224,7 @@ func packagedProfileSpecs() ([]ProfileSpec, error) {
 			RequiredFeatures: structuredOutput, Tiers: reviewTiers,
 		},
 		{
-			ID: ProfileFrontend, Version: 2, Priority: 70, ModelCall: ModelCallRequired,
+			ID: ProfileFrontend, Version: 3, Priority: 70, ModelCall: ModelCallRequired,
 			Purpose: "Front-end review: interface design, accessibility, motion and reduced motion, web layout, and JavaScript, TypeScript, and React correctness.",
 			Activation: Activation{Languages: []Language{
 				LanguageCSS, LanguageHTML, LanguageJavaScript, LanguageSvelte, LanguageTypeScript, LanguageVue,
@@ -232,7 +232,7 @@ func packagedProfileSpecs() ([]ProfileSpec, error) {
 			RequiredFeatures: structuredOutput, Tiers: reviewTiers,
 		},
 		{
-			ID: ProfileBackend, Version: 2, Priority: 70, ModelCall: ModelCallRequired,
+			ID: ProfileBackend, Version: 3, Priority: 70, ModelCall: ModelCallRequired,
 			Purpose: "Back-end review: API contracts, persistence, concurrency, resource lifetime, and error handling.",
 			Activation: Activation{
 				Languages: []Language{LanguageC, LanguageCPP, LanguageCSharp, LanguageGo, LanguageJava, LanguageKotlin,
@@ -248,19 +248,19 @@ func packagedProfileSpecs() ([]ProfileSpec, error) {
 			RequiredFeatures: structuredOutput, Tiers: reviewTiers,
 		},
 		{
-			ID: ProfileStyleConformance, Version: 2, Priority: 20, ModelCall: ModelCallRequired,
+			ID: ProfileStyleConformance, Version: 3, Priority: 20, ModelCall: ModelCallRequired,
 			Purpose:          "Checks changed code against the repository's declared style intent, detected from config files. Its guidance covers gofmt and Effective Go, PEP 8 with Black and Google Python style, Google C++ with clang-format, and Prettier, ESLint and EditorConfig; other declared styles, such as rustfmt and RuboCop, get no style-specific guidance.",
 			Activation:       Activation{Conditions: []Condition{ConditionDeclaredStyleMatches}},
 			RequiredFeatures: structuredOutput, Tiers: compactTiers,
 		},
 		{
-			ID: ProfileBugHunter, Version: 2, Priority: 80, ModelCall: ModelCallRequired,
+			ID: ProfileBugHunter, Version: 3, Priority: 80, ModelCall: ModelCallRequired,
 			Purpose:          "Hunts logic and edge-case defects in changed code: boundaries, nil and empty values, error paths, state, and arithmetic.",
 			Activation:       Activation{FileClasses: []FileClass{FileClassSource}},
 			RequiredFeatures: structuredOutput, Tiers: reviewTiers,
 		},
 		{
-			ID: ProfileDriftAuditor, Version: 2, Priority: 40, ModelCall: ModelCallRequired,
+			ID: ProfileDriftAuditor, Version: 3, Priority: 40, ModelCall: ModelCallRequired,
 			Purpose:          "Diffs declared intent (description, linked docs and project intent documents) against code, and docs against code, reporting drift, work outside the declared scope, and code the change leaves behind.",
 			Activation:       Activation{Conditions: []Condition{ConditionDocsAndCodeChanged, ConditionIntentDeclared}},
 			RequiredFeatures: structuredOutput, Tiers: compactTiers,

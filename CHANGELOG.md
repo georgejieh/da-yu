@@ -58,6 +58,10 @@ All notable changes to released versions of Da Yu will be documented in this fil
   whether that evidence shows a path to impact; without one, the level is at most medium. The
   finder's level is kept as the proposed level. Verification contexts move to version 17 and ask for
   `model-verification-batch-v3`; v1 and v2 answers are still read. See [severity](docs/severity.md).
+- The specialist profiles no longer ask for a confidence or an explanation of an empty result,
+  which the answer format has no field for, and no longer define severities beside the shared
+  rubric. The style profile says that the request does not name the detected styles, and leaves
+  formatting to the repository's checks. Six profiles move to version 3.
 - The host lowers a finding's level where the file's name shows it is not hand-written production
   code: at most medium in a Go `_test.go` file, a JavaScript or TypeScript `.test.` or `.spec.`
   file or `conftest.py`; at most low in a documentation file under the top-level `docs`
