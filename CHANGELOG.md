@@ -446,6 +446,9 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.
 - An investigation review no longer fails when the system clock is adjusted while it runs.
+- The web console shows the omitted sources and the static-debug check of a review whose findings
+  carry the review's own severities. It left both out, even when the check had failed. It also no
+  longer says that the counts of a run could not be verified when a model's context was too small.
 - Setting the clock forward, or waking from sleep, no longer cancels reviews in progress.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
   made in the same second as the last `git add` or commit.

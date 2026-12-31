@@ -7,6 +7,7 @@ import {
   parseDiagnosticEnvelope,
   parseDeliveryRefusalEnvelope,
   parseRunEnvelope,
+  parseRunProgressEnvelope,
   parseRuntimeStatusEnvelope,
 } from "./api";
 import {
@@ -309,6 +310,39 @@ describe("API client", () => {
     const parsed = parseRunEnvelope(envelope(refused)).tasks[0];
     expect(parsed?.failure_reason).toBe("route_context_insufficient");
     expect(parsed?.context_shortfall).toEqual(shortfall);
+    const progress = (tasks: unknown[]) => ({
+      contract: "da-yu/run-progress-response",
+      schema_version: 1,
+      request_id: "request",
+      run: { ...refused, tasks },
+      progress: {
+        change: { state: "not_run" },
+        deterministic: { state: "not_run" },
+        context: { state: "not_run" },
+        verification: { state: "not_run" },
+      },
+    });
+    const receipt = parseRunEnvelope(envelope(refused));
+    const scope = { tenant: "tenant-a", repository: "repo-a", run: "run-a" };
+    expect(
+      parseRunProgressEnvelope(progress([refusedContext]), scope, receipt).run,
+    ).toEqual(receipt);
+    expect(() =>
+      parseRunProgressEnvelope(
+        progress([
+          {
+            ...refusedContext,
+            context_shortfall: {
+              ...shortfall,
+              required_tokens: 14283,
+              max_output_tokens: 4097,
+            },
+          },
+        ]),
+        scope,
+        receipt,
+      ),
+    ).toThrow(ApiError);
     const { context_shortfall: _counts, ...uncounted } = refusedContext;
     const noRoute = { ...uncounted, failure_reason: "no_eligible_route" };
     expect(

@@ -963,6 +963,85 @@ describe("console", () => {
     expect(screen.queryByText("high")).not.toBeInTheDocument();
   });
 
+  it("shows the omitted sources and the failed check of a version 9 set", async () => {
+    vi.mocked(fetchRun).mockResolvedValue(receipt);
+    vi.mocked(fetchDiagnostics).mockResolvedValue({
+      contract: "da-yu/review-diagnostic-set",
+      schema_version: 9,
+      identity: "b".repeat(64),
+      tenant_id: "tenant-a",
+      repository_id: "repo-a",
+      review_run_id: "run-a",
+      snapshot_identity: "1".repeat(64),
+      head_revision: "2".repeat(40),
+      verified_set_identity: "3".repeat(64),
+      coverage: {
+        candidate_count: 1,
+        verified_count: 1,
+        rejected_count: 0,
+        inconclusive_count: 0,
+      },
+      source_coverage: {
+        verification_context_identity: "4".repeat(64),
+        analyzed_count: 3,
+        selected_count: 1,
+        omitted_count: 2,
+        omissions: [{ reason: "resource_limit", count: 2 }],
+      },
+      checks: [
+        {
+          identity: "5".repeat(64),
+          source_check_identity: "6".repeat(64),
+          analysis_result_identity: "7".repeat(64),
+          change_identity: "8".repeat(64),
+          key: "static_debug_output",
+          rule_version: 1,
+          state: "failed",
+          applicable_files: 1,
+          applicable_ranges: 2,
+          checked_files: 1,
+          checked_ranges: 2,
+          matches: 1,
+        },
+      ],
+      findings: [
+        {
+          identity: "d".repeat(64),
+          source_identity: "e".repeat(64),
+          fingerprint: "f".repeat(64),
+          title: "Unchecked divisor",
+          message: "Div no longer checks b before dividing.",
+          severity: "error",
+          review_severity: "critical",
+          path: "calc.go",
+          start_line: 4,
+          end_line: 6,
+          evidence_ids: ["evidence-4"],
+        },
+      ],
+    });
+    render(<App />);
+    for (const [name, value] of [
+      ["Tenant", "tenant-a"],
+      ["Repository", "repo-a"],
+      ["Run", "run-a"],
+      ["Access token", "x".repeat(32)],
+    ] as const)
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect to run" }));
+    await screen.findByRole("heading", { name: "Execution in progress" });
+    fireEvent.click(screen.getByRole("button", { name: /Review 1/i }));
+    expect(
+      await screen.findByText("2 omitted from model context"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Omission reasons: 2 resource limit."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Failed check: Static debug output failed."),
+    ).toBeInTheDocument();
+  });
+
   it("shows the level a host bound lowered a finding to, and why", async () => {
     vi.mocked(fetchRun).mockResolvedValue(receipt);
     vi.mocked(fetchDiagnostics).mockResolvedValue({

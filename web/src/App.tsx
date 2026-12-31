@@ -433,18 +433,8 @@ function diagnosticsRequireReview(set: DiagnosticSet): boolean {
   if (set.schema_version === 1) return false;
   if (set.coverage.rejected_count > 0 || set.coverage.inconclusive_count > 0)
     return true;
-  if (
-    (set.schema_version === 3 ||
-      set.schema_version === 4 ||
-      set.schema_version === 5 ||
-      set.schema_version === 8) &&
-    set.source_coverage.omitted_count > 0
-  )
-    return true;
-  return (
-    (set.schema_version === 5 || set.schema_version === 8) &&
-    set.checks[0].state !== "passed"
-  );
+  if ((set.source_coverage?.omitted_count ?? 0) > 0) return true;
+  return "checks" in set && set.checks[0].state !== "passed";
 }
 
 function primaryRunHeading(
@@ -606,23 +596,14 @@ function CoverageLedger({
   }
   if (set.schema_version === 1) return null;
   const coverage = set.coverage;
-  const sourceCoverage =
-    set.schema_version === 3 ||
-    set.schema_version === 4 ||
-    set.schema_version === 5 ||
-    set.schema_version === 8
-      ? set.source_coverage
-      : null;
+  const sourceCoverage = set.source_coverage;
   const omissionText =
-    set.schema_version === 4 ||
-    set.schema_version === 5 ||
-    set.schema_version === 8
-      ? set.source_coverage.omissions
+    sourceCoverage && "omissions" in sourceCoverage
+      ? sourceCoverage.omissions
           .map(({ reason, count }) => `${count} ${reason.replaceAll("_", " ")}`)
           .join(", ")
       : "";
-  const check =
-    set.schema_version === 5 || set.schema_version === 8 ? set.checks[0] : null;
+  const check = "checks" in set ? set.checks[0] : null;
   const incomplete =
     coverage.inconclusive_count > 0 || (sourceCoverage?.omitted_count ?? 0) > 0;
   return (
@@ -793,20 +774,12 @@ function Findings({
   }
   if (set.findings.length === 0) {
     const hasCandidateCoverage = (set.coverage?.candidate_count ?? 0) > 0;
-    const gateRequiresReview =
-      (set.schema_version === 5 || set.schema_version === 8) &&
-      (set.checks[0].state === "failed" ||
-        set.checks[0].state === "incomplete");
-    const gateNotCleared =
-      (set.schema_version === 5 || set.schema_version === 8) &&
-      set.checks[0].state !== "passed";
+    const gate = "checks" in set ? set.checks[0].state : "passed";
+    const gateRequiresReview = gate === "failed" || gate === "incomplete";
+    const gateNotCleared = gate !== "passed";
     const incomplete =
       (set.coverage?.inconclusive_count ?? 0) > 0 ||
-      ((set.schema_version === 3 ||
-        set.schema_version === 4 ||
-        set.schema_version === 5 ||
-        set.schema_version === 8) &&
-        set.source_coverage.omitted_count > 0) ||
+      (set.source_coverage?.omitted_count ?? 0) > 0 ||
       gateRequiresReview;
     return (
       <section
