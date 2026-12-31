@@ -2064,13 +2064,13 @@ describe("the discussion of a finding", () => {
 
   it("sends a question and shows the kept answer as plain text", async () => {
     let end: (turn: Turn) => void = () => undefined;
+    const ended = new Promise<Turn>((resolve) => {
+      end = resolve;
+    });
     const fetchMock = mockServer({
       ...defaults(),
       "POST /api/discussions": () => ({ status: 201, body: sent() }),
-      [`GET ${turnPath}`]: () =>
-        new Promise<Turn>((resolve) => {
-          end = resolve;
-        }),
+      [`GET ${turnPath}`]: () => ended,
     });
     const { container } = render(<App hasToken />);
     const chat = await openDiscussion();
