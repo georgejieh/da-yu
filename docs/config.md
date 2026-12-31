@@ -175,6 +175,9 @@ The review records an excluded changed file as left out, with the reason
   and a count, `file: 2 changed files not reviewed: excluded by .da-yu/config.yaml`.
 - In the JSON result, as `excluded_by` on the file in `walkthrough.files` and
   the count `walkthrough.files_excluded`.
+
+A setup whose review runs as an investigation does not apply `paths.exclude`;
+the review says so on standard error before it starts.
 - In the [terminal app](terminal-app.md) and the [web UI](web-ui.md), under
   "Not reviewed: excluded by .da-yu/config.yaml".
 

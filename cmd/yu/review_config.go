@@ -92,6 +92,11 @@ func reviewPathInstructionsOf(ctx context.Context) []review.PathInstruction {
 	return config.instructions
 }
 
+// investigation reports whether the setup's review runs as an investigation.
+func (r repositorySetup) investigation() bool {
+	return slices.Contains(r.template, "--investigation-policy")
+}
+
 // configOverBound is the refusal of a config file over repoconfig.MaxBytes.
 func configOverBound() error {
 	return &repoconfig.Error{Reason: fmt.Sprintf("the file is over %d bytes", repoconfig.MaxBytes)}
@@ -244,8 +249,10 @@ func reviewConfigDigest(data []byte, found, ignored bool) string {
 // or skips it for --ignore-config, and says what it found. A file that is not
 // valid stops the review with exit 2; a file Git cannot read stops it with
 // exit 1. A change that edits the file is reviewed with the policy tree's
-// version, so it never sets the checks that judge it.
-func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ignore bool) (reviewConfigUse, int) {
+// version, so it never sets the checks that judge it. A review that runs as
+// an investigation (investigation) does not apply paths.exclude, so it does
+// not say which files it leaves out.
+func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ignore, investigation bool) (reviewConfigUse, int) {
 	use := reviewConfigUse{strictness: diagnostics.StrictnessStandard}
 	edits := changeEditsConfig(ctx, w.checkout, base, head)
 	if ignore {
@@ -286,6 +293,8 @@ func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ign
 	}
 	if len(config.Paths.Exclude) > 0 {
 		use.exclude = config.Paths.Exclude
+	}
+	if len(use.exclude) > 0 && !investigation {
 		changed, _ := changedFiles(ctx, w.checkout, base, head)
 		left, kept := excludedChanges(use.exclude, changed)
 		if len(left) > 0 {
@@ -309,14 +318,16 @@ func loadReviewConfig(ctx context.Context, w *initWizard, base, head string, ign
 
 // discussionReviewConfig is what a discussion turn takes from the config file
 // of the policy tree of base..head, so that it rebuilds the context of the
-// review it discusses: the paths.exclude globs and the instructions. A saved
-// review does not record whether it ran with --ignore-config, so the file is
-// read as a review reads it. A file that is not valid stops a review that
-// reads it, so the review ran with the defaults and the turn does too. A
-// turn never asks about custom checks. A review that ignored a valid file has a context the turn
-// cannot rebuild when the file leaves out a cited file; the turn is then
-// refused, never sent with a file the config leaves out.
-func discussionReviewConfig(ctx context.Context, checkout, base, head string) (reviewConfigUse, error) {
+// review it discusses: the paths.exclude globs and the instructions. A review
+// that ran with --ignore-config (ignored) used the defaults and so does the
+// turn. An older saved review does not record that, so for it the file is read
+// as a review reads it. A file that is not valid stops a review that reads it,
+// so the review ran with the defaults and the turn does too. A turn never asks
+// about custom checks.
+func discussionReviewConfig(ctx context.Context, checkout, base, head string, ignored bool) (reviewConfigUse, error) {
+	if ignored {
+		return reviewConfigUse{}, nil
+	}
 	commit, _ := reviewPolicyTree(ctx, checkout, base, head)
 	data, found, err := readCommitConfig(ctx, checkout, commit)
 	config := repoconfig.Default()

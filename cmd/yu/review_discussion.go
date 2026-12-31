@@ -286,7 +286,7 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	}
 	defer change.remove()
 	ctx = change.context(ctx)
-	config, err := discussionReviewConfig(ctx, checkout, record.Review.Base, record.Review.Head)
+	config, err := discussionReviewConfig(ctx, checkout, record.Review.Base, record.Review.Head, record.Review.ConfigIgnored)
 	if err != nil {
 		return refuse(1, fmt.Sprintf("%s cannot be read (%v). Nothing was sent.", localreview.ReviewConfigPath, err))
 	}

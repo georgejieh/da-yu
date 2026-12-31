@@ -56,15 +56,25 @@ func LoadProtectedFeedbackReview(ctx context.Context, path, tenant, repositoryID
 		}
 	}
 	// A version 6 result may also carry the review's recorded judgement (rank,
-	// pre_existing and declaration_anchors), its walkthrough, its check
-	// regressions, its model-written checks, its dependency advisories and
-	// its finding severity records. The feedback review does not use them;
-	// they appear only beside token_usage.
-	for _, key := range []string{"rank", "pre_existing", "declaration_anchors", "walkthrough", "check_regressions", "model_written_checks", "dependency_advisories", "finding_severity"} {
+	// pre_existing, unproven_origin and declaration_anchors), its
+	// walkthrough, its check regressions, its model-written checks, its
+	// dependency advisories, its finding severity records, its custom checks,
+	// the findings you ignored and the findings it carried from an earlier
+	// review. The feedback review does not use them; they appear only beside
+	// token_usage.
+	for _, key := range []string{"rank", "pre_existing", "unproven_origin", "declaration_anchors", "walkthrough", "check_regressions", "model_written_checks", "dependency_advisories", "finding_severity", "custom_checks", "ignored_findings", "incremental"} {
 		if _, ok := fields[key]; ok {
 			if !counted {
 				return fail()
 			}
+			keys = append(keys, key)
+		}
+	}
+	// review_config says how a review of any version used the repository's
+	// config file, and the counts say how much advisory context it left out
+	// or flagged. The feedback review does not use them.
+	for _, key := range []string{"review_config", "instruction_context_omitted", "repository_context_anchor_candidates_omitted", "excluded_path_candidates_omitted", "agent_configuration_sources", "instruction_like_sources"} {
+		if _, ok := fields[key]; ok {
 			keys = append(keys, key)
 		}
 	}

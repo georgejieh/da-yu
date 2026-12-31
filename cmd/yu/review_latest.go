@@ -527,6 +527,20 @@ func latestReviewPrinter(ctx context.Context, w io.Writer, checkout string) *ini
 	return printer
 }
 
+// sayInvestigationConfig says which parts of the config file a review that
+// runs as an investigation does not use.
+func (w *initWizard) sayInvestigationConfig(config reviewConfigUse) {
+	if len(config.instructions) > 0 {
+		w.say("  %s %s sets instructions, which this setup's review does not send: it runs as an investigation.", w.wait, localreview.ReviewConfigPath)
+	}
+	if len(config.exclude) > 0 {
+		w.say("  %s %s sets paths.exclude, which this setup's review does not apply: it runs as an investigation.", w.wait, localreview.ReviewConfigPath)
+	}
+	if len(config.checks) > 0 {
+		w.say("  %s %s lists checks, which this setup's review cannot answer: it runs as an investigation. They are reported as not evaluated, and an error check keeps the review from passing.", w.wait, localreview.ReviewConfigPath)
+	}
+}
+
 // latestSelection is the change latestChange picked: the two commits, the
 // base's label for printSelection, and the kind of review. reason says why
 // the kind was chosen when no flag chose it. built is the commit built for a
@@ -873,7 +887,7 @@ func runLatestChange(ctx context.Context, w *initWizard, repo repositorySetup, o
 	if hint {
 		w.say("  You also have uncommitted changes; add --uncommitted to review them.")
 	}
-	config, configCode := loadReviewConfig(ctx, w, source.base, source.head, options.ignoreConfig)
+	config, configCode := loadReviewConfig(ctx, w, source.base, source.head, options.ignoreConfig, repo.investigation())
 	if configCode != 0 {
 		code = configCode
 		return
@@ -914,11 +928,8 @@ func runLatestChange(ctx context.Context, w *initWizard, repo repositorySetup, o
 		return
 	}
 	parsed, repository, _, _, err := parseLocalModelReview(command[3:])
-	if err == nil && parsed.investigation != "" && len(config.instructions) > 0 {
-		w.say("  %s %s sets instructions, which this setup's review does not send: it runs as an investigation.", w.wait, localreview.ReviewConfigPath)
-	}
-	if err == nil && parsed.investigation != "" && len(config.checks) > 0 {
-		w.say("  %s %s lists checks, which this setup's review cannot answer: it runs as an investigation. They are reported as not evaluated, and an error check keeps the review from passing.", w.wait, localreview.ReviewConfigPath)
+	if err == nil && parsed.investigation != "" {
+		w.sayInvestigationConfig(config)
 	}
 	if err != nil {
 		var unknown errUnknownModelReviewProfile
@@ -1012,6 +1023,7 @@ func runLatestChange(ctx context.Context, w *initWizard, repo repositorySetup, o
 			kept.Note, kept.Branch, kept.Kind = options.note, run.branch, run.kind
 			kept.LinkedIssues = recordedLinkedIssues(run.linkedIssues)
 			kept.Strictness = keptStrictness(config.strictness)
+			kept.ConfigIgnored = options.ignoreConfig
 			id, err := recordReviewHistory(ctx, repo.directory, kept)
 			if err != nil {
 				w.say("  %s The review could not be kept in this repository's review history (%v).", w.wait, err)
