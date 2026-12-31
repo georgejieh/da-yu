@@ -31,18 +31,21 @@ const FailureDetailCheckerProposedFinding = "checker_proposed_finding"
 // checker's model text. Detail names a known cause of a refusal or failure,
 // such as FailureDetailRouteContextInsufficient. Tokens, set on an answered
 // turn, sums the usage and estimates of every dispatch its run sent, as its
-// cost does.
+// cost does. Message, set on an answered turn, is the person's message as
+// the request sent it, with a secret the scan detected masked.
 type DiscussionResult struct {
 	Status    string
 	Detail    string
 	Outcome   review.VerificationOutcome
 	Rationale string
 	Answer    string
+	Message   string
 	Tokens    TokenCount
 }
 
 // Discuss runs the prepared turn of a session NewDiscussionSession made and
-// reads the checker's answer from the run's own records.
+// reads the checker's answer and the message it was sent from the run's own
+// records.
 func (s *Session) Discuss(ctx context.Context, prepared runtimecatalog.PreparedReviewRun) (DiscussionResult, error) {
 	if s == nil || !s.discussing {
 		return DiscussionResult{Status: DiscussionFailed}, ErrInvalidSession
@@ -55,7 +58,37 @@ func (s *Session) Discuss(ctx context.Context, prepared runtimecatalog.PreparedR
 	if err != nil {
 		return DiscussionResult{Status: DiscussionFailed}, ErrInvalidResult
 	}
-	return DiscussionResult{Status: DiscussionAnswered, Outcome: answer.Outcome, Rationale: answer.Rationale, Answer: answer.Answer, Tokens: s.routeFailures.observedTokens()}, nil
+	message, err := s.sentDiscussionMessage(prepared, value)
+	if err != nil {
+		return DiscussionResult{Status: DiscussionFailed}, err
+	}
+	return DiscussionResult{Status: DiscussionAnswered, Outcome: answer.Outcome, Rationale: answer.Rationale, Answer: answer.Answer, Message: message, Tokens: s.routeFailures.observedTokens()}, nil
+}
+
+// sentDiscussionMessage reads the message of the discussion request from the
+// one sanitized request that result, the verification task's output, cites.
+func (s *Session) sentDiscussionMessage(prepared runtimecatalog.PreparedReviewRun, result artifact.Artifact) (string, error) {
+	cleanup, stop := context.WithTimeout(context.Background(), localReadbackTimeout(s.options.Timeout))
+	defer stop()
+	scope := prepared.Plan().Scope()
+	at := s.artifactTime(scope)
+	message := ""
+	for _, identity := range result.Provenance() {
+		value, err := s.store.Get(cleanup, scope, identity, at)
+		if err != nil || value.Kind() != artifact.KindSanitizedModelRequest {
+			continue
+		}
+		if message != "" || value.Protection() != result.Protection() || value.Classification() != result.Classification() {
+			return "", ErrInvalidResult
+		}
+		if message, err = review.SentDiscussionMessage(value); err != nil {
+			return "", ErrInvalidResult
+		}
+	}
+	if message == "" {
+		return "", ErrInvalidResult
+	}
+	return message, nil
 }
 
 // RecheckResult is how a recheck run ended: Status and Detail as a

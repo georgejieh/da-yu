@@ -335,7 +335,8 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	default:
 		return refuse(1, "the checker request failed"+discussionDetail(turn.Detail)+".")
 	}
-	kept := reviewapp.DiscussionTurn{At: spendingNow().UTC().Truncate(time.Second), Message: message, Recheck: request.Recheck, Answer: appText(turn.Answer), Verdict: discussionVerdict(turn.Outcome), CostMicroUSD: observed.UpperBoundMicroUSD, CostKnown: observed.AllKnown, TokensKnown: turn.Tokens.Known}
+	// The turn keeps the message as it was sent, with a detected secret masked.
+	kept := reviewapp.DiscussionTurn{At: spendingNow().UTC().Truncate(time.Second), Message: turn.Message, Recheck: request.Recheck, Answer: appText(turn.Answer), Verdict: discussionVerdict(turn.Outcome), CostMicroUSD: observed.UpperBoundMicroUSD, CostKnown: observed.AllKnown, TokensKnown: turn.Tokens.Known}
 	if turn.Tokens.Known {
 		kept.InputTokens, kept.OutputTokens, kept.CachedInputTokens = *turn.Tokens.InputTokens, *turn.Tokens.OutputTokens, *turn.Tokens.CachedInputTokens
 	}

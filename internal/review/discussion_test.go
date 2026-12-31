@@ -8,8 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/georgejieh/da-yu/artifact"
+	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/internal/provider"
+	"github.com/georgejieh/da-yu/internal/secretscan"
 	reviewschema "github.com/georgejieh/da-yu/schemas/review"
 )
 
@@ -61,6 +65,86 @@ func discussionResponse(t *testing.T, document string) provider.Response {
 		t.Fatal(err)
 	}
 	return response
+}
+
+// maskedDiscussionRequest returns the sanitized request artifact of raw, with
+// literal masked in its discussion text.
+func maskedDiscussionRequest(t *testing.T, scope audit.ReviewScope, raw provider.Request, literal string) artifact.Artifact {
+	t.Helper()
+	document, err := parseSanitizableRequest(raw, scope.Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := make([]SanitizedField, len(document.fields))
+	for index, reference := range document.fields {
+		matches, redacted := []secretscan.Match{}, 0
+		if start := strings.Index(*reference.value, literal); reference.role == FieldRoleDiscussionText && start >= 0 {
+			match := secretscan.Match{SourceOrdinal: index, RuleID: "generic-api-key", StartByte: start, EndByteExclusive: start + len(literal)}
+			match.OccurrenceID = secretscan.OccurrenceID(match)
+			matches, redacted = append(matches, match), len(literal)
+		}
+		fields[index] = SanitizedField{Role: reference.role, Ordinal: index, ScannedByteCount: len(*reference.value), RedactedByteCount: redacted, Matches: matches}
+	}
+	payload, err := projectSanitizedRequestPayload(raw, scope.Identity(), fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sanitized, err := provider.NewRequest(provider.CapabilityReviewV1, "application/json", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := NewSanitizedModelRequest(scope.Identity(), raw, sanitized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := EncodeSanitizedModelRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestArtifact, err := artifact.New(scope, artifact.KindSanitizedModelRequest, "application/json", artifact.ClassificationConfidential, artifact.OriginHost, artifact.ProtectionProcessPrivate, []string{raw.Identity()}, encoded, time.UnixMilli(200), time.UnixMilli(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return requestArtifact
+}
+
+// SentDiscussionMessage reads the message of a sanitized discussion request
+// as it was sent, with the span the scan matched masked; a sanitized request
+// that is not a discussion request, or an artifact of another kind, is
+// refused.
+func TestSentDiscussionMessageIsTheMaskedMessage(t *testing.T) {
+	const literal = "literal-that-must-not-be-kept"
+	message := "The value " + literal + " is only read in tests."
+	scope, memoryScope, snapshot, source, retrieval := contextPacketFixture(t, "line ten\n")
+	limits, _ := NewContextLimits(1<<20, 5)
+	generation, err := NewContextPacket(scope, memoryScope, snapshot, ContextTaskCandidateGeneration, []ContextSource{source}, retrieval, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generationRequest, _ := generation.ProviderRequest()
+	candidates, err := RecordedCandidateBatch(generationRequest.Payload(), snapshot, generation.EvidenceItems(), discussionFinding())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := NewDiscussionRequestContext(generationRequest.Payload(), generation.Identity(), scope.Identity(), generation.MemoryScopeIdentity(), generation.MemoryIdentity(), snapshot, generation.EvidenceItems(), candidates, mustDiscussion(t, message, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := value.ProviderRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestArtifact := maskedDiscussionRequest(t, scope, raw, literal)
+	want := strings.Replace(message, literal, strings.Repeat("*", len(literal)), 1)
+	if sent, err := SentDiscussionMessage(requestArtifact); err != nil || sent != want {
+		t.Fatalf("sent = %q, %v", sent, err)
+	}
+	f := sanitizedFixture(t)
+	for name, other := range map[string]artifact.Artifact{"generation request": f.requestArtifact, "receipt": f.receiptArtifact, "raw request": f.rawArtifact} {
+		if sent, err := SentDiscussionMessage(other); err == nil || sent != "" {
+			t.Fatalf("%s: sent = %q, %v", name, sent, err)
+		}
+	}
 }
 
 func TestDiscussionMessageFollowsTheNoteRules(t *testing.T) {
