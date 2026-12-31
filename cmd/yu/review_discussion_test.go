@@ -224,6 +224,25 @@ func TestDiscussRefusesWithoutSending(t *testing.T) {
 	}
 }
 
+// A turn about a review whose head or base the checkout does not hold names
+// the commit and sends nothing.
+func TestDiscussNamesACommitTheCheckoutDoesNotHold(t *testing.T) {
+	checkout, dir, transport, record := reviewedChange(t)
+	gone := strings.Repeat("ab", 20)
+	for name, alter := range map[string]func(*reviewapp.Review){
+		"head": func(review *reviewapp.Review) { review.Head = gone },
+		"base": func(review *reviewapp.Review) { review.Base = gone },
+	} {
+		altered := record
+		alter(&altered.Review)
+		rewriteRecord(t, dir, altered)
+		want := "this checkout does not hold commit abababababab, which review " + record.ID + " covers. Nothing was sent."
+		if result := discussNow(t, checkout, altered); result.Code != 3 || result.Problem != want || len(transport.payloads) != 2 {
+			t.Errorf("%s: %+v, %d requests", name, result, len(transport.payloads))
+		}
+	}
+}
+
 // saveCodebaseRecord keeps a codebase review of head with one finding in
 // the history of dir, an hour after now, so it is the newest record.
 func saveCodebaseRecord(t *testing.T, dir, head string) reviewapp.Record {
@@ -242,27 +261,20 @@ func saveCodebaseRecord(t *testing.T, dir, head string) reviewapp.Record {
 	return reviewapp.Record{ID: id, Review: review}
 }
 
-// Without --review a turn is about the newest review whose findings can be
-// discussed, past a newer codebase review; --review naming the codebase
-// review is still refused, and with only codebase reviews nothing is sent.
-func TestDiscussPassesOverACodebaseReview(t *testing.T) {
+// Without --review a turn is about the newest review of any kind. A codebase
+// review whose record names no finders is refused and nothing is sent.
+func TestDiscussTakesTheNewestReviewOfAnyKind(t *testing.T) {
 	checkout, dir, transport, record := reviewedChange(t)
 	codebase := saveCodebaseRecord(t, dir, record.Review.Head)
 	if history := readReviewHistory(dir); len(history) != 2 || history[0].ID != codebase.ID {
 		t.Fatalf("history %+v", history)
 	}
-	code, _, stderr := runDiscussCommand(t, checkout, "--finding", "1", "Why does a zero matter?")
-	if code != 0 || !strings.Contains(stderr, "Finding 1 of review "+record.ID+": ") || len(transport.payloads) != 3 {
+	code, _, stderr := runDiscussCommand(t, checkout, "--finding", "1", "why?")
+	if code != 3 || !strings.Contains(stderr, "Finding 1 of review "+codebase.ID+": ") || !strings.Contains(stderr, "does not record which model found this finding") || !strings.Contains(stderr, "Nothing was sent. Run the review again") || !strings.Contains(stderr, "yu review --codebase") || len(transport.payloads) != 2 {
 		t.Fatalf("exit=%d, %d requests\n%s", code, len(transport.payloads), stderr)
 	}
-	if code, _, stderr := runDiscussCommand(t, checkout, "--review", codebase.ID, "--finding", "1", "why?"); code != 3 || !strings.Contains(stderr, "is a codebase review") || len(transport.payloads) != 3 {
-		t.Fatalf("--review of the codebase review: exit=%d\n%s", code, stderr)
-	}
-	if err := os.Remove(filepath.Join(dir, "reviews", record.ID+".json")); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, stderr := runDiscussCommand(t, checkout, "--finding", "1", "why?"); code != 3 || !strings.Contains(stderr, "has only codebase reviews saved") || len(transport.payloads) != 3 {
-		t.Fatalf("only a codebase review: exit=%d\n%s", code, stderr)
+	if code, _, stderr := runDiscussCommand(t, checkout, "--review", record.ID, "--finding", "1", "why?"); code != 0 || len(transport.payloads) != 3 {
+		t.Fatalf("--review of the change review: exit=%d\n%s", code, stderr)
 	}
 }
 

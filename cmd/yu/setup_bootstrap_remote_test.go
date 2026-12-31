@@ -299,7 +299,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 			verdicts = append(verdicts, map[string]any{"candidate_id": candidate.ID, "outcome": outcome, "severity": verdictSeverity, "rationale": "The cited caller passes zero to the unguarded integer division.", "evidence_ids": cited})
 		}
 		output = map[string]any{"schema_version": 1, "verdicts": verdicts}
-	case "finding_discussion":
+	case "finding_discussion", "target_finding_discussion":
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil || len(packet.Candidates) != 1 {
 			return nil, errors.New("invalid discussion request")
 		}

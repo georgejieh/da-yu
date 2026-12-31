@@ -24,6 +24,8 @@ type fakeBackend struct {
 	discuss  func(context.Context, reviewapp.DiscussionRequest) reviewapp.DiscussionResult
 	// ignored holds the keys ignored, with their reasons.
 	ignored map[string]string
+	// kind is the kind the last ignore or reopen named.
+	kind string
 	// learnings are the learnings kept; full refuses another.
 	learnings []learning.Learning
 	full      bool
@@ -69,9 +71,15 @@ func (f *fakeBackend) Brief(_ context.Context, recordID, finding string) (string
 const (
 	testFinding         = "F-3f9a2c71b0d4"
 	testBaseSideFinding = "F-0b1c2d3e4f50"
+	// testBothKindsFinding is the key of a finding of each kind.
+	testBothKindsFinding = "F-1b1c2d3e4f51"
 )
 
 func (f *fakeBackend) Ignore(_ context.Context, request reviewapp.IgnoreRequest) error {
+	if request.Key == testBothKindsFinding && request.Kind == "" {
+		return reviewapp.ErrBothKinds
+	}
+	f.kind = request.Kind
 	switch request.Key {
 	case testBaseSideFinding:
 		return reviewapp.ErrBaseSideFinding
@@ -86,7 +94,11 @@ func (f *fakeBackend) Ignore(_ context.Context, request reviewapp.IgnoreRequest)
 	return nil
 }
 
-func (f *fakeBackend) Reopen(_ context.Context, key string) error {
+func (f *fakeBackend) Reopen(_ context.Context, key, kind string) error {
+	if key == testBothKindsFinding && kind == "" {
+		return reviewapp.ErrBothKinds
+	}
+	f.kind = kind
 	if _, ok := f.ignored[key]; !ok {
 		if key == testFinding {
 			return reviewapp.ErrNotIgnored
@@ -318,6 +330,7 @@ func TestAFindingIsIgnoredAndReopenedFromTheUIsOwnPageOnly(t *testing.T) {
 		`{"key":"` + testFinding + `","reason":"a\u0007bell"}`,
 		`{"key":"` + testFinding + `","reason":"` + strings.Repeat("a", reviewapp.MaxIgnoreReasonBytes+1) + `"}`,
 		`{"key":"F-3F9A2C71B0D4","reason":"test fixture"}`,
+		`{"key":"` + testFinding + `","reason":"test fixture","kind":"branch"}`,
 		`{"key":"../findings","reason":"test fixture"}`,
 		`{"key":"` + testFinding + `","reason":"test fixture","extra":1}`,
 		`{"key":"` + testFinding + `","reason":"` + strings.Repeat(" ", maxIgnoreRequestBytes) + `a"}`,
@@ -338,6 +351,11 @@ func TestAFindingIsIgnoredAndReopenedFromTheUIsOwnPageOnly(t *testing.T) {
 	if got := do(t, server, http.MethodPost, "/api/findings/ignore", token, `{"key":"`+testBaseSideFinding+`","reason":"test fixture"}`, nil); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "removed lines") {
 		t.Fatalf("a finding on removed lines: %d %s", got.Code, got.Body.String())
 	}
+	for path, body := range map[string]string{"/api/findings/ignore": `{"key":"` + testBothKindsFinding + `","reason":"test fixture"}`, "/api/findings/reopen": `{"key":"` + testBothKindsFinding + `"}`} {
+		if got := do(t, server, http.MethodPost, path, token, body, nil); got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "say which kind") {
+			t.Fatalf("%s of a key of both kinds: %d %s", path, got.Code, got.Body.String())
+		}
+	}
 	reopen := `{"key":"` + testFinding + `"}`
 	if got := do(t, server, http.MethodPost, "/api/findings/reopen", token, reopen, nil); got.Code != http.StatusConflict {
 		t.Fatalf("reopening a finding that is not ignored: %d", got.Code)
@@ -348,6 +366,12 @@ func TestAFindingIsIgnoredAndReopenedFromTheUIsOwnPageOnly(t *testing.T) {
 	}
 	if got := do(t, server, http.MethodPost, "/api/findings/reopen", token, reopen, nil); got.Code != http.StatusOK || len(backend.ignored) != 0 {
 		t.Fatalf("reopen: %d %v", got.Code, backend.ignored)
+	}
+	for path, body := range map[string]string{"/api/findings/ignore": `{"key":"` + testFinding + `","kind":"codebase","reason":"test fixture"}`, "/api/findings/reopen": `{"key":"` + testFinding + `","kind":"codebase"}`} {
+		backend.ignored, backend.kind = map[string]string{testFinding: "test fixture"}, ""
+		if got := do(t, server, http.MethodPost, path, token, body, nil); got.Code != http.StatusOK || backend.kind != "codebase" {
+			t.Fatalf("%s with a kind: %d, kind %q", path, got.Code, backend.kind)
+		}
 	}
 }
 

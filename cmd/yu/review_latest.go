@@ -1015,13 +1015,15 @@ func runLatestChange(ctx context.Context, w *initWizard, repo repositorySetup, o
 		tracker.started, tracker.startedKnown = tracker.branchRecorded(branchName)
 	}
 	defer tracker.close()
+	keep, kept := keepingContext(ctx, reviewKeepTimeout)
+	defer kept()
 	var outcome modelReviewOutcome
 	code = runLocalGitModelReviewObserved(ctx, command[3:], out, stderr, func(result modelReviewOutcome) findingMarks {
 		outcome = result
 		if result.view == nil {
 			return findingMarks{}
 		}
-		result.view.keys = tracker.assign(ctx, result.view, source.head)
+		result.view.keys = tracker.assign(keep, result.view, source.head)
 		if result.view.finished {
 			tracker.recheck(result.recheck)
 		}

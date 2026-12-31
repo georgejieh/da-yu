@@ -239,7 +239,8 @@ type Session struct {
 	// reads, and rechecking a recheck session, whose runs Recheck reads.
 	discussing, rechecking bool
 	// codebase marks a session of one unit of a codebase review
-	// (NewTargetSession).
+	// (NewTargetSession), or of a discussion of one of its findings
+	// (NewTargetDiscussionSession).
 	codebase bool
 	// reuse records the reuse key of a session with ReuseCheck.
 	reuse *reuseKeys
@@ -637,8 +638,9 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 		if err != nil {
 			return nil, ErrInvalidSession
 		}
-		// A discussion's context is narrowed to its finding.
-		if turn != nil && turn.recheck == nil {
+		// A discussion's context is narrowed to its finding, except in a
+		// codebase review, where it is the finding's whole unit.
+		if turn != nil && turn.recheck == nil && !codebase {
 			if assembly, err = assembly.WithFindingFocus(turn.finding.Path, turn.finding.Evidence); err != nil {
 				return nil, ErrInvalidSession
 			}
@@ -690,7 +692,15 @@ func newSession(o SessionOptions, investigationPolicy *review.InvestigationPolic
 			if retry != nil {
 				discussion = discussion.WithAnswerRetry(retry)
 			}
-			catalog, err = runtimecatalog.NewPipelineCatalog(controlplane.ReviewRunLocal, []controlplane.TaskHandler{sourceHandler, change, analysis, memory, assembly, candidates, discussion})
+			handlers := []controlplane.TaskHandler{sourceHandler, change, analysis, memory, assembly, candidates, discussion}
+			if codebase {
+				target, err := targethandler.NewHandler(store, o.Clock)
+				if err != nil {
+					return nil, ErrInvalidSession
+				}
+				handlers = []controlplane.TaskHandler{sourceHandler, target, assembly, candidates, discussion}
+			}
+			catalog, err = runtimecatalog.NewPipelineCatalog(controlplane.ReviewRunLocal, handlers)
 			if err != nil {
 				return nil, ErrInvalidSession
 			}

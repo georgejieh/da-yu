@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,19 +37,22 @@ const (
 	// EventNotice is a line the review would print on standard error, such
 	// as a spending warning.
 	EventNotice EventKind = "notice"
+	// EventUnit says how far a codebase review is (Unit).
+	EventUnit EventKind = "unit"
 )
 
 // Event is one step of a running review.
 type Event struct {
-	Kind     EventKind `json:"kind"`
-	At       time.Time `json:"at"`
-	Stage    string    `json:"stage,omitempty"`
-	Reviewer string    `json:"reviewer,omitempty"`
-	Request  string    `json:"request,omitempty"`
-	Retry    bool      `json:"retry,omitempty"`
-	Total    int       `json:"total,omitempty"`
-	Seconds  float64   `json:"seconds,omitempty"`
-	Text     string    `json:"text,omitempty"`
+	Kind     EventKind     `json:"kind"`
+	At       time.Time     `json:"at"`
+	Stage    string        `json:"stage,omitempty"`
+	Reviewer string        `json:"reviewer,omitempty"`
+	Request  string        `json:"request,omitempty"`
+	Retry    bool          `json:"retry,omitempty"`
+	Total    int           `json:"total,omitempty"`
+	Seconds  float64       `json:"seconds,omitempty"`
+	Text     string        `json:"text,omitempty"`
+	Unit     *UnitProgress `json:"unit,omitempty"`
 }
 
 // Run is one review in progress. Its events are kept in order, so a front
@@ -133,6 +137,9 @@ type Result struct {
 	Problem  string  `json:"problem,omitempty"`
 	Hint     string  `json:"hint,omitempty"`
 	Review   *Review `json:"review,omitempty"`
+	// EstimateChanged says a codebase review did not start because it is no
+	// longer the one estimated.
+	EstimateChanged bool `json:"estimate_changed,omitempty"`
 }
 
 // Review is a finished review as a person reads it.
@@ -223,18 +230,6 @@ type CodebaseSummary struct {
 	Reason            string `json:"reason,omitempty"`
 }
 
-// CodebaseScope is what a codebase review covered: the folder, its units
-// and how many it reviewed to the end, the files of those units and of the
-// whole plan, and the findings the record left out to fit its size bound.
-type CodebaseScope struct {
-	Path            string `json:"path"`
-	Units           int    `json:"units"`
-	UnitsFinished   int    `json:"units_finished"`
-	Files           int    `json:"files"`
-	PlannedFiles    int    `json:"planned_files"`
-	FindingsNotKept int    `json:"findings_not_kept,omitempty"`
-}
-
 // LinkedIssue is a GitHub issue a review read: its repository (OWNER/NAME),
 // number, title and text as the review sent them, at most 256 bytes and
 // 8 KiB, its state, whether either was cut, and when it was read. A
@@ -298,6 +293,96 @@ type Record struct {
 	RecordedAt  time.Time    `json:"recorded_at"`
 	Review      Review       `json:"review"`
 	Discussions []Discussion `json:"discussions,omitempty"`
+	// Counts is set in a Summary, which holds no findings.
+	Counts *FindingCounts `json:"finding_counts,omitempty"`
+}
+
+// FindingCounts counts the findings of a saved review: by severity those not
+// ignored, how many of these block, and the ignored ones.
+type FindingCounts struct {
+	Severities map[string]int `json:"severities"`
+	Blocking   int            `json:"blocking"`
+	Ignored    int            `json:"ignored"`
+}
+
+// Summary is the record as a list of reviews shows it: what the review was
+// about, how it ended and its counts, with no finding or discussion.
+func (r Record) Summary() Record {
+	from, counts := r.Review, FindingCounts{Severities: map[string]int{}}
+	for _, finding := range from.Findings {
+		if finding.Ignored {
+			counts.Ignored++
+			continue
+		}
+		counts.Severities[finding.Severity]++
+		if finding.Blocking {
+			counts.Blocking++
+		}
+	}
+	review := Review{Status: from.Status, CI: from.CI, Finished: from.Finished, Failure: from.Failure, FailureHint: from.FailureHint, Base: from.Base, Head: from.Head,
+		Branch: from.Branch, Kind: from.Kind, Findings: []Finding{}, Regressions: from.Regressions, Checks: from.Checks, CostMicroUSD: from.CostMicroUSD, CostKnown: from.CostKnown}
+	if scope := from.Codebase; scope != nil {
+		review.Codebase = &CodebaseScope{Path: scope.Path, Units: scope.Units, UnitsFinished: scope.UnitsFinished, FindingsNotKept: scope.FindingsNotKept, Stop: scope.Stop}
+		if checks := scope.RepositoryChecks; checks != nil {
+			review.Codebase.RepositoryChecks = &RepositoryChecks{Summary: checks.Summary, Failing: checks.Failing}
+		}
+	}
+	return Record{ID: r.ID, RecordedAt: r.RecordedAt, Review: review, Counts: &counts}
+}
+
+const (
+	// MaxSearchBytes bounds the query of a search of the saved findings, and
+	// MaxFoundFindings the findings it lists.
+	MaxSearchBytes   = 200
+	MaxFoundFindings = 20
+)
+
+// FindingSearch is what a search of the saved reviews found: the first
+// MaxFoundFindings findings, by rank in the order the reviews were added, and
+// in Total how many matched.
+type FindingSearch struct {
+	Findings []FoundFinding `json:"findings"`
+	Total    int            `json:"total"`
+	words    []string
+}
+
+// FoundFinding is a finding that matched, with the review that has it.
+type FoundFinding struct {
+	RecordID   string    `json:"record_id"`
+	RecordedAt time.Time `json:"recorded_at"`
+	Branch     string    `json:"branch,omitempty"`
+	Identity   string    `json:"identity"`
+	Severity   string    `json:"severity"`
+	Blocking   bool      `json:"blocking"`
+	Title      string    `json:"title"`
+	Path       string    `json:"path"`
+	StartLine  uint32    `json:"start_line"`
+	EndLine    uint32    `json:"end_line"`
+}
+
+// NewFindingSearch is a search for the findings whose title, path and lines
+// together have every word of query, in any case.
+func NewFindingSearch(query string) FindingSearch {
+	return FindingSearch{Findings: []FoundFinding{}, words: strings.Fields(strings.ToLower(query))}
+}
+
+// Add searches the findings of record.
+func (s *FindingSearch) Add(record Record) {
+	for _, finding := range record.Review.Findings {
+		text := fmt.Sprintf("%s %s:%d", finding.Title, finding.Path, finding.StartLine)
+		if finding.EndLine > finding.StartLine {
+			text += fmt.Sprintf("-%d", finding.EndLine)
+		}
+		text = strings.ToLower(text)
+		if slices.ContainsFunc(s.words, func(word string) bool { return !strings.Contains(text, word) }) {
+			continue
+		}
+		s.Total++
+		if len(s.Findings) < MaxFoundFindings {
+			s.Findings = append(s.Findings, FoundFinding{RecordID: record.ID, RecordedAt: record.RecordedAt, Branch: record.Review.Branch, Identity: finding.Identity,
+				Severity: finding.Severity, Blocking: finding.Blocking, Title: finding.Title, Path: finding.Path, StartLine: finding.StartLine, EndLine: finding.EndLine})
+		}
+	}
 }
 
 // DiscussionRequest is one turn of the discussion of a confirmed finding:
@@ -408,6 +493,29 @@ type Finding struct {
 	SeverityNote     string `json:"severity_note,omitempty"`
 	ProposedSeverity string `json:"proposed_severity,omitempty"`
 	SeverityReason   string `json:"severity_reason,omitempty"`
+	// Unit, Module and Group are set for a codebase review. Unit is the ID of
+	// the unit that has the finding, and Module names its module. Findings
+	// with the same Group are near-identical and shown as one, in the module
+	// of the first; groups are numbered in the order they are shown. An
+	// ignored finding has no group.
+	Unit   string `json:"unit,omitempty"`
+	Module string `json:"module,omitempty"`
+	Group  int    `json:"group,omitempty"`
+}
+
+// The kinds of tracked findings. The two are kept apart, so a finding of
+// each can have the same key.
+const (
+	FindingKindChange   = "change"
+	FindingKindCodebase = "codebase"
+)
+
+// FindingKind is the kind of the review's findings.
+func (r Review) FindingKind() string {
+	if r.Kind == KindCodebase {
+		return FindingKindCodebase
+	}
+	return FindingKindChange
 }
 
 // MaxIgnoreReasonBytes bounds the reason for ignoring a finding.
@@ -416,6 +524,10 @@ const MaxIgnoreReasonBytes = 500
 // ErrUnknownFinding is the error of an ignore or a reopen whose key names no
 // tracked finding of the repository.
 var ErrUnknownFinding = errors.New("no tracked finding of this repository has that key")
+
+// ErrBothKinds is the error of an ignore or a reopen that names no kind,
+// when a finding of each kind has the key.
+var ErrBothKinds = errors.New("a change review's finding and a codebase review's finding have that key; say which kind it is")
 
 // ErrNotIgnored is the error of reopening a finding that is not ignored.
 var ErrNotIgnored = errors.New("the finding is not ignored")
@@ -427,7 +539,7 @@ var ErrBaseSideFinding = errors.New("a finding on removed lines cannot be ignore
 // ErrLinesUnknown is the error of ignoring a finding whose cited lines its
 // last review did not record, so a later review could not tell whether they
 // changed.
-var ErrLinesUnknown = errors.New("the last review of this finding did not record its lines; review the change again, then ignore it")
+var ErrLinesUnknown = errors.New("the last review of this finding did not record its lines; run that review again, then ignore it")
 
 var findingKey = regexp.MustCompile(`^F-[0-9a-f]{12}$`)
 
@@ -458,9 +570,11 @@ func IgnoreReason(raw string) (string, error) {
 }
 
 // IgnoreRequest asks to ignore the tracked finding Key in later reviews, for
-// Reason.
+// Reason. Kind is the finding's kind; without it, a key that a finding of
+// each kind has is refused with ErrBothKinds.
 type IgnoreRequest struct {
 	Key    string `json:"key"`
+	Kind   string `json:"kind,omitempty"`
 	Reason string `json:"reason"`
 }
 
@@ -567,8 +681,8 @@ const (
 	KindUncommitted = "uncommitted"
 	KindStaged      = "staged"
 	// KindCodebase is the code at Head reviewed as existing code, with no
-	// Base. Only `yu review --codebase` starts one; it is kept in the
-	// history but is never a branch's last review.
+	// Base. It starts from a CodebaseEstimate; it is kept in the history but
+	// is never a branch's last review.
 	KindCodebase = "codebase"
 )
 
@@ -578,6 +692,15 @@ const (
 // Checks is "run" or "skip", or empty for the answer saved with `yu
 // checks`. Note is the reviewer's note for both models: at most 4 KiB of
 // text after trimming, or empty for none.
+//
+// The fields after Note are only for KindCodebase, which takes no Base, Head
+// or ModelChecks. Path is the folder or file to review, relative to the
+// repository's top folder, or empty for all of it. MaxUnits is the most
+// units planned, or 0 for the default. Fresh starts over instead of
+// continuing a review that stopped. An estimate takes MaxCostMicroUSD as the
+// cost cap, or nil for the default one. A start repeats the estimate's
+// request with its ID as EstimateID, and in MaxCostMicroUSD the estimate's
+// cap or a lower one, or nil when the estimate has none.
 type ReviewRequest struct {
 	Kind        string `json:"kind,omitempty"`
 	Base        string `json:"base,omitempty"`
@@ -585,6 +708,12 @@ type ReviewRequest struct {
 	Checks      string `json:"checks,omitempty"`
 	ModelChecks bool   `json:"model_checks,omitempty"`
 	Note        string `json:"note,omitempty"`
+
+	Path            string  `json:"path,omitempty"`
+	MaxUnits        int     `json:"max_units,omitempty"`
+	MaxCostMicroUSD *uint64 `json:"max_cost_micro_usd,omitempty"`
+	EstimateID      string  `json:"estimate_id,omitempty"`
+	Fresh           bool    `json:"fresh,omitempty"`
 }
 
 // Row is one line of a status card: State is "ok", "optional", "attention"
@@ -680,6 +809,7 @@ const MaxListedIgnores = 200
 // and your reason, which a front end shows as plain text.
 type TrackedIgnore struct {
 	Key             string `json:"key"`
+	Kind            string `json:"kind"`
 	Severity        string `json:"severity"`
 	Title           string `json:"title"`
 	Path            string `json:"path"`

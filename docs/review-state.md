@@ -229,10 +229,9 @@ yu findings
 one you ignored. In the [terminal app](terminal-app.md), `i` on the findings
 screen ignores the selected finding or reopens it; the [web UI](web-ui.md) has
 **Ignore** and **Reopen** on each finding, an **Ignored** filter, and the
-findings you ignore under **Settings**. They act on a change review's finding
-with the key first, and on a [codebase finding](#codebase-findings) only when
-no change review's finding has it; to choose the codebase finding of a key in
-both files, use `yu findings` with `--kind codebase`.
+findings you ignore under **Settings**. Each changes the finding you selected,
+also when a [codebase finding](#codebase-findings) and a change review's
+finding have the same key.
 
 A finding on removed lines cannot be ignored: later reviews cannot follow
 removed lines, so such a finding gets a key for its review only and is

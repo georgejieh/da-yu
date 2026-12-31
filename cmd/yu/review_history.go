@@ -172,17 +172,29 @@ func reviewRecordNames(folder string) []string {
 // discussion file that cannot be read.
 func readReviewHistory(dir string) []reviewapp.Record {
 	records := []reviewapp.Record{}
+	eachReviewRecord(context.Background(), dir, func(record reviewapp.Record) {
+		record.Discussions, _, _ = readReviewDiscussions(dir, record.ID)
+		records = append(records, record)
+	})
+	return records
+}
+
+// eachReviewRecord visits the saved reviews of a setup, newest first and
+// without their discussions, until ctx ends. It leaves out a record that
+// cannot be read.
+func eachReviewRecord(ctx context.Context, dir string, visit func(reviewapp.Record)) {
 	folder := filepath.Join(dir, "reviews")
 	if info, err := fileauthority.Lstat(folder); err != nil || !fileauthority.PrivateDirectory(folder, info) {
-		return records
+		return
 	}
 	for _, name := range reviewRecordNames(folder) {
+		if ctx.Err() != nil {
+			return
+		}
 		if record, ok := readReviewRecord(filepath.Join(folder, name)); ok && record.ID+".json" == name {
-			record.Discussions, _, _ = readReviewDiscussions(dir, record.ID)
-			records = append(records, record)
+			visit(record)
 		}
 	}
-	return records
 }
 
 func readReviewRecord(path string) (reviewapp.Record, bool) {

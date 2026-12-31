@@ -258,7 +258,9 @@ costs nothing starts.
 A [spending limit](#yu-usage) on the API key is strict here: a run is not
 started when the spend recorded for the key plus what the run may cost could
 reach the limit, or when a limit is set but cannot be read; the review stops
-there. Each run that sends requests records its spend as any review does.
+there. A summary being written in the same app counts too. Work of another
+command at the same time is not counted. Each run that sends requests records its
+spend as any review does.
 
 A run that does not finish is reported and the next one starts. The review
 stops early at the cost cap or a spending limit, on Ctrl-C, and:
@@ -370,10 +372,9 @@ is kept in the review history as one record of kind `codebase`, with its
 head and no base. A record that would pass 4 MiB keeps the top-ranked
 findings and counts the rest. `yu brief` prints it, and the terminal app and web UI list it as a codebase
 review. It is never your last review of a branch: `--since-last` and the
-automatic choice of a review ignore it, and so does `yu discuss` without
-`--review`.
-
-Not yet: `yu discuss` does not work on a codebase finding.
+automatic choice of a review ignore it. `yu discuss` can ask the checker about
+one of its findings, also after `HEAD` moved on; see
+[discussing a codebase finding](local-model-review.md#a-finding-of-a-codebase-review).
 
 #### Uncommitted changes
 
@@ -409,7 +410,7 @@ cost. See [discussing a finding](local-model-review.md#discussing-a-finding).
 
 | Flag | Meaning |
 | --- | --- |
-| `--review RECORD_ID` | The saved review. Default: the newest one in this repository's review history. |
+| `--review RECORD_ID` | The saved review. Default: the newest one in this repository's review history, of any kind. |
 | `--finding RANK` | The finding's rank in that review, as its result lists it. |
 | `--recheck` | Ask the checker to check the finding again with your message in mind. Without it, the message is a question. The checker gives its verdict either way. |
 | `--learn` | Once the checker has answered, save MESSAGE as a [learning](learnings.md#save-one-from-a-discussion) for the finding's file. The output names it and where it applies; with `--format json` that goes to standard error. A save that fails prints one line and leaves the exit code as it was. |

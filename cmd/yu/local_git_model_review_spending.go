@@ -80,17 +80,41 @@ type reviewSpending struct {
 	// retried is what the answer retries allowed so far reserve.
 	retried uint64
 	// strict is set for a codebase review: no run starts, and no answer
-	// retry is sent, when a limited key's recorded spend plus held and its
-	// own reservation could reach the limit, or a limit cannot be read.
-	// held is what the runs and answer retries in flight reserve, and the
-	// spend that could not be recorded, which stays held. unrecorded is that
-	// spend, and notRecorded is set once an entry could not be recorded.
+	// retry is sent, when a limited key's recorded spend plus strictHeld and
+	// its own reservation could reach the limit, or a limit cannot be read.
+	// held is this review's part of strictHeld: what its runs and answer
+	// retries in flight reserve, and the spend that could not be recorded,
+	// which stays held until the review ends. unrecorded is that spend, and
+	// notRecorded is set once an entry could not be recorded.
 	strict      bool
 	held        uint64
 	unrecorded  uint64
 	notRecorded bool
 	// turn words the lines for a discussion turn instead of a review.
 	turn bool
+}
+
+// strictHeld is what the strict reviews and summaries at work in this process
+// hold of each key, so that together they keep to its limit. strictMu guards
+// it, and is taken after a reviewSpending's mu.
+var (
+	strictMu   sync.Mutex
+	strictHeld = map[strictKey]uint64{}
+)
+
+// strictKey is a key of the usage ledger in folder.
+type strictKey struct {
+	folder string
+	scope  spending.Scope
+}
+
+// addHeld adds amount to what s holds. The caller holds s.mu and strictMu.
+func (s *reviewSpending) addHeld(amount uint64) {
+	s.held = spending.Sum(s.held, amount)
+	for _, scope := range s.scopes {
+		key := strictKey{s.store.Directory(), scope}
+		strictHeld[key] = spending.Sum(strictHeld[key], amount)
+	}
 }
 
 // turnWords words a spending line about a review for a discussion turn.
@@ -276,8 +300,8 @@ func (s *reviewSpending) allowAnswerRetry(reserved uint64) bool {
 
 // reserve holds amount, the reservation of a codebase review run, before
 // the run starts, or returns the lines that say why not, holding nothing: a
-// limited key's recorded spend plus what is held and amount could reach its
-// limit, or a limit that is set cannot be read. Without a usage folder no
+// limited key's recorded spend plus what this process holds of it and amount
+// could reach its limit, or a limit that is set cannot be read. Without a usage folder no
 // limit can be set.
 func (s *reviewSpending) reserve(amount uint64) []string {
 	if s == nil || s.store == nil {
@@ -291,7 +315,8 @@ func (s *reviewSpending) reserve(amount uint64) []string {
 // hold adds amount to what strict mode holds, or returns why a limited key
 // refuses it. The caller holds s.mu.
 func (s *reviewSpending) hold(amount uint64) []string {
-	held := spending.Sum(s.held, amount)
+	strictMu.Lock()
+	defer strictMu.Unlock()
 	now := spendingNow()
 	var lines []string
 	for _, scope := range s.scopes {
@@ -308,12 +333,20 @@ func (s *reviewSpending) hold(amount uint64) []string {
 			lines = append(lines, fmt.Sprintf("Spending limit not read for %s: %v. This review was not started and nothing was sent; run yu usage to check the limit.", scope.CredentialEnvironment, err))
 		case status.Reached():
 			lines = append(lines, status.ReachedLine())
-		case status.WouldCross(held):
+		default:
+			others := strictHeld[strictKey{s.store.Directory(), scope}] - s.held
+			held := spending.Sum(others, s.held, amount)
+			if !status.WouldCross(held) {
+				continue
+			}
 			lines = append(lines, status.WouldReachLine(held))
+			if others > 0 {
+				lines = append(lines, fmt.Sprintf("That counts up to %s of the codebase review or summary running beside it.", spending.FormatUSD(others)))
+			}
 		}
 	}
 	if lines == nil {
-		s.held = held
+		s.addHeld(amount)
 	}
 	return lines
 }
@@ -332,13 +365,25 @@ func (s *reviewSpending) unrecordedSpend() (uint64, bool) {
 // release gives back amount that reserve or a strict answer retry held,
 // once the run's spend is in the ledger.
 func (s *reviewSpending) release(amount uint64) {
-	if s == nil {
+	if s == nil || s.store == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.held -= min(amount, s.held)
+	strictMu.Lock()
+	defer strictMu.Unlock()
+	amount = min(amount, s.held)
+	s.held -= amount
+	for _, scope := range s.scopes {
+		key := strictKey{s.store.Directory(), scope}
+		if strictHeld[key] -= min(amount, strictHeld[key]); strictHeld[key] == 0 {
+			delete(strictHeld, key)
+		}
+	}
 }
+
+// releaseAll gives back what a strict review still holds when it ends.
+func (s *reviewSpending) releaseAll() { s.release(^uint64(0)) }
 
 // invocationWorst is the most the invocation may cost: every review run it
 // may start, its model-written check requests, its custom check requests and
@@ -442,7 +487,10 @@ func (s *reviewSpending) recordCost(runID string, observed localreview.SpendObse
 	if err := s.store.Append(ctx, entry); err != nil {
 		if s.strict {
 			// The spend stays held, so the limit checks of later runs count it.
-			s.held, s.unrecorded, s.notRecorded = spending.Sum(s.held, entry.CostMicroUSD), spending.Sum(s.unrecorded, entry.CostMicroUSD), true
+			strictMu.Lock()
+			s.addHeld(entry.CostMicroUSD)
+			strictMu.Unlock()
+			s.unrecorded, s.notRecorded = spending.Sum(s.unrecorded, entry.CostMicroUSD), true
 			s.say(fmt.Sprintf("This review's spend (up to %s) was not recorded in the usage ledger: %v. It stays held against your spending limits for the rest of this review.", spending.FormatUSD(entry.CostMicroUSD), err))
 			return
 		}

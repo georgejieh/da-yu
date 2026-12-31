@@ -19,6 +19,7 @@ import (
 
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/filelock"
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/learning"
 	"github.com/georgejieh/da-yu/internal/review"
@@ -747,5 +748,106 @@ func TestAReusedRunKeepsTheSummaryState(t *testing.T) {
 	}
 	if states[0] != states[1] || !strings.Contains(states[0], `"state":"sent"`) {
 		t.Fatalf("summary %v", states)
+	}
+}
+
+// A stopped review keeps what it found as a finished one does: the finding
+// you ignored keeps its key and its ignore, which the review that continues
+// it finds again.
+func TestACanceledCodebaseReviewKeepsYourIgnores(t *testing.T) {
+	checkout := codebaseUnitsCheckout(t)
+	dir := latestChangeSetup(t, checkout)
+	fakeBriefMasker(t)
+	previousNow, previousInput := spendingNow, reviewChecksInput
+	t.Cleanup(func() { spendingNow, reviewChecksInput = previousNow, previousInput })
+	minutes := 0
+	review := func(args ...string) (string, string) {
+		t.Helper()
+		minutes++
+		spendingNow = func() time.Time { return spendingTestNow.Add(time.Duration(minutes) * time.Minute) }
+		_, stdout, stderr := runReviewCommand(t, checkout, append([]string{"--codebase", "--format", "json", "--max-cost", "1"}, args...)...)
+		return stdout, stderr
+	}
+	transport := latestFixtureTransport(t)
+	transport.otherFiles = true
+	stdout, _ := review()
+	var ignored codebaseFindingWire
+	for _, finding := range codebaseTestResult(t, stdout).Findings {
+		if finding.Unit == "u1" {
+			ignored = finding
+		}
+	}
+	branch := readReviewHistory(dir)[0].Review.Branch
+	before := codebaseTracked(t, checkout)[ignored.Path]
+	if ignored.Key == "" || branch == "" || before.LinesHash == "" {
+		t.Fatalf("finding %+v on %q, tracked %+v", ignored, branch, before)
+	}
+	if code, _, stderr := runFindingsCommand(t, checkout, "ignore", ignored.Key, "--reason", "test fixture"); code != 0 {
+		t.Fatalf("ignore: %s", stderr)
+	}
+
+	input, closer := io.Pipe()
+	reviewChecksInput = input
+	transport.targetHook = func(ctx context.Context, unit string) {
+		if unit == "u2" {
+			_ = closer.Close()
+			<-ctx.Done()
+		}
+	}
+	stdout, stderr := review("--no-reuse", "--stop-on-stdin-close")
+	if result := codebaseTestResult(t, stdout); result.Stop == nil || result.Stop.Reason != codebaseStopCanceled || result.Stop.UnitsDone != 1 || len(result.Findings) == 0 {
+		t.Fatalf("not stopped after a unit:\n%s\n%s", stdout, stderr)
+	}
+	held := func(name string) {
+		t.Helper()
+		record := readReviewHistory(dir)[0].Review
+		for _, finding := range record.Findings {
+			if finding.Path == ignored.Path && (finding.Key != ignored.Key || !finding.Ignored) {
+				t.Errorf("%s: the finding is %s, ignored %v; it was %s", name, finding.Key, finding.Ignored, ignored.Key)
+			}
+		}
+		if record.Branch != branch {
+			t.Errorf("%s: branch %q, want %q", name, record.Branch, branch)
+		}
+		tracked, err := readTrackedFindings(filepath.Join(reviewStateFolderFor(t, checkout), codebaseFindingsFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tracked) != 3 {
+			t.Errorf("%s: %d tracked findings, want 3", name, len(tracked))
+		}
+		for _, value := range tracked {
+			if value.Path == ignored.Path && (value.Key != ignored.Key || value.State != findingtrack.StateIgnored || value.LinesHash != before.LinesHash) {
+				t.Errorf("%s: tracked %+v", name, value)
+			}
+		}
+	}
+	held("stopped")
+
+	reviewChecksInput, transport.targetHook = previousInput, nil
+	stdout, stderr = review()
+	if result := codebaseTestResult(t, stdout); result.Stop != nil || !initHas(stderr, "Stopped after 1 of 3 units") {
+		t.Fatalf("not continued:\n%s\n%s", stdout, stderr)
+	}
+	held("continued")
+}
+
+// What a review keeps after it was stopped has its own time, which ends.
+func TestKeepingOutlivesAStopForALimitedTime(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	keep, done := keepingContext(ctx, 20*time.Millisecond)
+	defer done()
+	time.Sleep(60 * time.Millisecond)
+	if keep.Err() != nil {
+		t.Fatal("the time ran before the stop")
+	}
+	stop()
+	if keep.Err() != nil {
+		t.Fatal("the stop ended the keeping")
+	}
+	select {
+	case <-keep.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the keeping never ends")
 	}
 }

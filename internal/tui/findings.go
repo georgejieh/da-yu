@@ -164,37 +164,43 @@ func (a *app) briefCopied(msg briefMsg) tea.Cmd {
 	return tea.SetClipboard(msg.text)
 }
 
-// ignoreMsg is the end of an ignore, or of a reopen, of the finding with
-// key.
+// ignoreMsg is the end of an ignore, or of a reopen, of the finding of kind
+// with key.
 type ignoreMsg struct {
-	key, reason string
-	reopen      bool
-	err         error
+	key, kind, reason string
+	reopen            bool
+	err               error
 }
 
-// changeIgnore ignores the finding with key for reason, or reopens it.
+// changeIgnore ignores the finding with key of the review shown for reason,
+// or reopens it.
 func (a *app) changeIgnore(key, reason string, reopen bool) tea.Cmd {
+	kind := a.findings.review.FindingKind()
 	return func() tea.Msg {
 		var err error
 		if reopen {
-			err = a.backend.Reopen(a.ctx, key)
+			err = a.backend.Reopen(a.ctx, key, kind)
 		} else {
-			err = a.backend.Ignore(a.ctx, reviewapp.IgnoreRequest{Key: key, Reason: reason})
+			err = a.backend.Ignore(a.ctx, reviewapp.IgnoreRequest{Key: key, Kind: kind, Reason: reason})
 		}
-		return ignoreMsg{key: key, reason: reason, reopen: reopen, err: err}
+		return ignoreMsg{key: key, kind: kind, reason: reason, reopen: reopen, err: err}
 	}
 }
 
-// ignoreEnded marks the findings with the key as the ignore or the reopen
-// left them, in the review shown and the history, and keeps the selection
-// when the level still lists it.
+// ignoreEnded marks the findings of the kind with the key as the ignore or
+// the reopen left them, in the review shown and the history, and keeps the
+// selection when the level still lists it.
 func (a *app) ignoreEnded(msg ignoreMsg) tea.Cmd {
 	if msg.err != nil {
 		a.status = "not changed: " + msg.err.Error()
 		return nil
 	}
 	reason := strings.Join(strings.Fields(msg.reason), " ")
-	mark := func(findings []reviewapp.Finding) {
+	mark := func(review *reviewapp.Review) {
+		if review.FindingKind() != msg.kind {
+			return
+		}
+		findings := review.Findings
 		for index := range findings {
 			if findings[index].Key == msg.key {
 				findings[index].Ignored, findings[index].IgnoreReason = !msg.reopen, reason
@@ -202,7 +208,7 @@ func (a *app) ignoreEnded(msg ignoreMsg) tea.Cmd {
 		}
 	}
 	for index := range a.home.History {
-		mark(a.home.History[index].Review.Findings)
+		mark(&a.home.History[index].Review)
 	}
 	a.status = msg.key + " reopened; later reviews report it again"
 	if !msg.reopen {
@@ -211,7 +217,7 @@ func (a *app) ignoreEnded(msg ignoreMsg) tea.Cmd {
 	if a.findings.review == nil {
 		return nil
 	}
-	mark(a.findings.review.Findings)
+	mark(a.findings.review)
 	previous := -1
 	if a.findings.cursor < len(a.findings.shown) {
 		previous = a.findings.shown[a.findings.cursor]

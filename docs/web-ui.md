@@ -187,8 +187,8 @@ page and sends nothing.
 Beside a finding is its discussion with the checker, as
 [`yu discuss`](local-model-review.md#discussing-a-finding) has it. In a
 window narrower than 1200 pixels, **Discuss this finding** opens it. It works for
-a finding of any review in the review history, and for a review that just
-finished. A review that could not be saved has no discussion.
+a finding of any review in the review history, codebase reviews included, and for
+a review that just finished. A review that could not be saved has no discussion.
 
 Write a message of at most 2 KiB. Enter starts a new line. Under the box the page
 says what a message sends and where; nothing is sent until you press a button or

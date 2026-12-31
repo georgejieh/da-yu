@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -40,8 +41,10 @@ type localModelReviewOptions struct {
 	specialist                                             review.ContextSpecialist
 	exitPolicy                                             localreview.ExitPolicy
 	// codebase is a review of the code at HEAD as existing code, with no
-	// base.
+	// base. commit, when set, is the full digest of the commit it reads in
+	// place of HEAD.
 	codebase bool
+	commit   string
 	// specialists is the multi-specialist request; its zero value (mode none)
 	// keeps the single-run path and output unchanged.
 	specialists specialistRequest
@@ -617,7 +620,7 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 		var source localCheckoutSource
 		if options.codebase {
 			// A codebase review has no base: its one commit stands for both.
-			source, err = resolveLocalCheckoutHead(execution, options.checkout)
+			source, err = resolveLocalCheckoutCommit(execution, options.checkout, cmp.Or(options.commit, "HEAD"))
 			source.base = source.head
 		} else {
 			source, err = resolveLocalCheckout(execution, options.checkout, options.baseSelection, options.headSelection)

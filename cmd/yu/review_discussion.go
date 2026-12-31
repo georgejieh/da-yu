@@ -12,10 +12,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	targethandler "github.com/georgejieh/da-yu/handlers/target"
+	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
 	"github.com/georgejieh/da-yu/internal/filelock"
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/learning"
 	"github.com/georgejieh/da-yu/internal/provider"
@@ -29,7 +33,8 @@ import (
 // A discussion turn asks the checker about one confirmed finding of a saved
 // review. The turn rebuilds the review's context for the record's two
 // commits with the setup's saved review command, as a review does, narrowed
-// to the finding, and sends the checker one verification request with the
+// to the finding, or for a codebase review the finding's unit at the
+// record's commit, and sends the checker one verification request with the
 // finding as its only candidate and the person's message with the earlier
 // turns. It is secret-scanned, routed, budgeted and recorded in the usage
 // ledger as a review's checker request is. Each turn is kept beside the
@@ -216,6 +221,53 @@ func recordedFinders(finding reviewapp.Finding) []gateway.RecordedRoute {
 	return finders
 }
 
+// recordedUnit is the unit of a codebase review that finding was found in,
+// at the review's commit, and the finding's path as Git has it. It fails
+// when the record does not hold the unit, when the unit or the commit is not
+// valid, or when the finding is not on lines of the unit. That the commit
+// holds the unit's files and lines is checked when they are read.
+func recordedUnit(review reviewapp.Review, finding reviewapp.Finding) (targethandler.Unit, string, bool) {
+	fail := func() (targethandler.Unit, string, bool) { return targethandler.Unit{}, "", false }
+	if review.Codebase == nil || finding.Side != findingtrack.SideHead {
+		return fail()
+	}
+	algorithm := evidence.RevisionAlgorithmSHA1
+	if len(review.Head) == 64 {
+		algorithm = evidence.RevisionAlgorithmSHA256
+	}
+	head, err := evidence.NewRevisionIdentity(evidence.RevisionKindGitCommit, algorithm, review.Head)
+	index := slices.IndexFunc(review.Codebase.ReviewedUnits, func(unit reviewapp.ReviewedUnit) bool { return unit.ID == finding.Unit })
+	if err != nil || index < 0 {
+		return fail()
+	}
+	var ranges []targethandler.Range
+	path := ""
+	for _, lines := range review.Codebase.ReviewedUnits[index].Ranges {
+		ranges = append(ranges, targethandler.Range(lines))
+		// The record keeps a finding's path as it is shown.
+		if reviewViewText(lines.Path) == finding.Path && lines.StartLine <= int(finding.StartLine) && finding.StartLine <= finding.EndLine && int(finding.EndLine) <= lines.EndLine {
+			path = lines.Path
+		}
+	}
+	unit, err := targethandler.NewUnit(head, finding.Unit, ranges)
+	if err != nil || path == "" {
+		return fail()
+	}
+	return unit, path, true
+}
+
+// recordedTokenRatios is an estimator with the ratios of a codebase review's
+// record.
+func recordedTokenRatios(ratios []reviewapp.TokenRatio) *gateway.TokenEstimator {
+	routes := make([]tokenRatioRoute, 0, len(ratios))
+	for _, ratio := range ratios {
+		routes = append(routes, tokenRatioRoute(ratio))
+	}
+	tokens := gateway.NewTokenEstimator()
+	restoreTokenRatios(tokens, routes)
+	return tokens
+}
+
 // discussFinding runs one turn of the discussion of request.Finding, a
 // confirmed finding of the saved review request.RecordID, with the setup in
 // dir for checkout. The lines `yu discuss` prints on standard error go
@@ -250,9 +302,6 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	if !ok {
 		return refuse(2, missing)
 	}
-	if record.Review.Kind == reviewKindCodebase {
-		return refuse(3, fmt.Sprintf("review %s is a codebase review, whose findings cannot be discussed yet. Nothing was sent.", record.ID))
-	}
 	index := slices.IndexFunc(record.Review.Findings, func(finding reviewapp.Finding) bool { return finding.Identity == request.Finding })
 	if index < 0 {
 		return refuse(2, fmt.Sprintf("review %s has no finding %q. Nothing was sent.", record.ID, request.Finding))
@@ -263,7 +312,15 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	// verdict nobody can call independent.
 	finders := recordedFinders(finding)
 	if len(finders) == 0 {
-		return refuse(3, fmt.Sprintf("review %s does not record which model found this finding, so Da Yu cannot make sure that a different model checks it. Nothing was sent. Run the review again to discuss its findings.", record.ID), "yu review")
+		return refuse(3, fmt.Sprintf("review %s does not record which model found this finding, so Da Yu cannot make sure that a different model checks it. Nothing was sent. Run the review again to discuss its findings.", record.ID), reviewAgainCommand(record.Review))
+	}
+	saved, base, codebase := recordedFinding(finding), record.Review.Base, record.Review.Kind == reviewKindCodebase
+	var unit targethandler.Unit
+	if codebase {
+		base = record.Review.Head
+		if unit, saved.Path, ok = recordedUnit(record.Review, finding); !ok {
+			return refuse(3, fmt.Sprintf("review %s does not record the code that was reviewed with this finding, so Da Yu cannot send it to the checker. Nothing was sent. Run the review again to discuss its findings.", record.ID), reviewAgainCommand(record.Review))
+		}
 	}
 	_, size, err := readReviewDiscussions(dir, record.ID)
 	if err != nil {
@@ -292,25 +349,39 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	// they were: the commit built from them again is the same commit.
 	change, changed := reopenUncommittedReview(ctx, checkout, dir, record.Review)
 	if changed != "" {
-		return refuse(3, changed, reviewAgainCommand(record.Review.Kind))
+		return refuse(3, changed, reviewAgainCommand(record.Review))
 	}
 	defer change.remove()
 	ctx = change.context(ctx)
-	config, err := discussionReviewConfig(ctx, checkout, record.Review.Base, record.Review.Head)
+	for _, commit := range []string{record.Review.Head, base} {
+		if _, _, err := initGit(ctx, checkout, "rev-parse", "--verify", "--quiet", "--end-of-options", commit+"^{commit}"); ctx.Err() != nil {
+			return refuse(1, "the message was stopped before it was sent.")
+		} else if err != nil {
+			return refuse(3, fmt.Sprintf("this checkout does not hold commit %s, which review %s covers. Nothing was sent.", initShort(commit), record.ID))
+		}
+	}
+	config, err := discussionReviewConfig(ctx, checkout, base, record.Review.Head)
 	if err != nil {
 		return refuse(1, fmt.Sprintf("%s cannot be read (%v). Nothing was sent.", localreview.ReviewConfigPath, err))
 	}
 	// The linked issues are sent as the review recorded them, never read
 	// again.
 	ctx = withReviewLinkedIssues(withReviewConfig(ctx, config), linkedIssuesOfRecord(record.Review.LinkedIssues), 0)
-	options, repository, base, head, err := parseLocalModelReview(latestReviewCommand(repo.template, record.Review.Base, record.Review.Head, latestReviewOptions{format: "json", note: record.Review.Note})[3:])
-	if err != nil || options.investigation != "" {
+	from, to := record.Review.Base, record.Review.Head
+	if codebase {
+		from, to = "HEAD", "HEAD"
+	}
+	options, repository, baseRevision, headRevision, err := parseLocalModelReview(latestReviewCommand(repo.template, from, to, latestReviewOptions{format: "json", note: record.Review.Note})[3:])
+	if err != nil || options.investigation != "" || codebase && options.retainedMemory != "" {
 		return refuse(3, "this setup's review cannot discuss a finding: it does not run as a direct review. Nothing was sent.", "yu doctor")
+	}
+	if codebase {
+		options.codebase, options.commit = true, record.Review.Head
 	}
 	fmt.Fprintf(notices, "Each message sends the review's selected source, the finding and your message to %s.\n", repo.setup.destination())
 	execution, cancel := wallclock.WithTimeout(ctx, options.timeout)
 	defer cancel()
-	inputs, status := prepareLocalModelReview(execution, &options, repository, base, head, notices)
+	inputs, status := prepareLocalModelReview(execution, &options, repository, baseRevision, headRevision, notices)
 	defer inputs.index.close()
 	defer saveTokenRatios(ctx, inputs.tokensPath, inputs.tokens)
 	switch status {
@@ -322,6 +393,16 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	default:
 		return refuse(3, "the setup or the secret scanner refused to send the message; the notes above say why. Nothing was sent.", "yu doctor")
 	}
+	if codebase {
+		// The unit is sized with the ratios the review sized it with; a unit
+		// over the budget cannot be sent. Usage is still learned.
+		inputs.unit, inputs.indexMissing = &unit, new(atomic.Bool)
+		inputs.budgetTokens = recordedTokenRatios(record.Review.Codebase.TokenRatios)
+		inputs.tokens = inputs.budgetTokens.Pinned(inputs.tokens)
+		if inputs.index != nil {
+			inputs.index.prepareTarget(execution)
+		}
+	}
 	inputs.spending = newReviewSpending(inputs, options, notices)
 	if inputs.spending != nil {
 		inputs.spending.worst, inputs.spending.runs, inputs.spending.turn = inputs.policy.Budget().MaxCostMicroUSD(), 1, true
@@ -332,12 +413,12 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	if newPlanReview(inputs, notices).refuse(execution) {
 		return refuse(3, "the ChatGPT plan's usage limit is reached. Nothing was sent.", "yu doctor")
 	}
-	turn, observed, runID := runFindingDiscussion(execution, options, inputs, recordedFinding(finding), finders, discussion)
+	turn, observed, runID := runFindingDiscussion(execution, options, inputs, saved, finders, discussion)
 	inputs.spending.recordCost(runID, observed, observed.UpperBoundMicroUSD, observed.AllKnown)
 	switch turn.Status {
 	case localreview.DiscussionAnswered:
 	case localreview.DiscussionUnavailable:
-		return refuse(3, "Da Yu cannot rebuild the code of this finding exactly as the review sent it, for example because the setup's models or the repository index changed since. Without that code the checker cannot check the finding. Nothing was sent.", "yu review")
+		return refuse(3, "Da Yu cannot rebuild the code of this finding exactly as the review sent it, for example because the setup's models or the repository index changed since. Without that code the checker cannot check the finding. Nothing was sent.", reviewAgainCommand(record.Review))
 	case localreview.DiscussionCanceled:
 		return refuse(1, "the answer was stopped. A request already sent still counts toward spending.")
 	case localreview.DiscussionRefused:
@@ -352,13 +433,13 @@ func discussFinding(ctx context.Context, checkout, dir string, request reviewapp
 	if turn.Tokens.EstimatedInputTokens != nil {
 		kept.EstimatedInputTokens = *turn.Tokens.EstimatedInputTokens
 	}
-	saved, err := appendDiscussionTurn(ctx, dir, record.ID, finding.Identity, kept)
+	updated, err := appendDiscussionTurn(ctx, dir, record.ID, finding.Identity, kept)
 	if err != nil {
 		result := refuse(1, fmt.Sprintf("the checker answered, but the answer could not be saved in the review history (%v), so it is not part of the discussion. Its cost still counts toward spending.", err))
 		result.Turn = &kept
 		return result
 	}
-	return reviewapp.DiscussionResult{Turn: &kept, Discussion: &saved}
+	return reviewapp.DiscussionResult{Turn: &kept, Discussion: &updated}
 }
 
 // discussionDetail says why a turn was refused or failed, when it is known.
@@ -396,6 +477,9 @@ func runFindingDiscussion(execution context.Context, options localModelReviewOpt
 		return unstarted(status)
 	}
 	session, closeSession, scope, prepared, status := prepareMemberSession(execution, options, inputs, sessionOptions, closeScan, func(o localreview.SessionOptions) (*localreview.Session, error) {
+		if inputs.unit != nil {
+			return localreview.NewTargetDiscussionSession(o, finding, finders, discussion)
+		}
 		return localreview.NewDiscussionSession(o, finding, finders, discussion)
 	})
 	if status != "" {
@@ -416,12 +500,19 @@ func runFindingDiscussion(execution context.Context, options localModelReviewOpt
 func serviceDiscussion(ctx context.Context, checkout string, request reviewapp.DiscussionRequest) reviewapp.DiscussionResult {
 	var notices bytes.Buffer
 	result := discussFinding(ctx, checkout, discoverSetupDirectory(ctx, checkout), request, &notices)
-	for _, line := range strings.Split(notices.String(), "\n") {
+	result.Notices = noticeLines(notices.String())
+	return result
+}
+
+// noticeLines are the lines of printed that hold text, made safe to show.
+func noticeLines(printed string) []string {
+	var lines []string
+	for _, line := range strings.Split(printed, "\n") {
 		if line = strings.TrimSpace(terminalText(line, 2000)); line != "" {
-			result.Notices = append(result.Notices, line)
+			lines = append(lines, line)
 		}
 	}
-	return result
+	return lines
 }
 
 func writeDiscussUsage(w io.Writer) {
@@ -541,17 +632,11 @@ func runDiscuss(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return commandFail(stderr, problem.code, "discuss", problem.text, problem.next...)
 	}
 	if recordID == "" {
-		// The newest review whose findings can be discussed: a codebase
-		// review's cannot yet.
 		history := readReviewHistory(dir)
 		if len(history) == 0 {
 			return commandFail(stderr, 3, "discuss", "this repository has no saved review yet. Nothing was sent.", "yu review")
 		}
-		newest := slices.IndexFunc(history, func(record reviewapp.Record) bool { return record.Review.Kind != reviewKindCodebase })
-		if newest < 0 {
-			return commandFail(stderr, 3, "discuss", "this repository has only codebase reviews saved, whose findings cannot be discussed yet. Nothing was sent.", "yu review")
-		}
-		recordID = history[newest].ID
+		recordID = history[0].ID
 	}
 	record, ok := findReviewRecord(dir, recordID)
 	if !ok {

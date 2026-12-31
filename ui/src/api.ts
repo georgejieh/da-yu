@@ -1,6 +1,7 @@
 import type {
   DiscussionRequest,
   EventsPage,
+  FindingKind,
   Home,
   Learning,
   LearningRequest,
@@ -248,22 +249,27 @@ export function getBrief(recordId: string, finding = ""): Promise<string> {
 // maxIgnoreReasonBytes bounds the reason for ignoring a finding.
 export const maxIgnoreReasonBytes = 500;
 
-// ignoreFinding ignores the tracked finding with key in later reviews.
+// ignoreFinding ignores the tracked finding of kind with key in later
+// reviews.
 export async function ignoreFinding(
   key: string,
+  kind: FindingKind,
   reason: string,
 ): Promise<void> {
   await request<unknown>("/api/findings/ignore", {
     method: "POST",
-    body: { key, reason },
+    body: { key, kind, reason },
   });
 }
 
-// reopenFinding lifts the ignore of the tracked finding with key.
-export async function reopenFinding(key: string): Promise<void> {
+// reopenFinding lifts the ignore of the tracked finding of kind with key.
+export async function reopenFinding(
+  key: string,
+  kind: FindingKind,
+): Promise<void> {
   await request<unknown>("/api/findings/reopen", {
     method: "POST",
-    body: { key },
+    body: { key, kind },
   });
 }
 

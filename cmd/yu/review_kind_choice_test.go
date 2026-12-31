@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/georgejieh/da-yu/codebaseplan"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 )
 
@@ -18,19 +19,27 @@ func TestReviewKindOptionsMapTheRequest(t *testing.T) {
 		want    latestReviewOptions
 		problem string
 	}{
-		"automatic":         {},
-		"branch":            {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch}, want: latestReviewOptions{branch: true}},
-		"last commit":       {request: reviewapp.ReviewRequest{Kind: reviewapp.KindLastCommit}, want: latestReviewOptions{lastCommit: true}},
-		"uncommitted":       {request: reviewapp.ReviewRequest{Kind: reviewapp.KindUncommitted}, want: latestReviewOptions{uncommitted: true}},
-		"staged":            {request: reviewapp.ReviewRequest{Kind: reviewapp.KindStaged}, want: latestReviewOptions{staged: true}},
-		"base with staged":  {request: reviewapp.ReviewRequest{Kind: reviewapp.KindStaged, Base: "main"}, problem: "only for a review of two commits"},
-		"two commits":       {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Base: " main ", Head: "feature"}, want: latestReviewOptions{base: "main", head: "feature"}},
-		"head is HEAD":      {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Base: "main"}, want: latestReviewOptions{base: "main"}},
-		"no base":           {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Head: "feature"}, problem: "needs a base commit"},
-		"base with no kind": {request: reviewapp.ReviewRequest{Base: "main"}, problem: "only for a review of two commits"},
-		"head with branch":  {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, Head: "feature"}, problem: "only for a review of two commits"},
-		"unknown kind":      {request: reviewapp.ReviewRequest{Kind: "everything"}, problem: `no kind of review named "everything"`},
-		"codebase":          {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase}, problem: "starts only from the command line: yu review --codebase"},
+		"automatic":                 {},
+		"branch":                    {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch}, want: latestReviewOptions{branch: true}},
+		"last commit":               {request: reviewapp.ReviewRequest{Kind: reviewapp.KindLastCommit}, want: latestReviewOptions{lastCommit: true}},
+		"uncommitted":               {request: reviewapp.ReviewRequest{Kind: reviewapp.KindUncommitted}, want: latestReviewOptions{uncommitted: true}},
+		"staged":                    {request: reviewapp.ReviewRequest{Kind: reviewapp.KindStaged}, want: latestReviewOptions{staged: true}},
+		"base with staged":          {request: reviewapp.ReviewRequest{Kind: reviewapp.KindStaged, Base: "main"}, problem: "only for a review of two commits"},
+		"two commits":               {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Base: " main ", Head: "feature"}, want: latestReviewOptions{base: "main", head: "feature"}},
+		"head is HEAD":              {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Base: "main"}, want: latestReviewOptions{base: "main"}},
+		"no base":                   {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCommits, Head: "feature"}, problem: "needs a base commit"},
+		"base with no kind":         {request: reviewapp.ReviewRequest{Base: "main"}, problem: "only for a review of two commits"},
+		"head with branch":          {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, Head: "feature"}, problem: "only for a review of two commits"},
+		"unknown kind":              {request: reviewapp.ReviewRequest{Kind: "everything"}, problem: `no kind of review named "everything"`},
+		"codebase":                  {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase}, want: latestReviewOptions{codebase: true}},
+		"codebase of commits":       {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase, Base: "main"}, problem: "only for a review of two commits"},
+		"codebase and model checks": {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase, ModelChecks: true}, problem: "model-written checks cannot be chosen"},
+		"too many units":            {request: reviewapp.ReviewRequest{Kind: reviewapp.KindCodebase, MaxUnits: codebaseplan.MaxUnitsBound + 1}, problem: "unit limit must be"},
+		"folder of a branch":        {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, Path: "src"}, problem: "only for a codebase review"},
+		"limit of a branch":         {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, MaxUnits: 1}, problem: "only for a codebase review"},
+		"cap of a branch":           {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, MaxCostMicroUSD: new(uint64)}, problem: "only for a codebase review"},
+		"estimate of a branch":      {request: reviewapp.ReviewRequest{Kind: reviewapp.KindBranch, EstimateID: "1"}, problem: "only for a codebase review"},
+		"fresh branch":              {request: reviewapp.ReviewRequest{Fresh: true}, problem: "only for a codebase review"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, problem := reviewKindOptions(test.request)
@@ -40,7 +49,7 @@ func TestReviewKindOptionsMapTheRequest(t *testing.T) {
 				}
 				return
 			}
-			if problem != "" || got.branch != test.want.branch || got.lastCommit != test.want.lastCommit || got.uncommitted != test.want.uncommitted || got.staged != test.want.staged || got.base != test.want.base || got.head != test.want.head {
+			if problem != "" || got.branch != test.want.branch || got.lastCommit != test.want.lastCommit || got.uncommitted != test.want.uncommitted || got.staged != test.want.staged || got.codebase != test.want.codebase || got.base != test.want.base || got.head != test.want.head {
 				t.Fatalf("options %+v, problem %q; want %+v", got, problem, test.want)
 			}
 		})

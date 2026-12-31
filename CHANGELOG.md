@@ -87,14 +87,19 @@ All notable changes to released versions of Da Yu will be documented in this fil
   tracked apart from a change review's findings in `codebase-findings.json`; a finding is closed
   only in a file of a unit whose every run finished. `yu findings` lists codebase findings after a
   change review's, under `Codebase findings,` headings, and ignores or reopens one by its key;
-  `--kind change|codebase` picks one when both kinds have the key. A later codebase review lists a
-  finding you ignored apart and never blocks on it, as a change review does. `--format sarif` carries the key as
+  `--kind change|codebase` picks one when both kinds have the key, and the terminal app and the
+  web UI change the finding you selected. A later codebase review lists a finding you ignored
+  apart and never blocks on it, as a change review does. `--format sarif` carries the key as
   `daYuFindingKey/v1` with a `baselineState` of `new`, `unchanged` or `updated`, and keeps the
   top-ranked results that fit 4 MiB; `--format brief` prints a brief for a coding agent. Every
-  codebase review that got past `Start?`, also one that stopped early, is kept in the review history as kind
-  `codebase`, which `yu brief`, the terminal app and the web UI show, and which `--since-last`
-  and `yu discuss` without `--review` pass over. When `HEAD` is the first commit, `yu review`
-  now suggests `yu review --codebase`.
+  codebase review that got past `Start?`, also one that stopped early, is kept in the review
+  history as kind `codebase`, which `yu brief`, the terminal app and the web UI show, and which
+  `--since-last` passes over. `yu discuss`, the terminal app and the web UI discuss a codebase
+  finding: the checker gets the finding's whole unit at the reviewed commit, and `yu discuss`
+  without `--review` is about the newest review of any kind. A discussion of a review whose
+  commit the checkout does not hold names that commit. After a stop at the cost cap, the
+  terminal app and the web UI name the cap that continues it. When `HEAD` is the first commit,
+  `yu review` now suggests `yu review --codebase`.
   See [reviewing existing code](docs/commands.md#reviewing-existing-code).
 - The walkthrough of `yu review` can group the changed files by purpose, each group with a short
   title and a one-line purpose, after the reading order. The general review's finder may write the

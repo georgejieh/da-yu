@@ -14,6 +14,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/spending"
 )
@@ -131,6 +132,13 @@ type codebaseReview struct {
 	// summary, and reached reports a run with a finder context.
 	summaries []*localreview.CodebaseSummary
 	reached   bool
+	// maxUnits, checksRun, tokenRatios and routes are for the record: the
+	// unit limit and the checks asked for, what the units were sized with,
+	// and the setup's routes.
+	maxUnits    int
+	checksRun   bool
+	tokenRatios []tokenRatioRoute
+	routes      []reviewapp.Route
 }
 
 // codebaseUnitWire is one unit of the plan: what it holds, its state and
@@ -192,8 +200,9 @@ type codebaseMemberWire struct {
 	// with its reuse key stood in for it; its status and counts are the
 	// stored run's.
 	Reused bool `json:"reused,omitempty"`
-	// failureHint explains a run that did not finish.
-	failureHint string
+	// failureHint explains a run that did not finish, and generationRoute
+	// is the record of its finder's route.
+	failureHint, generationRoute string
 }
 
 // codebaseFindingWire is one finding of a codebase review: a merged finding
@@ -276,6 +285,7 @@ func newCodebaseReview(plan codebaseplan.Plan, members []review.ContextSpecialis
 func codebaseMemberOf(specialist review.ContextSpecialist, outcome codebaseRunOutcome) codebaseMemberWire {
 	wire := codebaseMemberWire{Member: memberLabel(specialist), ReservedMicroUSD: outcome.reserved, SpentMicroUSD: outcome.spent, UsageKnown: outcome.known}
 	report, err := outcome.result.Report()
+	wire.generationRoute = report.GenerationRoute
 	stored := outcome.reused
 	switch {
 	case stored != nil:
@@ -704,11 +714,7 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 	if leftOut > 0 && r.Stop != nil {
 		items = append(items, codebaseSummaryItem{"units left out", fmt.Sprintf("%d (%s)", leftOut, codebaseStopWords[r.Stop.Reason])})
 	}
-	files := make([]codebaseplan.LeftOut, 0, len(r.LeftOut))
-	for _, left := range r.LeftOut {
-		files = append(files, codebaseplan.LeftOut{Reason: left.Reason, Files: left.Files})
-	}
-	if text := codebaseplan.LeftOutText(files); text != "" {
+	if text := r.leftOutText(); text != "" {
 		items = append(items, codebaseSummaryItem{"files left out", text})
 	}
 	items = append(items, codebaseSummaryItem{"cost", r.costText()})
@@ -745,6 +751,15 @@ func (r codebaseReview) summary() []codebaseSummaryItem {
 		items = append(items, codebaseSummaryItem{"ranking incomplete", text})
 	}
 	return items
+}
+
+// leftOutText words the files left out by reason.
+func (r codebaseReview) leftOutText() string {
+	files := make([]codebaseplan.LeftOut, 0, len(r.LeftOut))
+	for _, left := range r.LeftOut {
+		files = append(files, codebaseplan.LeftOut{Reason: left.Reason, Files: left.Files})
+	}
+	return codebaseplan.LeftOutText(files)
 }
 
 // notStoredText says how many run results could not be stored.

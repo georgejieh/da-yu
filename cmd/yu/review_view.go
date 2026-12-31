@@ -86,21 +86,27 @@ func inventoryRoutes(inventory runtimeconfig.RouteInventory) []reviewapp.Route {
 	return routes
 }
 
-// finders are the routes whose models proposed a finding, one for each
-// reviewer that reported it, or none when any of them is not known.
+// finders are the routes whose models proposed a finding (findersOf).
 func (v *reviewView) finders(group localreview.MergedFinding) []reviewapp.Route {
 	reviewers := []string{""}
 	if v.set {
 		reviewers = group.OriginLabels()
 	}
+	return findersOf(v.routes, v.generationRoutes, reviewers)
+}
+
+// findersOf are the routes whose models proposed a finding, one for each of
+// the reviewers that reported it, or none when any of them is not known.
+// generationRoutes are the route records by reviewer.
+func findersOf(routes []reviewapp.Route, generationRoutes map[string]string, reviewers []string) []reviewapp.Route {
 	var finders []reviewapp.Route
 	for _, reviewer := range reviewers {
-		index := slices.IndexFunc(v.routes, func(route reviewapp.Route) bool { return route.Record == v.generationRoutes[reviewer] })
+		index := slices.IndexFunc(routes, func(route reviewapp.Route) bool { return route.Record == generationRoutes[reviewer] })
 		if index < 0 {
 			return nil
 		}
-		if !slices.Contains(finders, v.routes[index]) {
-			finders = append(finders, v.routes[index])
+		if !slices.Contains(finders, routes[index]) {
+			finders = append(finders, routes[index])
 		}
 	}
 	return finders

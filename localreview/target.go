@@ -37,8 +37,24 @@ func NewTargetSession(o SessionOptions, specialist review.ContextSpecialist) (*S
 	return newSession(o, nil, specialist, nil, true)
 }
 
+// NewTargetDiscussionSession is NewDiscussionSession for a finding of a
+// codebase review. Its run rebuilds the context of the finding's whole unit
+// as NewTargetSession's does, and the turn's request is the task
+// target_finding_discussion. Prepare it with PrepareTarget and read the turn
+// with Discuss. It also refuses what NewTargetSession refuses, a ReuseCheck
+// and TargetCheckRuns.
+func NewTargetDiscussionSession(o SessionOptions, finding review.RecordedFinding, finders []gateway.RecordedRoute, discussion review.Discussion) (*Session, error) {
+	if discussion.IsZero() || len(finders) == 0 {
+		return nil, ErrInvalidSession
+	}
+	return newSession(o, nil, review.ContextSpecialist{}, &discussionTurn{finding: finding, finders: finders, discussion: discussion}, true)
+}
+
 func validTargetOptions(o SessionOptions, investigationPolicy *review.InvestigationPolicy, turn *discussionTurn) bool {
-	if investigationPolicy != nil || turn != nil || o.RetainedMemoryInput != nil || o.CheckRuns != nil || o.ModelCheckFrameworks != nil || o.LinkedIssues != nil || o.LinkedIssuesNotListed != 0 ||
+	if turn != nil && (o.ReuseCheck != nil || !o.TargetCheckRuns.IsZero()) {
+		return false
+	}
+	if investigationPolicy != nil || o.RetainedMemoryInput != nil || o.CheckRuns != nil || o.ModelCheckFrameworks != nil || o.LinkedIssues != nil || o.LinkedIssuesNotListed != 0 ||
 		o.PolicyTree != (evidence.RevisionIdentity{}) || o.NoPreExisting || o.OverlayObjectsRoot != nil || o.UncommittedHead != (evidence.RevisionIdentity{}) {
 		return false
 	}
@@ -51,7 +67,8 @@ func validTargetOptions(o SessionOptions, investigationPolicy *review.Investigat
 }
 
 // PrepareTarget prepares the run of one unit of a codebase review in a
-// session NewTargetSession made. The unit names the head commit.
+// session NewTargetSession or NewTargetDiscussionSession made. The unit names
+// the head commit.
 func (s *Session) PrepareTarget(ctx context.Context, scope audit.ReviewScope, hostID string, unit targethandler.Unit) (runtimecatalog.PreparedReviewRun, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil || !s.codebase {
 		return runtimecatalog.PreparedReviewRun{}, ErrInvalidSession

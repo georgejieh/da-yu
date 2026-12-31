@@ -876,7 +876,7 @@ func TestCodebaseReviewStopsAtTheCostCapBetweenUnits(t *testing.T) {
 		t.Fatalf("exit=%d requests=%v\n%s\n%s", code, transport.requests, stdout, stderr)
 	}
 	for _, text := range []string{stderr, result.Stop.Message} {
-		if !initHas(text, "Stopped at the cost cap after 1 of 3 units") || !initHas(text, "Continue with yu review --codebase --max-cost") {
+		if !initHas(text, "Stopped at the cost cap after 1 of 3 units") || !initHas(text, "To continue, run the same command with --max-cost") {
 			t.Fatalf("the stop does not say where it stopped:\n%s", text)
 		}
 	}
@@ -1058,6 +1058,9 @@ func TestCodebaseReviewStopsWhenSpendIsNotRecorded(t *testing.T) {
 	}
 	if result.Units[0].State != codebaseUnitReviewed || result.Units[0].Members[0].SpentMicroUSD == 0 || result.SpentMicroUSD == 0 || result.Units[1].State != codebaseUnitLeftOut || result.Units[1].Reason != codebaseStopUnrecorded {
 		t.Fatalf("spent %d, units %+v", result.SpentMicroUSD, result.Units)
+	}
+	if len(strictHeld) != 0 {
+		t.Fatalf("held after the review: %v", strictHeld)
 	}
 }
 

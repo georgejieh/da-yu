@@ -9,10 +9,10 @@ pages linked from the [docs index](README.md#operate) describe.
 ## The short version
 
 - Your source goes to a model only when you run a review, discuss one of its
-  findings, summarize the codebase with `yu codebase summary` or ask a
-  question about it with `yu ask`, and only to the provider your
-  setup names. `yu init` asks
-  before it runs the first review.
+  findings, summarize the codebase with `yu codebase summary`, or ask a question
+  about it with `yu ask`, and only to the provider your setup names. The terminal
+  app and the web UI can do each of these too. `yu init` asks before it runs the
+  first review.
 - With a model server on your machine, a review sends your source only to that
   server.
 - Da Yu scans every model request for secrets twice in the secret scan
@@ -88,7 +88,11 @@ commits:
   documents, the commit messages, the review's note and the linked issues it
   recorded, as in the review. GitHub is not asked again.
 
-It holds nothing else of the change. It also holds your message and the earlier
+For a finding of a codebase review it holds from the reviewed commit the whole
+unit that the finding is in, the code around it, the facts about the unit, the
+instruction files, the review config's instructions and the review's note.
+
+It holds nothing else of the change or the codebase. It also holds your message and the earlier
 messages and answers of that finding's discussion, at most 8 of them. The finder
 model receives nothing. The whole request passes the same secret scan as a
 review's requests, so a secret in your message or in an earlier turn is masked,
@@ -97,17 +101,18 @@ answers are kept in the setup folder beside the review, on your machine.
 
 ## What a question sends
 
-[`yu ask`](codebase.md#questions) sends one request to the provider of the
-finder model, repeated once for an unusable answer when the spending check
-allows it, and again after a rate limit. It holds your question, the earlier
-questions and answers of its conversation (at most 8), the codebase facts of
-the commit, the kept codebase summary when a review would send it, and at most
-48 excerpts of source, test and documentation files of the commit chosen by
-the words of your question. Key, certificate and `.env` files, files that
-`.da-yu/ignore` removes, generated and vendored files and the `.da-yu` folder
-are never sent. A secret in your question or an earlier turn is masked, and
-the question is kept masked; a secret in anything else stops the request. The
-conversation is kept in the setup folder, on your machine.
+A question, asked with [`yu ask`](codebase.md#questions), in the terminal app or
+in the web UI, sends one request to the provider of the finder model, repeated
+once for an unusable answer when the spending check allows it, and again after a
+rate limit. It holds your question, the earlier questions and answers of its
+conversation (at most 8), the codebase facts of the commit, the kept codebase
+summary when a review would send it, and at most 48 excerpts of source, test and
+documentation files of the commit chosen by the words of your question. Key,
+certificate and `.env` files, files that `.da-yu/ignore` removes, generated and
+vendored files and the `.da-yu` folder are never sent. A secret in your question
+or an earlier turn is masked, and the question is kept masked; a secret in
+anything else stops the request. The conversation is kept in the setup folder,
+on your machine.
 
 ## Secret scanning
 

@@ -172,7 +172,7 @@ source before you use it.
 `a` on the findings screen opens a discussion of the selected finding with the
 checker, as [`yu discuss`](local-model-review.md#discussing-a-finding)
 does. It works for a finding of any review in the
-[review history](#review-history), and for a review that just finished. A
+[review history](#review-history), codebase reviews included, and for a review that just finished. A
 review that could not be saved has no discussion.
 
 The screen shows the finding, the earlier messages and answers, and a box for

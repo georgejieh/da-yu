@@ -19,6 +19,7 @@ import (
 	"github.com/georgejieh/da-yu/internal/filelock"
 	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/scm"
+	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/repoindex"
 	"github.com/georgejieh/da-yu/spending"
 )
@@ -353,6 +354,23 @@ type trackedTree struct {
 	objects   map[string]string
 	paths     map[string][]string
 	truncated bool
+}
+
+// reviewKeepTimeout is how long a stopped review may take to keep what it
+// found. yu ui waits longer than that for a review when it stops.
+const reviewKeepTimeout = 30 * time.Second
+
+// keepingContext outlives ctx: it ends limit after ctx does, or when the
+// caller cancels it.
+func keepingContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	keep, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		limited, done := wallclock.WithTimeout(keep, limit)
+		defer done()
+		<-limited.Done()
+		cancel()
+	})
+	return keep, func() { stop(); cancel() }
 }
 
 // openTrackingSource opens the sources of a review's head, or returns nil;

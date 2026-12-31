@@ -15,7 +15,9 @@ const (
 	DiscussionAnswered = "answered"
 	// DiscussionUnavailable is a saved finding whose lines, or a source its
 	// verdict cites, the rebuilt context does not hold, for example after the
-	// setup's models or the repository index changed.
+	// setup's models or the repository index changed, or a finding of a
+	// codebase review whose unit the commit does not hold or the budget does
+	// not fit.
 	DiscussionUnavailable = "unavailable"
 	DiscussionRefused     = "refused"
 	DiscussionFailed      = "failed"
@@ -41,8 +43,8 @@ type DiscussionResult struct {
 	Tokens    TokenCount
 }
 
-// Discuss runs the prepared turn of a session NewDiscussionSession made and
-// reads the checker's answer from the run's own records.
+// Discuss runs the prepared turn of a session NewDiscussionSession or
+// NewTargetDiscussionSession made and reads the checker's answer from the run's own records.
 func (s *Session) Discuss(ctx context.Context, prepared runtimecatalog.PreparedReviewRun) (DiscussionResult, error) {
 	if s == nil || !s.discussing {
 		return DiscussionResult{Status: DiscussionFailed}, ErrInvalidSession
@@ -128,9 +130,15 @@ func (s *Session) checkerAnswer(ctx context.Context, prepared runtimecatalog.Pre
 	}
 	// The context task fails this way when the change no longer has lines of
 	// the finding or a cited source cannot be rebuilt, and the candidates task
-	// when no source holds the lines.
-	for _, key := range []string{"context", "candidates"} {
-		if task, ok := state.Task(key); ok && task.Status() == controlplane.TaskRuntimeFailed && task.Failure() == controlplane.RunFailureInvalidInput {
+	// when no source holds the lines. In a codebase session the target task
+	// does when the commit does not hold the unit, and a unit over the budget
+	// is a resource limit of the target or the context task.
+	for _, key := range []string{"target", "context", "candidates"} {
+		task, ok := state.Task(key)
+		if !ok || task.Status() != controlplane.TaskRuntimeFailed {
+			continue
+		}
+		if task.Failure() == controlplane.RunFailureInvalidInput || s.codebase && key != "candidates" && task.Failure() == controlplane.RunFailureResourceLimit {
 			return artifact.Artifact{}, DiscussionResult{Status: DiscussionUnavailable}, nil
 		}
 	}

@@ -51,8 +51,8 @@ func (f *fakeBackend) Ignore(_ context.Context, request reviewapp.IgnoreRequest)
 	return nil
 }
 
-func (f *fakeBackend) Reopen(_ context.Context, key string) error {
-	f.reopened = append(f.reopened, key)
+func (f *fakeBackend) Reopen(_ context.Context, key, kind string) error {
+	f.reopened = append(f.reopened, kind+" "+key)
 	return nil
 }
 
@@ -361,7 +361,7 @@ func TestIIgnoresTheSelectedFindingAndReopensIt(t *testing.T) {
 	a.Update(tea.PasteMsg{Content: "\nnever deployed"})
 	_, cmd := a.Update(press("enter"))
 	run(a, cmd)
-	if len(backend.ignores) != 1 || backend.ignores[0] != (reviewapp.IgnoreRequest{Key: "F-3f9a2c71b0d4", Reason: "test fixture never deployed"}) {
+	if len(backend.ignores) != 1 || backend.ignores[0] != (reviewapp.IgnoreRequest{Key: "F-3f9a2c71b0d4", Kind: reviewapp.FindingKindChange, Reason: "test fixture never deployed"}) {
 		t.Fatalf("asked %+v", backend.ignores)
 	}
 	if finding := a.findings.review.Findings[0]; !finding.Ignored || finding.IgnoreReason != "test fixture never deployed" || a.findings.ignoring {
@@ -376,7 +376,7 @@ func TestIIgnoresTheSelectedFindingAndReopensIt(t *testing.T) {
 		t.Fatalf("the all level:\n%s", view(a))
 	}
 	run(a, a.key("i"))
-	if len(backend.reopened) != 1 || backend.reopened[0] != "F-3f9a2c71b0d4" || a.findings.review.Findings[0].Ignored || len(backend.ignores) != 1 {
+	if len(backend.reopened) != 1 || backend.reopened[0] != "change F-3f9a2c71b0d4" || a.findings.review.Findings[0].Ignored || len(backend.ignores) != 1 {
 		t.Fatalf("reopen: %v %+v", backend.reopened, a.findings.review.Findings[0])
 	}
 	a.selectFinding(1)
@@ -391,6 +391,36 @@ func TestIIgnoresTheSelectedFindingAndReopensIt(t *testing.T) {
 	a.findings.review.Findings[0].Side = "base"
 	if run(a, a.key("i")); a.findings.ignoring || len(backend.ignores) != 1 || !strings.Contains(a.status, "on removed lines") {
 		t.Fatalf("a finding on removed lines: %q", a.status)
+	}
+}
+
+// i on a codebase review's finding names that kind, and marks only the
+// findings of codebase reviews that have the key.
+func TestIIgnoresACodebaseFinding(t *testing.T) {
+	home := readyHome()
+	home.History[0].Review.Findings[0].Key = "F-3f9a2c71b0d4"
+	change := home.History[0]
+	change.Review.Findings = append([]reviewapp.Finding{}, change.Review.Findings...)
+	home.History[0].Review.Kind, home.History[0].Review.Base = reviewapp.KindCodebase, ""
+	home.History = append(home.History, change)
+	backend := &fakeBackend{home: home}
+	a := newTestApp(t, backend)
+	a.Update(press("f"))
+	a.Update(press("i"))
+	a.Update(press("x"))
+	_, cmd := a.Update(press("enter"))
+	run(a, cmd)
+	if len(backend.ignores) != 1 || backend.ignores[0].Kind != reviewapp.FindingKindCodebase {
+		t.Fatalf("asked %+v", backend.ignores)
+	}
+	if last := len(a.home.History) - 1; !a.findings.review.Findings[0].Ignored || a.home.History[last].Review.Findings[0].Ignored {
+		t.Fatalf("shown %+v, change %+v", a.findings.review.Findings[0], a.home.History[last].Review.Findings[0])
+	}
+	a.findings.level = diagnostics.StrictnessAll
+	a.findings.shown, a.findings.cursor = shownFindings(a.findings.review.Findings, a.findings.level), 0
+	run(a, a.key("i"))
+	if len(backend.reopened) != 1 || backend.reopened[0] != "codebase F-3f9a2c71b0d4" {
+		t.Fatalf("reopened %v", backend.reopened)
 	}
 }
 

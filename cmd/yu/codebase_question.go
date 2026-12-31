@@ -116,12 +116,14 @@ func askCodebase(ctx context.Context, checkout, dir string, request reviewapp.Qu
 	sources, searchCut := questionSources(ctx, files, question)
 	input := review.CodebaseQuestionInput{Question: question, Earlier: earlierQuestionTurns(conversation), Facts: source.ranked(), Sources: sources}
 	answer, problem := sendQuestion(ctx, repo, commit, input, stored, files, notices)
+	answered := reviewapp.QuestionResult{Requests: answer.requests, CostMicroUSD: answer.costMicroUSD, CostKnown: answer.costKnown}
 	if problem != nil {
-		return refuse(problem.code, problem.text, problem.next...)
+		answered.Code, answered.Problem, answered.Hint = problem.code, problem.text, strings.Join(problem.next, "\n")
+		return answered
 	}
 	turn := answeredQuestionTurn(answer, commit, stored, searchCut)
 	turn.At = questionTime(folder, spendingNow())
-	answered := reviewapp.QuestionResult{Conversation: conversation.ID, Head: isHead, Turn: &turn, Kept: true}
+	answered.Conversation, answered.Head, answered.Turn, answered.Kept = conversation.ID, isHead, &turn, true
 	conversation.Turns = append(conversation.Turns, turn)
 	if err := keepConversation(ctx, folder, conversation); err != nil {
 		answered.Kept, answered.Code = false, 1
@@ -140,7 +142,7 @@ func questionConversation(folder, checkout string, request reviewapp.QuestionReq
 	if request.Continue {
 		kept := checkoutConversations(folder, checkout)
 		if len(kept) == 0 {
-			return refuse(2, "this checkout has no conversation to continue. Nothing was sent.", "yu ask QUESTION")
+			return refuse(2, "this checkout has no conversation to continue. Nothing was sent.", newConversationHint)
 		}
 		id = kept[0].ID
 	}
@@ -148,16 +150,16 @@ func questionConversation(folder, checkout string, request reviewapp.QuestionReq
 	var err error
 	if id != "" {
 		if conversation, size, err = readConversation(folder, id); err != nil {
-			return refuse(2, fmt.Sprintf("conversation %s cannot be read (%s). Nothing was sent.", id, terminalText(err.Error(), 200)), "yu ask QUESTION")
+			return refuse(2, fmt.Sprintf("conversation %s cannot be read (%s). Nothing was sent.", id, terminalText(err.Error(), 200)), newConversationHint)
 		}
 		if !sameCheckout(conversation.Checkout, checkout) {
-			return refuse(2, fmt.Sprintf("conversation %s belongs to another checkout of this repository. Nothing was sent.", id), "yu ask QUESTION")
+			return refuse(2, fmt.Sprintf("conversation %s belongs to another checkout of this repository. Nothing was sent.", id), newConversationHint)
 		}
 	} else if conversation.ID, err = newConversationID(); err != nil {
 		return refuse(1, fmt.Sprintf("a conversation ID could not be made (%v). Nothing was sent.", err))
 	}
 	if size+maxQuestionTurnBytes > fileauthority.MaxProtectedWriteBytes {
-		return refuse(3, fmt.Sprintf("conversation %s has no room for another question. Nothing was sent; ask it in a new conversation.", conversation.ID), "yu ask QUESTION")
+		return refuse(3, fmt.Sprintf("conversation %s has no room for another question. Nothing was sent; ask it in a new conversation.", conversation.ID), newConversationHint)
 	}
 	return conversation, nil
 }
@@ -180,18 +182,21 @@ func earlierQuestionTurns(conversation reviewapp.Conversation) []review.Codebase
 }
 
 // questionAnswer is the answer to a sent question, with what its request
-// carried, the sources left out of it, its run ID and its cost.
+// carried, the sources left out of it, its run ID, and the requests sent and
+// their cost.
 type questionAnswer struct {
 	localreview.CodebaseAnswerResult
 	sent         review.CodebaseQuestionSent
 	sourcesCut   int
 	runID        string
+	requests     int
 	costMicroUSD uint64
 	costKnown    bool
 }
 
 // sendQuestion fits the question request of input to the setup's finder
-// route, sends it within the spending limits and records its cost.
+// route, sends it within the spending limits and records its cost. A problem
+// comes with what was sent and its cost.
 func sendQuestion(ctx context.Context, repo repositorySetup, commit string, input review.CodebaseQuestionInput, stored storedSummary, files review.SanitizationFiles, notices io.Writer) (questionAnswer, *setupProblem) {
 	refuse := func(code int, text string, next ...string) (questionAnswer, *setupProblem) {
 		return questionAnswer{}, &setupProblem{code: code, text: text, next: next}
@@ -226,7 +231,7 @@ func sendQuestion(ctx context.Context, repo repositorySetup, commit string, inpu
 	request, sourcesCut, err := composeQuestion(scope.Identity(), commit, input, stored.sendable(), budget)
 	switch {
 	case errors.Is(err, errQuestionDoesNotFit):
-		return refuse(3, "the question and the earlier turns of its conversation alone do not fit the context of the smallest finder route. Nothing was sent; ask a shorter question, or ask it in a new conversation.", "yu ask QUESTION")
+		return refuse(3, "the question and the earlier turns of its conversation alone do not fit the context of the smallest finder route. Nothing was sent; ask a shorter question, or ask it in a new conversation.", newConversationHint)
 	case err != nil:
 		return refuse(1, "the question request could not be built. Nothing was sent.")
 	}
@@ -246,6 +251,7 @@ func sendQuestion(ctx context.Context, repo repositorySetup, commit string, inpu
 	inputs.answerRetry = notingRefusal(inputs.spending.allowAnswerRetry, &retryRefused)
 	result, sendErr := askModel(execution, options, inputs, scope, request, files)
 	spent, spentKnown := codebaseRequestCost(result.Spend)
+	sent := questionAnswer{requests: int(result.Spend.RequestsSent + result.Spend.Plan.RequestsSent), costMicroUSD: spent, costKnown: spentKnown}
 	inputs.spending.recordCost(scope.ReviewRunID(), result.Spend, spent, spentKnown)
 	inputs.chatGPT.finish(execution)
 	if sendErr != nil {
@@ -253,14 +259,14 @@ func sendQuestion(ctx context.Context, repo repositorySetup, commit string, inpu
 		if retryRefused.Load() {
 			code, why = 3, "the model's answer was not a usable answer, and it was not asked again because that could pass a key's spending limit."
 		}
-		if result.Spend.RequestsSent == 0 && result.Spend.Plan.RequestsSent == 0 && !errors.As(sendErr, new(review.CodebaseSecretError)) {
+		if sent.requests == 0 && !errors.As(sendErr, new(review.CodebaseSecretError)) {
 			why += " Nothing was sent."
 		}
-		return refuse(code, why)
+		return sent, &setupProblem{code: code, text: why}
 	}
 	inputs.spending.finish()
-
-	return questionAnswer{CodebaseAnswerResult: result, sent: request.Sent(), sourcesCut: sourcesCut, runID: scope.ReviewRunID(), costMicroUSD: spent, costKnown: spentKnown}, nil
+	sent.CodebaseAnswerResult, sent.sent, sent.sourcesCut, sent.runID = result, request.Sent(), sourcesCut, scope.ReviewRunID()
+	return sent, nil
 }
 
 // askModel sends the question's one request in a codebase session of its
@@ -383,6 +389,9 @@ func runAsk(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	} else if result.Turn != nil {
 		fmt.Fprint(stdout, questionText(result))
 	}
+	if result.Turn == nil && result.Requests > 0 {
+		fmt.Fprintln(stderr, reviewapp.SentText(result.Requests, result.CostMicroUSD, result.CostKnown))
+	}
 	if result.Code != 0 {
 		var next []string
 		if result.Hint != "" {
@@ -413,17 +422,28 @@ func questionText(result reviewapp.QuestionResult) string {
 		}
 		fmt.Fprintf(&b, "- %s (%s)\n", safe(statement.Text), strings.Join(cites, "; "))
 	}
+	fmt.Fprintf(&b, "\n%s\n", strings.Join(questionDetails(*t, result.Head), "\n"))
+	if result.Kept {
+		fmt.Fprintf(&b, "Conversation %s. Ask a follow-up with: yu ask --continue \"...\"\n", result.Conversation)
+	}
+	return b.String()
+}
+
+// questionDetails are the lines under the answer of t: the commit it
+// describes, what was sent and left out, what was dropped from the answer,
+// and the cost. head says the commit is HEAD.
+func questionDetails(t reviewapp.QuestionTurn, head bool) []string {
 	describes := "Describes commit " + initShort(t.Commit)
-	if result.Head {
+	if head {
 		describes += ", HEAD"
 	}
-	fmt.Fprintf(&b, "\n%s; model text, checked only for its citations: a citation shows the lines were sent, not that the statement follows from them.\n", describes)
+	lines := []string{describes + "; model text, checked only for its citations: a citation shows the lines were sent, not that the statement follows from them."}
 	sentence := "kept codebase summary: none."
 	if summary := localreview.CodebaseSummary(t.Sent.Summary); summary.State != localreview.CodebaseSummaryNone {
 		sentence = strings.TrimPrefix(localreview.CodebaseSummarySentence(&summary), "Codebase summary")
 		sentence = "kept codebase summary" + sentence
 	}
-	fmt.Fprintf(&b, "Sent %d source excerpt%s (%d bytes); %s\n", t.Sent.Sources, initPlural(t.Sent.Sources), t.Sent.SourceBytes, safe(sentence))
+	lines = append(lines, fmt.Sprintf("Sent %d source excerpt%s (%d bytes); %s", t.Sent.Sources, initPlural(t.Sent.Sources), t.Sent.SourceBytes, terminalText(sentence, 600)))
 	var left []string
 	for _, n := range []struct {
 		count int
@@ -439,14 +459,10 @@ func questionText(result reviewapp.QuestionResult) string {
 		left = append(left, "the search for sources stopped at its bound")
 	}
 	if len(left) > 0 {
-		fmt.Fprintf(&b, "Left out to fit: %s.\n", strings.Join(left, ", "))
+		lines = append(lines, fmt.Sprintf("Left out to fit: %s.", strings.Join(left, ", ")))
 	}
 	if t.DroppedCitations > 0 || t.SecretStatements > 0 {
-		fmt.Fprintf(&b, "Dropped from the answer: %d citation%s that did not check, %d statement%s holding a secret.\n", t.DroppedCitations, initPlural(t.DroppedCitations), t.SecretStatements, initPlural(t.SecretStatements))
+		lines = append(lines, fmt.Sprintf("Dropped from the answer: %d citation%s that did not check, %d statement%s holding a secret.", t.DroppedCitations, initPlural(t.DroppedCitations), t.SecretStatements, initPlural(t.SecretStatements)))
 	}
-	fmt.Fprintln(&b, discussionCostLine(reviewapp.DiscussionTurn{CostMicroUSD: t.CostMicroUSD, CostKnown: t.CostKnown}))
-	if result.Kept {
-		fmt.Fprintf(&b, "Conversation %s. Ask a follow-up with: yu ask --continue \"...\"\n", result.Conversation)
-	}
-	return b.String()
+	return append(lines, discussionCostLine(reviewapp.DiscussionTurn{CostMicroUSD: t.CostMicroUSD, CostKnown: t.CostKnown}))
 }

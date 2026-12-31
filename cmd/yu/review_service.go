@@ -31,42 +31,59 @@ func startServiceReview(parent context.Context, checkout string, request reviewa
 }
 
 func serviceReview(ctx context.Context, checkout string, request reviewapp.ReviewRequest, run *reviewapp.Run) reviewapp.Result {
-	note, err := readReviewNote(request.Note, "")
-	if err != nil {
-		return reviewapp.Result{Code: 2, Problem: err.Error() + ". Nothing was sent."}
+	repo, options, refused := serviceReviewOptions(ctx, checkout, request)
+	if refused != nil {
+		problem, hint := appSetupProblem(refused, checkout)
+		return reviewapp.Result{Code: refused.code, Problem: problem, Hint: hint}
 	}
-	options, problem := reviewKindOptions(request)
-	if problem != "" {
-		return reviewapp.Result{Code: 2, Problem: problem}
-	}
-	repo, unusable := reviewSetup(ctx, checkout, discoverSetupDirectory(ctx, checkout))
-	if unusable != nil {
-		return reviewapp.Result{Code: unusable.code, Problem: unusable.text, Hint: strings.Join(unusable.next, "\n")}
-	}
-	notices := &noticeWriter{emit: run.Emit}
+	notices := &noticeWriter{emit: func(event reviewapp.Event) {
+		event.Text = withoutCheckoutPath(event.Text, checkout)
+		run.Emit(event)
+	}}
 	defer notices.flush()
 	ctx = withReviewProgress(ctx, eventReviewProgress(run.Emit))
-	options.format, options.checks, options.noChecks, options.modelChecks, options.note = "json", request.Checks == "run", request.Checks == "skip", request.ModelChecks, note
+	if options.codebase {
+		return serviceCodebaseReview(ctx, checkout, repo, options, request, notices)
+	}
 	var document bytes.Buffer
 	latest := runLatestChange(ctx, latestReviewPrinter(ctx, notices, checkout), repo, options, &document, notices)
 	latest.uncommitted.remove()
 	result := reviewapp.Result{Code: latest.code, RecordID: latest.recordID}
 	if latest.outcome.view == nil {
 		notices.flush()
-		result.Problem = notices.last()
+		result.Problem = withoutCheckoutPath(notices.last(), checkout)
 		return result
 	}
 	result.Review = appReview(latest.outcome.view, latest.base, latest.head)
-	result.Review.Note, result.Review.Branch, result.Review.Kind = note, latest.branch, latest.kind
+	result.Review.Note, result.Review.Branch, result.Review.Kind = options.note, latest.branch, latest.kind
 	result.Review.LinkedIssues = recordedLinkedIssues(latest.linkedIssues)
 	result.Review.Strictness = keptStrictness(latest.configStrictness)
 	return result
+}
+
+// serviceReviewOptions are the setup of checkout and the flags of
+// `yu review` for request, or why it cannot run.
+func serviceReviewOptions(ctx context.Context, checkout string, request reviewapp.ReviewRequest) (repositorySetup, latestReviewOptions, *setupProblem) {
+	note, err := readReviewNote(request.Note, "")
+	if err != nil {
+		return repositorySetup{}, latestReviewOptions{}, &setupProblem{code: 2, text: err.Error() + ". Nothing was sent."}
+	}
+	options, problem := reviewKindOptions(request)
+	if problem != "" {
+		return repositorySetup{}, options, &setupProblem{code: 2, text: problem}
+	}
+	options.format, options.checks, options.noChecks, options.modelChecks, options.note = "json", request.Checks == "run", request.Checks == "skip", request.ModelChecks, note
+	repo, unusable := reviewSetup(ctx, checkout, discoverSetupDirectory(ctx, checkout))
+	return repo, options, unusable
 }
 
 // reviewKindOptions are the flags of `yu review` that pick the request's
 // kind of review, or why the request cannot run.
 func reviewKindOptions(request reviewapp.ReviewRequest) (latestReviewOptions, string) {
 	var options latestReviewOptions
+	if request.Kind != reviewKindCodebase && (request.Path != "" || request.MaxUnits != 0 || request.MaxCostMicroUSD != nil || request.EstimateID != "" || request.Fresh) {
+		return options, "A folder, a unit limit, a cost cap, an estimate and starting over are only for a codebase review. Nothing was sent."
+	}
 	switch request.Kind {
 	case "":
 	case reviewKindBranch:
@@ -86,7 +103,13 @@ func reviewKindOptions(request reviewapp.ReviewRequest) (latestReviewOptions, st
 		}
 		return options, ""
 	case reviewKindCodebase:
-		return options, "A codebase review starts only from the command line: yu review --codebase. Nothing was sent."
+		if problem := codebaseRequestProblem(request); problem != "" {
+			return options, problem
+		}
+		options.codebase, options.path, options.units, options.fresh = true, request.Path, request.MaxUnits, request.Fresh
+		if request.MaxCostMicroUSD != nil {
+			options.maxCostMicroUSD, options.maxCostSet = *request.MaxCostMicroUSD, true
+		}
 	default:
 		return options, "There is no kind of review named " + strconv.Quote(appText(request.Kind)) + ". Nothing was sent."
 	}

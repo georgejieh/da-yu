@@ -183,7 +183,9 @@ When everything fits, one request is sent. If something has to be left out to fi
 
 ### Cost and consent
 
-Before anything is sent, the command prints how many requests it will send, their bytes and the estimate, then asks `Start?`. The default answer is no. This is the same flow as [`yu review --codebase`](commands.md#reviewing-existing-code). Without a terminal, it starts only when `--max-cost` is given or every route costs nothing. Without `--max-cost`, it stops starting requests once more than 1.5 times the expected cost is spent. Each request, the merge included, is reserved against the cap and against your [spending limits](spending-limits.md) before it is sent, and its spend is recorded in the usage ledger. A key's limit is strict here. If the cap or a limit stops the summary partway through, an answer retry would pass the cap or a limit, or a key's spend cannot be written to the usage ledger, nothing is kept and the command says what was spent.
+Before anything is sent, the command prints how many requests it will send, their bytes and the estimate, then asks `Start?`. The default answer is no. This is the same flow as [`yu review --codebase`](commands.md#reviewing-existing-code). Without a terminal, it starts only when `--max-cost` is given or every route costs nothing. Without `--max-cost`, it stops starting requests once more than 1.5 times the expected cost is spent. Each request, the merge included, is reserved against the cap and against your [spending limits](spending-limits.md) before it is sent, and its spend is recorded in the usage ledger. A key's limit is strict here, and a codebase review running in the same app counts against it too. Work of another command at the same time is not counted. If the cap or a limit stops the summary partway through, an answer retry would pass the cap or a limit, or a key's spend cannot be written to the usage ledger, nothing is kept and the command says what was spent.
+
+One summary of a setup is written at a time. The command holds `summary-write.lock` in the setup folder from its estimate to its end, the time at `Start?` included, and another one is refused meanwhile, also from the [terminal app](terminal-app.md#the-codebase-summary) and the [web UI](web-ui.md#the-codebase-summary). An estimate there holds the lock too while it runs.
 
 ### The steering file
 
@@ -213,7 +215,7 @@ The summary is kept as `codebase/summary-COMMIT.json` in the setup folder, where
 | --- | --- |
 | `0` | The summary was written and kept. |
 | `1` | The folder is not inside a Git checkout, `--directory` is not usable, the index or the map of the commit could not be read, the setup has no finder route, the facts alone do not fit the finder route, the model's answer stayed invalid after a retry, the answer scan could not check an answer, no statement was left, or the record could not be written. |
-| `2` | A usage error, a `--commit` that names no commit, a setup made for another checkout, a setup whose review runs as an investigation or with retained memory, an unreadable or non-text steering file, an ignore file that cannot be applied in full, a cap below the first request, no terminal and no `--max-cost` on a paid route, or `no` (or Ctrl-C) at the question. |
+| `2` | A usage error, a `--commit` that names no commit, a setup made for another checkout, a setup whose review runs as an investigation or with retained memory, an unreadable or non-text steering file, an ignore file that cannot be applied in full, a cap below the first request, another summary of the setup in progress, no terminal and no `--max-cost` on a paid route, or `no` (or Ctrl-C) at the question. |
 | `3` | No setup, a missing key, a key at its spending limit, routes, a policy or a secret scanner that would not load, a secret found in the request, a request refused by the policy or the provider, a stop at the cap partway or before an answer retry, spend that could not be recorded, or a stop with Ctrl-C after the question. |
 | `4` | The setup cannot be used. |
 
@@ -254,7 +256,7 @@ The secret scan reads every text of the request. A secret in the question or an 
 
 ### Cost
 
-A question costs as a discussion turn does: there is no estimate and no question before it is sent. It is refused when a key is at its [spending limit](spending-limits.md) or the ChatGPT plan's limit is reached. Its spend is recorded in the usage ledger under a run ID that starts with `question-`, as [a review's spend is recorded](spending-limits.md#what-a-review-does), and the limits are checked as for a review. An answer that was cut off, or that is not a usable answer after a normal stop, is asked for once more when that retry could not reach a key's limit; when it could, the command says the retry was not sent and exits 3. A refusal by the model is not asked again.
+A question costs as a discussion turn does: there is no estimate and no question before it is sent. It is refused when a key is at its [spending limit](spending-limits.md) or the ChatGPT plan's limit is reached. Its spend is recorded in the usage ledger under a run ID that starts with `question-`, as [a review's spend is recorded](spending-limits.md#what-a-review-does), and the limits are checked as for a review. An answer that was cut off, or that is not a usable answer after a normal stop, is asked for once more when that retry could not reach a key's limit; when it could, the command says the retry was not sent and exits 3. A refusal by the model is not asked again. When there is no answer, the command says how many requests were sent and what they cost.
 
 ### Conversations
 

@@ -361,6 +361,7 @@ func TestConversationsAreReadStrictly(t *testing.T) {
 		"cost":                  func(t *reviewapp.QuestionTurn) { t.CostMicroUSD = maxQuestionCostMicroUSD + 1 },
 		"tokens":                func(t *reviewapp.QuestionTurn) { t.TokensKnown, t.InputTokens = true, maxQuestionTokens+1 },
 		"unknown tokens":        func(t *reviewapp.QuestionTurn) { t.OutputTokens = 5 },
+		"details":               func(t *reviewapp.QuestionTurn) { t.Details = []string{"Cost: $0.00."} },
 		"relative checkout":     func(*reviewapp.QuestionTurn) { c.Checkout = "checkout" },
 	} {
 		tampered := askTestTurn()

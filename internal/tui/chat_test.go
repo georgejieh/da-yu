@@ -107,6 +107,21 @@ func TestDiscussionSendsAMessageAndShowsTheAnswer(t *testing.T) {
 	}
 }
 
+// The findings of a codebase review are discussed as those of a change are.
+func TestACodebaseFindingIsDiscussed(t *testing.T) {
+	home := readyHome()
+	reviewed := &home.History[0].Review
+	reviewed.Kind, reviewed.Base, reviewed.Codebase = reviewapp.KindCodebase, "", &reviewapp.CodebaseScope{Path: ".", Units: 1, UnitsFinished: 1}
+	reviewed.Findings = reviewed.Findings[:1]
+	backend := &fakeBackend{home: home}
+	a := openedChat(t, backend)
+	typeText(a, "Why?")
+	a.Update(startTurn(t, a, press("enter"))())
+	if want := (reviewapp.DiscussionRequest{RecordID: home.History[0].ID, Finding: "f1", Message: "Why?"}); len(backend.asked) != 1 || backend.asked[0] != want {
+		t.Fatalf("asked %+v", backend.asked)
+	}
+}
+
 // Ctrl-R asks for a re-check; a withdrawn finding is marked, and an unknown
 // cost is said to be one.
 func TestDiscussionRecheckWithdrawsAFinding(t *testing.T) {

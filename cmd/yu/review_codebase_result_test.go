@@ -302,7 +302,7 @@ func TestCodebaseReviewProgressAndCapText(t *testing.T) {
 		t.Fatal("reservation refused")
 	}
 	costCap.Settle(30_000, 20_000, true)
-	want := "Stopped at the cost cap after 1 of 3 units ($0.02 spent). The next run may cost up to $0.09, which could pass the cap of $0.10. Continue with yu review --codebase --max-cost 0.11 or more."
+	want := "Stopped at the cost cap after 1 of 3 units ($0.02 spent). The next run may cost up to $0.09, which could pass the cap of $0.10. To continue, run the same command with --max-cost 0.11 or more."
 	if got := capRefusal(costCap, 90_000, 1, 3); got != want {
 		t.Fatalf("cap %q", got)
 	}

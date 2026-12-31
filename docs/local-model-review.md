@@ -866,7 +866,7 @@ turn could not be kept: the document is printed and the command exits `1`.
 
 `--finding` is the finding's rank in the saved review. Without `--review
 RECORD_ID`, the turn is about the newest review in the
-[review history](terminal-app.md#review-history). A record ID is the file name
+[review history](terminal-app.md#review-history), of any kind. A record ID is the file name
 of the review in the `reviews` folder of the setup folder, without `.json`.
 
 A turn asks the checker one question. The request can be sent again: once more
@@ -898,6 +898,26 @@ models were swapped after the review, the original finder never checks its own
 finding: the turn is refused and nothing is sent. A review saved before the
 record named that model is refused too, since no verdict on its findings could
 be called independent. Run the review again to discuss them.
+
+### A finding of a codebase review
+
+A turn about a finding of a [codebase review](commands.md#reviewing-existing-code)
+sends the whole unit that the finding is in, as the review's checker got it: the
+unit's files or parts of files at the reviewed commit, what the repository index
+selects for them, the facts about the unit, the repository's instruction files
+and the reviewer note. It does not send learnings, the kept codebase summary or
+the results of the repository's checks. `HEAD` can have moved on since, as long
+as the checkout still holds the commit. A unit is larger than the sources of one
+finding of a change, so a turn can cost more.
+
+The review's record keeps the lines of each unit with a finding and the token
+ratios that sized the units. The turn is refused and nothing is sent when the
+record does not hold the unit, when the finding is not on lines of the unit, when
+the commit does not hold the unit's files and lines, or when the unit no longer
+fits the models' source budget, for example after you changed the models. Then
+run the review again.
+
+### What a turn sends and returns
 
 The request carries a `discussion` object, labeled `person_stated_unverified`:
 your message, whether it is a `question` or a `recheck`, and up to 8 earlier

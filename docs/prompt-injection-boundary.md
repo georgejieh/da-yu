@@ -226,7 +226,7 @@ From generation context version 20, a review's finder requests may carry the [ke
 
 ## Finding discussions
 
-A [finding discussion](local-model-review.md#discussing-a-finding) turn is a verification request of one saved finding with a `discussion` object. Its task is `finding_discussion`, and it binds its own pinned contract and the `model-finding-discussion-v1` output schema. The person's message and the earlier turns are handled like the reviewer note:
+A [finding discussion](local-model-review.md#discussing-a-finding) turn is a verification request of one saved finding with a `discussion` object. Its task is `finding_discussion`, or `target_finding_discussion` for a finding of a codebase review, and it binds its own pinned contract and the `model-finding-discussion-v1` output schema. The person's message and the earlier turns are handled like the reviewer note:
 
 - They are JSON string values in the user message only, labeled `person_stated_unverified`, and they never change the run plan, policy, routing or source selection.
 - The message and each earlier turn carry `risk_flags` from the same content rules. The message has the reviewer note's text rules and a 2 KiB bound. At most the 8 newest earlier turns and 16 KiB of their text are sent; older turns are counted, not sent.

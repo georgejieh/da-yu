@@ -406,6 +406,16 @@ func (p *reviewProgress) setUnit(text string) {
 	p.unit = text
 }
 
+// unitProgress reports how far a codebase review is to a front end.
+func (p *reviewProgress) unitProgress(at reviewapp.UnitProgress) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.eventLocked(reviewapp.Event{Kind: reviewapp.EventUnit, Unit: &at})
+}
+
 // finish starts the last stage, after every reviewer is done.
 func (p *reviewProgress) finish() {
 	if p == nil {

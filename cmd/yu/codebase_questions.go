@@ -140,7 +140,7 @@ func validCheckoutPath(p string) bool {
 func validQuestionTurn(t reviewapp.QuestionTurn) bool {
 	question, err := review.DiscussionMessageText(t.Question)
 	summary := localreview.CodebaseSummary(t.Sent.Summary)
-	if err != nil || question != t.Question || t.At.IsZero() || !commitDigest.MatchString(t.Commit) || len(t.Statements) > review.MaxAnswerStatements ||
+	if err != nil || question != t.Question || t.Details != nil || t.At.IsZero() || !commitDigest.MatchString(t.Commit) || len(t.Statements) > review.MaxAnswerStatements ||
 		t.DroppedCitations < 0 || t.DroppedCitations > review.MaxAnswerStatements*review.MaxAnswerCitations || t.SecretStatements < 0 || t.SecretStatements > review.MaxAnswerStatements ||
 		!review.ValidCodebaseSummaryModel(t.Provider) || !review.ValidCodebaseSummaryModel(t.Route) || !review.ValidCodebaseSummaryModel(t.Model) || !questionRunID.MatchString(t.RunID) ||
 		!summary.Valid() || t.Sent.Sources < 0 || t.Sent.Sources > review.MaxQuestionSources || t.Sent.SourceBytes < 0 || t.Sent.SourceBytes > review.MaxQuestionSources*review.MaxQuestionSourceBytes ||

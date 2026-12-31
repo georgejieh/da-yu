@@ -42,12 +42,13 @@ type Backend interface {
 	Brief(ctx context.Context, recordID, finding string) (string, error)
 	// Ignore ignores the tracked finding with the request's key in later
 	// reviews, and Reopen lifts the ignore. Both fail with
-	// reviewapp.ErrUnknownFinding for a key no tracked finding has; Ignore
-	// with reviewapp.ErrBaseSideFinding for a finding on removed lines and
-	// reviewapp.ErrLinesUnknown for one whose lines were not recorded, and
-	// Reopen with reviewapp.ErrNotIgnored for one that is not ignored.
+	// reviewapp.ErrUnknownFinding for a key no tracked finding of the kind
+	// has, and with reviewapp.ErrBothKinds for a key of both kinds when the
+	// kind is empty; Ignore with reviewapp.ErrBaseSideFinding for a finding
+	// on removed lines and reviewapp.ErrLinesUnknown for one whose lines were
+	// not recorded, and Reopen with reviewapp.ErrNotIgnored for one that is not ignored.
 	Ignore(ctx context.Context, request reviewapp.IgnoreRequest) error
-	Reopen(ctx context.Context, key string) error
+	Reopen(ctx context.Context, key, kind string) error
 	// SaveLearning keeps the request's text as a learning, as `yu learn add`
 	// does, and returns it. Learnings lists the learnings of the repository,
 	// and ChangeLearning enables, disables or removes one: command is
@@ -426,7 +427,8 @@ func (s *Server) changeFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	var request reviewapp.IgnoreRequest
 	ignore := r.URL.Path == "/api/findings/ignore"
-	valid := readBody(r, maxIgnoreRequestBytes, &request) && reviewapp.ValidFindingKey(request.Key)
+	valid := readBody(r, maxIgnoreRequestBytes, &request) && reviewapp.ValidFindingKey(request.Key) &&
+		(request.Kind == "" || request.Kind == reviewapp.FindingKindChange || request.Kind == reviewapp.FindingKindCodebase)
 	if ignore {
 		_, err := reviewapp.IgnoreReason(request.Reason)
 		valid = valid && err == nil
@@ -434,19 +436,19 @@ func (s *Server) changeFinding(w http.ResponseWriter, r *http.Request) {
 		valid = valid && request.Reason == ""
 	}
 	if !valid {
-		writeError(w, http.StatusBadRequest, "the request needs a finding key, and to ignore one a one-line reason of at most "+strconv.Itoa(reviewapp.MaxIgnoreReasonBytes)+" bytes")
+		writeError(w, http.StatusBadRequest, "the request needs a finding key, a kind of change or codebase if it gives one, and to ignore a finding a one-line reason of at most "+strconv.Itoa(reviewapp.MaxIgnoreReasonBytes)+" bytes")
 		return
 	}
 	var err error
 	if ignore {
 		err = s.backend.Ignore(r.Context(), request)
 	} else {
-		err = s.backend.Reopen(r.Context(), request.Key)
+		err = s.backend.Reopen(r.Context(), request.Key, request.Kind)
 	}
 	switch {
 	case errors.Is(err, reviewapp.ErrUnknownFinding):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, reviewapp.ErrNotIgnored), errors.Is(err, reviewapp.ErrBaseSideFinding), errors.Is(err, reviewapp.ErrLinesUnknown):
+	case errors.Is(err, reviewapp.ErrBothKinds), errors.Is(err, reviewapp.ErrNotIgnored), errors.Is(err, reviewapp.ErrBaseSideFinding), errors.Is(err, reviewapp.ErrLinesUnknown):
 		writeError(w, http.StatusConflict, err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, err.Error())

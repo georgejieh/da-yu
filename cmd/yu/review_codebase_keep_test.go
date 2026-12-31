@@ -206,8 +206,8 @@ func TestCodebaseAndChangeFindingsAreTrackedApart(t *testing.T) {
 }
 
 // A codebase review is kept in the review history as one record of kind
-// codebase, with no base; yu brief prints it, and a discussion of its
-// findings is refused before anything is sent.
+// codebase, with no base; yu brief prints it, and its findings can be
+// discussed.
 func TestACodebaseReviewIsKeptInTheHistory(t *testing.T) {
 	checkout := codebaseUnitsCheckout(t)
 	dir := latestChangeSetup(t, checkout)
@@ -219,12 +219,14 @@ func TestACodebaseReviewIsKeptInTheHistory(t *testing.T) {
 		t.Fatalf("history %+v", records)
 	}
 	kept := records[0].Review
-	scope := reviewapp.CodebaseScope{Path: ".", Units: 3, UnitsFinished: 3, Files: result.Coverage.Files, PlannedFiles: result.Coverage.PlannedFiles}
-	if kept.Kind != reviewKindCodebase || kept.Base != "" || kept.Head != result.HeadDigest || !kept.Finished || kept.Status != "findings" || kept.Codebase == nil || *kept.Codebase != scope || len(kept.Findings) != len(result.Findings) {
+	if kept.Kind != reviewKindCodebase || kept.Base != "" || kept.Head != result.HeadDigest || !kept.Finished || kept.Status != "findings" || kept.Codebase == nil || len(kept.Findings) != len(result.Findings) {
 		t.Fatalf("kept %+v", kept)
 	}
+	if scope := kept.Codebase; scope.Path != "." || scope.Units != 3 || scope.UnitsFinished != 3 || scope.Files != result.Coverage.Files || scope.PlannedFiles != result.Coverage.PlannedFiles || scope.FindingsNotKept != 0 || scope.UnitsLeftOut != 0 || scope.Stop != "" {
+		t.Fatalf("kept scope %+v", scope)
+	}
 	for i, finding := range kept.Findings {
-		if finding.Key != result.Findings[i].Key || finding.Rank != i+1 || len(finding.Finders) != 0 {
+		if finding.Key != result.Findings[i].Key || finding.Rank != i+1 || len(finding.Finders) != 1 {
 			t.Fatalf("finding %d: %+v", i, finding)
 		}
 	}
@@ -234,7 +236,7 @@ func TestACodebaseReviewIsKeptInTheHistory(t *testing.T) {
 	}
 	sent := len(transport.requests)
 	answer := discussFinding(t.Context(), checkout, dir, reviewapp.DiscussionRequest{RecordID: records[0].ID, Finding: kept.Findings[0].Identity, Message: "Is this reachable?"}, io.Discard)
-	if answer.Code != 3 || !strings.Contains(answer.Problem, "is a codebase review, whose findings cannot be discussed yet. Nothing was sent.") || len(transport.requests) != sent {
+	if answer.Code != 0 || answer.Turn == nil || len(transport.requests) != sent+1 {
 		t.Fatalf("discussion %+v", answer)
 	}
 }

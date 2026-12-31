@@ -109,6 +109,12 @@ var errCheckoutNoHead = errors.New("HEAD names no commit")
 // HEAD's commit as the head, with no base: a setup that names no commits checks
 // that HEAD can be read, and every review picks its own commits.
 func resolveLocalCheckoutHead(ctx context.Context, directory string) (localCheckoutSource, error) {
+	return resolveLocalCheckoutCommit(ctx, directory, "HEAD")
+}
+
+// resolveLocalCheckoutCommit is resolveLocalCheckoutHead for commit, the
+// full digest of a commit in the checkout, or HEAD.
+func resolveLocalCheckoutCommit(ctx context.Context, directory, commit string) (localCheckoutSource, error) {
 	if ctx == nil || ctx.Err() != nil || directory == "" || len(directory) > 4096 {
 		return localCheckoutSource{}, errors.New("checkout unavailable")
 	}
@@ -126,9 +132,14 @@ func resolveLocalCheckoutHead(ctx context.Context, directory string) (localCheck
 	if algorithm == "sha256" {
 		length = 64
 	}
-	head, err := run("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	if err != nil || len(head) != length || strings.Trim(head, "0123456789abcdef") != "" {
+	head, err := run("rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
+	valid := err == nil && len(head) == length && strings.Trim(head, "0123456789abcdef") == ""
+	if commit == "HEAD" && !valid {
 		return localCheckoutSource{}, errCheckoutNoHead
+	}
+	if commit != "HEAD" && (!valid || head != commit) {
+		shallow, _ := run("rev-parse", "--is-shallow-repository")
+		return localCheckoutSource{}, errCheckoutCommitUnavailable{role: "head", selection: commit, shallow: shallow == "true"}
 	}
 	return localCheckoutSource{objects: objects, algorithm: algorithm, head: head}, nil
 }

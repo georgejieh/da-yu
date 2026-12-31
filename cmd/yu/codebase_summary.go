@@ -23,9 +23,11 @@ import (
 	"github.com/georgejieh/da-yu/codebaseplan"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/fileauthority"
+	"github.com/georgejieh/da-yu/internal/filelock"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/provider"
 	"github.com/georgejieh/da-yu/internal/review"
+	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/internal/wallclock"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/repoarch"
@@ -46,6 +48,9 @@ const (
 	summaryIgnorePath   = repoarch.IgnorePath
 	summaryFolder       = "codebase"
 	summaryLockName     = "summary.lock"
+	// summaryWriteLockName is held in the setup folder while a summary is
+	// estimated or written.
+	summaryWriteLockName = "summary-write.lock"
 	// maxSummaryRecords is how many summaries the setup folder keeps.
 	maxSummaryRecords = 4
 	// maxSummaryRecordSectionsBytes bounds the sections of a record: an
@@ -71,6 +76,8 @@ type summaryOptions struct {
 	commit, directory, note, format string
 	maxCostMicroUSD                 uint64
 	maxCostSet                      bool
+	// capAdvice is how to go on under a higher cost cap, given in dollars.
+	capAdvice func(need string) string
 }
 
 // summaryRequest is a request the summary sends: the whole codebase, one
@@ -91,7 +98,7 @@ func writeCodebaseSummaryUsage(w io.Writer) {
 }
 
 func parseCodebaseSummary(args []string, stdout, stderr io.Writer) (summaryOptions, int, bool) {
-	o := summaryOptions{commit: "HEAD", format: "text"}
+	o := summaryOptions{commit: "HEAD", format: "text", capAdvice: func(need string) string { return "run it again with --max-cost " + need + " or more" }}
 	var maxCost string
 	flags := flag.NewFlagSet("yu codebase summary", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -150,29 +157,109 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	w := latestReviewPrinter(ctx, stderr, checkout)
 	w.say("%s", w.style.paint(initToneHeading, "Da Yu · summarize the codebase"))
-	refuse := func(code int, text string) int {
-		w.say("  %s %s", w.bad, text)
+	p, code := prepareCodebaseSummary(ctx, w, repo, o, stderr)
+	defer p.close()
+	if code != 0 {
 		return code
 	}
+	if !startConsent(ctx, w, reviewChecksInput, o.maxCostSet, p.estimate.CostsNothing()) {
+		return 2
+	}
+	if code := p.run(); code != 0 {
+		return code
+	}
+	return writeSummary(stdout, stderr, o.format, p.record)
+}
+
+// codebaseSummaryRun is a summary that prepareCodebaseSummary planned and
+// estimated, before and after it is written.
+type codebaseSummaryRun struct {
+	ctx     context.Context
+	w       *initWizard
+	repo    repositorySetup
+	options summaryOptions
+	stderr  io.Writer
+	closers []func()
+	// problem is why the summary was refused or stopped, and problemCost the
+	// part of it that says what was spent.
+	problem, problemCost string
+
+	steering summarySteering
+	facts    review.CodebaseSummaryFacts
+	files    *summaryFiles
+	parsed   localModelReviewOptions
+	inputs   localModelReviewInputs
+	budget   summaryBudget
+
+	requests []summaryRequest
+	estimate spending.Estimate
+	costCap  *spending.Cap
+	// record is the summary: planned, then with what was sent and answered.
+	// costKnown says its cost is exact.
+	record    reviewcontext.SummaryRecord
+	costKnown bool
+}
+
+// close releases what the summary holds, the write lock among it.
+func (p *codebaseSummaryRun) close() {
+	for _, release := range slices.Backward(p.closers) {
+		release()
+	}
+	p.closers = nil
+}
+
+func (p *codebaseSummaryRun) refuse(code int, text string) int {
+	p.problem = text
+	p.w.say("  %s %s", p.w.bad, text)
+	return code
+}
+
+// fail is codebaseFail for a summary that could not be prepared.
+func (p *codebaseSummaryRun) fail(code int, format string, values ...any) int {
+	text := fmt.Sprintf(format, values...)
+	p.problem = text + ". Nothing was sent."
+	return codebaseFail(p.w.out, code, "%s", text)
+}
+
+// prepareCodebaseSummary plans and estimates a summary and sends nothing. It
+// prints on w what the summary sends and costs. A code other than 0 is a
+// refusal. The setup's summary-write.lock is held from before the commit is
+// read until the caller closes the summary, which it must do also after a
+// refusal, so that two writers never both spend.
+func prepareCodebaseSummary(ctx context.Context, w *initWizard, repo repositorySetup, o summaryOptions, stderr io.Writer) (*codebaseSummaryRun, int) {
+	p := &codebaseSummaryRun{ctx: ctx, w: w, repo: repo, options: o, stderr: stderr, costKnown: true}
+	refuse := func(code int, text string) (*codebaseSummaryRun, int) { return p, p.refuse(code, text) }
+	fail := func(code int, format string, values ...any) (*codebaseSummaryRun, int) {
+		return p, p.fail(code, format, values...)
+	}
+	checkout := w.checkout
 	if sayMissingReviewKeys(w, repo.setup) {
-		return 3
+		return p, 3
 	}
 	s, err := openIndexSessionAt(ctx, checkout, repo.directory)
 	if err != nil {
-		return codebaseFail(stderr, 1, "%v", err)
+		return fail(1, "%v", err)
 	}
-	defer s.close()
+	p.closers = append(p.closers, s.close)
 	revision, err := s.commit(ctx, o.commit)
 	if err != nil {
-		return codebaseFail(stderr, 2, "--commit: %v", err)
+		return fail(2, "--commit: %v", err)
 	}
+	lock, err := filelock.Acquire(filepath.Join(repo.directory, summaryWriteLockName))
+	switch {
+	case errors.Is(err, filelock.ErrLocked):
+		return refuse(2, "Another codebase summary with this setup is being estimated or written, or waits for its answer in a terminal. Nothing was sent. Try again when it has ended.")
+	case err != nil:
+		return refuse(1, fmt.Sprintf("The lock of this setup's codebase summaries could not be taken (%v). Nothing was sent.", err))
+	}
+	p.closers = append(p.closers, func() { _ = lock.Close() })
 	source, err := readCommitFacts(ctx, s, revision, stderr)
 	var ignored *codebaseplan.IgnoreNotAppliedError
 	if errors.As(err, &ignored) {
 		return refuse(2, ignored.Error()+" Nothing was sent.")
 	}
 	if err != nil {
-		return codebaseFail(stderr, 1, "%v", err)
+		return fail(1, "%v", err)
 	}
 	commit := revision.Digest()
 	steering, err := readSummarySteering(ctx, checkout, commit)
@@ -181,7 +268,7 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	}
 	record, err := newSummaryRecord(commit, source.facts, steering)
 	if err != nil {
-		return codebaseFail(stderr, 1, "%v", err)
+		return fail(1, "%v", err)
 	}
 	facts := source.ranked()
 
@@ -193,9 +280,10 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		return refuse(2, "This setup's review settings cannot be used for a summary (for example a --timeout over 15m). Nothing was sent.")
 	}
 	prepare, cancel := wallclock.WithTimeout(ctx, parsed.timeout)
-	defer cancel()
+	p.closers = append(p.closers, cancel)
 	inputs, status := prepareLocalModelReview(prepare, &parsed, repository, evidence.RevisionIdentity{}, evidence.RevisionIdentity{}, stderr)
-	defer saveTokenRatios(ctx, inputs.tokensPath, inputs.tokens)
+	tokensPath, tokens := inputs.tokensPath, inputs.tokens
+	p.closers = append(p.closers, func() { saveTokenRatios(ctx, tokensPath, tokens) })
 	switch {
 	case ctx.Err() != nil:
 		return refuse(3, "The summary was stopped before anything was sent.")
@@ -235,13 +323,20 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	if text := summaryCutText(record.Cut); text != "" {
 		w.say("  Left out of the requests: %s.", text)
 	}
+	p.steering, p.facts, p.files, p.parsed, p.inputs, p.budget = steering, facts, files, parsed, inputs, budget
+	p.requests, p.estimate, p.costCap, p.record = requests, estimate, costCap, record
 	if first := requests[0].cost.Reserved; !costCap.Allows(first) {
 		limit, _ := costCap.Limit()
 		return refuse(2, fmt.Sprintf("The first request may cost up to %s, which could pass the cost cap of %s. Nothing was sent. To continue, give --max-cost %s or more.", spending.FormatUSD(first), spending.FormatUSD(limit), strings.TrimPrefix(spending.FormatUSD(first), "$")))
 	}
-	if !startConsent(ctx, w, reviewChecksInput, o.maxCostSet, estimate.CostsNothing()) {
-		return 2
-	}
+	return p, 0
+}
+
+// run sends the summary's requests and keeps the summary. A code other than 0
+// means that no summary was kept; the record then counts what was sent.
+func (p *codebaseSummaryRun) run() int {
+	ctx, w, stderr, inputs, parsed, costCap, requests, record := p.ctx, p.w, p.stderr, p.inputs, p.parsed, p.costCap, p.requests, &p.record
+	refuse := p.refuse
 	w.say("  Asking for the summary. This can take a few minutes; press Ctrl-C to stop.")
 
 	// Every request is sized at the ratios the estimate priced.
@@ -249,6 +344,7 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	inputs.spending = newReviewSpending(inputs, parsed, stderr)
 	if inputs.spending != nil {
 		inputs.spending.strict = true
+		defer inputs.spending.releaseAll()
 	}
 	inputs.chatGPT = newPlanReview(inputs, stderr)
 	var retried atomic.Uint64
@@ -265,7 +361,6 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 
 	var parts []review.CodebaseSummaryPart
 	var final localreview.CodebaseSummaryResult
-	known := true
 	// stopped says why the summary stopped after done requests and what
 	// they spent.
 	stopped := func(code, done int, why string) int {
@@ -274,26 +369,27 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		if !exact {
 			upTo = "up to "
 		}
-		return refuse(code, fmt.Sprintf("%s Stopped after %d of %d requests (%s%s spent); no summary was kept.", why, done, len(requests), upTo, spending.FormatUSD(spent)))
+		p.problemCost = fmt.Sprintf(" (%s%s spent)", upTo, spending.FormatUSD(spent))
+		return refuse(code, fmt.Sprintf("%s Stopped after %d of %d requests%s; no summary was kept.", why, done, len(requests), p.problemCost))
 	}
 	for i, r := range requests {
 		if r.kind == review.CodebaseSummaryMerge {
 			if len(parts) == 0 {
 				return stopped(1, i, fmt.Sprintf("No module summary kept a statement (%s), so the merge was not sent.", summaryDropReasons(record.DroppedStatements, record.SecretStatements)))
 			}
-			input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryMerge, Facts: summaryMergeFacts(facts), Parts: parts, SteeringFile: steering.text, Note: o.note}
-			if r.request, err = composeMerge(r.scope.Identity(), input, budget); err != nil {
+			input := review.CodebaseSummaryInput{Scope: review.CodebaseSummaryMerge, Facts: summaryMergeFacts(p.facts), Parts: parts, SteeringFile: p.steering.text, Note: p.options.note}
+			if r.request, err = composeMerge(r.scope.Identity(), input, p.budget); err != nil {
 				return stopped(1, i, "The merge request could not be built.")
 			}
 			record.Cut.Statements += r.request.NotListed().Statements
 		}
 		reservation := r.cost.Reserved
-		if why := reserveSummaryRequest(ctx, inputs, costCap, reservation); why != "" {
+		if why := reserveSummaryRequest(ctx, inputs, costCap, reservation, p.options.capAdvice); why != "" {
 			return stopped(3, i, why)
 		}
 		before := retried.Load()
 		retryRefused.Store(false)
-		result, sendErr := session.SummarizeCodebase(ctx, r.scope, r.request, files.lines, files)
+		result, sendErr := session.SummarizeCodebase(ctx, r.scope, r.request, p.files.lines, p.files)
 		held := spending.Sum(reservation, retried.Load()-before)
 		spent, spentKnown := codebaseRequestCost(result.Spend)
 		costCap.Settle(held, spent, spentKnown)
@@ -302,7 +398,7 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		inputs.chatGPT.finish(ctx)
 		record.RequestsSent += int(result.Spend.RequestsSent + result.Spend.Plan.RequestsSent)
 		record.CostMicroUSD = spending.Sum(record.CostMicroUSD, spent)
-		known = known && spentKnown
+		p.costKnown = p.costKnown && spentKnown
 		if sendErr != nil {
 			code, why := summaryFailure(ctx, sendErr)
 			if retryRefused.Load() && errors.Is(sendErr, review.ErrInvalidCodebaseSummaryAnswer) {
@@ -321,7 +417,7 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 		record.SecretStatements += result.Summary.SecretStatements
 		if r.kind == review.CodebaseSummaryModule {
 			if summaryStatementCount(result.Summary) == 0 {
-				record.Scope.Empty = append(record.Scope.Empty, facts.Modules[r.module].Root)
+				record.Scope.Empty = append(record.Scope.Empty, p.facts.Modules[r.module].Root)
 			} else {
 				parts = append(parts, review.CodebaseSummaryPart{Module: r.module, Summary: result.Summary})
 			}
@@ -334,16 +430,17 @@ func runCodebaseSummary(ctx context.Context, args []string, stdout, stderr io.Wr
 	inputs.spending.finish()
 	route := final.Route.Route
 	record.Model, record.Provider, record.Route = route.ModelID(), route.ProviderID(), final.Route.RecordIdentity
-	record.WrittenAt, record.UsageKnown = spendingNow().UTC().Truncate(time.Second), known
+	record.WrittenAt, record.UsageKnown = spendingNow().UTC().Truncate(time.Second), p.costKnown
 	record.Sections = reviewcontext.SummaryRecordSections(final.Summary)
 	encoded, err := json.MarshalIndent(record, "", "  ")
 	if err == nil {
-		err = keepCodebaseSummary(ctx, repo.directory, commit, append(encoded, '\n'))
+		err = keepCodebaseSummary(ctx, p.repo.directory, record.Commit, append(encoded, '\n'))
 	}
 	if err != nil {
-		return refuse(1, fmt.Sprintf("The summary could not be kept: %v.", err))
+		p.problemCost = " " + reviewapp.SentText(record.RequestsSent, record.CostMicroUSD, p.costKnown)
+		return refuse(1, fmt.Sprintf("The summary could not be kept: %v.%s", err, p.problemCost))
 	}
-	return writeSummary(stdout, stderr, o.format, record)
+	return 0
 }
 
 // newSummaryRecord is the record of a summary of commit before its requests
@@ -384,12 +481,12 @@ func priceSummary(requests []summaryRequest, routes localreview.EstimatedRoutes,
 // reserveSummaryRequest reserves a request's most cost against the cost cap
 // and the keys' spending limits. It returns why the request cannot be sent,
 // with nothing left reserved, or "".
-func reserveSummaryRequest(ctx context.Context, inputs localModelReviewInputs, costCap *spending.Cap, reservation uint64) string {
+func reserveSummaryRequest(ctx context.Context, inputs localModelReviewInputs, costCap *spending.Cap, reservation uint64, capAdvice func(string) string) string {
 	if !costCap.Reserve(reservation) {
 		limit, _ := costCap.Limit()
 		spent, _ := costCap.Spent()
 		need := strings.TrimPrefix(spending.FormatUSD(spending.Sum(spent, costCap.Held(), reservation)), "$")
-		return fmt.Sprintf("The next request may cost up to %s, which could pass the cost cap of %s; run it again with --max-cost %s or more.", spending.FormatUSD(reservation), spending.FormatUSD(limit), need)
+		return fmt.Sprintf("The next request may cost up to %s, which could pass the cost cap of %s; %s.", spending.FormatUSD(reservation), spending.FormatUSD(limit), capAdvice(need))
 	}
 	if refused := inputs.spending.reserve(reservation); refused != nil {
 		inputs.spending.say(refused...)
@@ -774,6 +871,15 @@ func summaryDroppedText(r reviewcontext.SummaryRecord) string {
 	return "Dropped from the model's answers: " + strings.Join(parts, ", ") + "."
 }
 
+// summaryModulesText says how many modules a summary was written from, or is
+// empty for one of the whole codebase at once.
+func summaryModulesText(r reviewcontext.SummaryRecord) string {
+	if r.Scope.Kind != reviewcontext.SummaryScopeModules {
+		return ""
+	}
+	return fmt.Sprintf("Written from the summaries of %d module%s; %d left out.", len(r.Scope.Modules), initPlural(len(r.Scope.Modules)), len(r.Scope.LeftOut))
+}
+
 // summaryCitationText words a citation; place formats a path and lines,
 // text any other repository text and word the kind.
 func summaryCitationText(c reviewcontext.SummaryRecordCitation, place, text, word func(string) string) string {
@@ -804,8 +910,8 @@ func summaryText(r reviewcontext.SummaryRecord) string {
 	if text := summaryDroppedText(r); text != "" {
 		fmt.Fprintln(&b, text)
 	}
-	if r.Scope.Kind == reviewcontext.SummaryScopeModules {
-		fmt.Fprintf(&b, "Written from the summaries of %d module%s; %d left out.\n", len(r.Scope.Modules), initPlural(len(r.Scope.Modules)), len(r.Scope.LeftOut))
+	if text := summaryModulesText(r); text != "" {
+		fmt.Fprintln(&b, text)
 	}
 	for _, section := range r.Sections {
 		if len(section.Statements) == 0 {
@@ -833,8 +939,8 @@ func summaryMarkdown(r reviewcontext.SummaryRecord) string {
 	if dropped := summaryDroppedText(r); dropped != "" {
 		fmt.Fprintf(&b, "\n%s\n", dropped)
 	}
-	if r.Scope.Kind == reviewcontext.SummaryScopeModules {
-		fmt.Fprintf(&b, "\nWritten from the summaries of %d module%s; %d left out.\n", len(r.Scope.Modules), initPlural(len(r.Scope.Modules)), len(r.Scope.LeftOut))
+	if text := summaryModulesText(r); text != "" {
+		fmt.Fprintf(&b, "\n%s\n", text)
 	}
 	for _, section := range r.Sections {
 		if len(section.Statements) == 0 {

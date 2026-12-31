@@ -1,6 +1,11 @@
 package reviewapp
 
-import "time"
+import (
+	"fmt"
+	"time"
+
+	"github.com/georgejieh/da-yu/spending"
+)
 
 // QuestionRequest is one question about the repository at Commit, a
 // revision ("" for HEAD). Question is at most 2 KiB of text after trimming.
@@ -12,6 +17,19 @@ type QuestionRequest struct {
 	Commit       string `json:"commit,omitempty"`
 	Continue     bool   `json:"continue,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
+}
+
+// SentText says that requests were sent and what they cost: at most microUSD
+// unless exact.
+func SentText(requests int, microUSD uint64, exact bool) string {
+	noun, upTo := "requests were", "up to "
+	if requests == 1 {
+		noun = "request was"
+	}
+	if exact {
+		upTo = ""
+	}
+	return fmt.Sprintf("%d %s sent and cost %s%s.", requests, noun, upTo, spending.FormatUSD(microUSD))
 }
 
 // QuestionCitation is a checked citation of a statement: Kind "file" for
@@ -83,22 +101,39 @@ type QuestionTurn struct {
 	OutputTokens         uint64 `json:"output_tokens,omitempty"`
 	CachedInputTokens    uint64 `json:"cached_input_tokens,omitempty"`
 	EstimatedInputTokens uint64 `json:"estimated_input_tokens,omitempty"`
+	// Details are the lines a front end shows under the answer, as `yu ask`
+	// prints them. They are never kept.
+	Details []string `json:"details,omitempty"`
 }
 
 // Conversation is the questions asked in one conversation of a checkout,
 // oldest turn first. Checkout is the path of the checkout it belongs to;
-// another spelling of the same folder is the same checkout.
+// another spelling of the same folder is the same checkout. A front end
+// gets it empty.
 type Conversation struct {
 	ID       string         `json:"id"`
-	Checkout string         `json:"checkout"`
+	Checkout string         `json:"checkout,omitempty"`
 	Turns    []QuestionTurn `json:"turns"`
+}
+
+// ConversationSummary is a conversation in a list: when its last question
+// was asked, its first question on one line, cut to fit, and how many turns
+// it has.
+type ConversationSummary struct {
+	ID            string    `json:"id"`
+	AskedAt       time.Time `json:"asked_at"`
+	FirstQuestion string    `json:"first_question"`
+	Turns         int       `json:"turns"`
 }
 
 // QuestionResult is how a question ended. Code is the exit code `yu ask`
 // exits with: 0 answered, 1 failed, 2 refused as given, 3 refused or at a
 // limit, and 4 for a setup that cannot be used. Problem and Hint say why it
 // was not answered or not saved; Turn is the answered turn and Kept says it
-// was saved in Conversation; Head says Turn's commit is HEAD.
+// was saved in Conversation; Head says Turn's commit is HEAD. Notices are
+// the lines `yu ask` prints on standard error, such as a spending warning.
+// Requests counts what was sent, which cost CostMicroUSD, an upper bound
+// unless CostKnown.
 type QuestionResult struct {
 	Code         int           `json:"code"`
 	Problem      string        `json:"problem,omitempty"`
@@ -107,4 +142,8 @@ type QuestionResult struct {
 	Head         bool          `json:"head,omitempty"`
 	Kept         bool          `json:"kept,omitempty"`
 	Turn         *QuestionTurn `json:"turn,omitempty"`
+	Requests     int           `json:"requests"`
+	CostMicroUSD uint64        `json:"cost_micro_usd"`
+	CostKnown    bool          `json:"cost_known"`
+	Notices      []string      `json:"notices,omitempty"`
 }

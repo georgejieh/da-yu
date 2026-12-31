@@ -452,11 +452,19 @@ func reopenUncommittedReview(ctx context.Context, checkout, dir string, review r
 	return nil, "the files changed since that review; review again. Nothing was sent."
 }
 
-// reviewAgainCommand is the command that reviews the changes of a saved
-// review of uncommitted changes again.
-func reviewAgainCommand(kind string) string {
-	if kind == reviewKindStaged {
+// reviewAgainCommand is the command that reviews again what a saved review
+// is about.
+func reviewAgainCommand(review reviewapp.Review) string {
+	switch review.Kind {
+	case reviewKindStaged:
 		return "yu review --staged"
+	case reviewKindUncommitted:
+		return "yu review --uncommitted"
+	case reviewKindCodebase:
+		if scope := review.Codebase; scope != nil && scope.Path != "." {
+			return fmt.Sprintf("yu review --codebase --path %q", scope.Path)
+		}
+		return "yu review --codebase"
 	}
-	return "yu review --uncommitted"
+	return "yu review"
 }

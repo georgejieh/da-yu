@@ -47,6 +47,7 @@ import type {
   CarriedFinding,
   Discussion,
   Finding,
+  FindingKind,
   Home,
   LearningRequest,
   Review,
@@ -177,8 +178,10 @@ export function Findings({
   const [drilled, setDrilled] = useState(false);
   const [chatting, setChatting] = useState(false);
   const [sources, setSources] = useState<Record<string, SourceEntry>>({});
-  // changed holds the ignores made on this screen, by key: the reason, or
-  // null for a finding reopened.
+  const kind: FindingKind =
+    openedReview?.review_kind === "codebase" ? "codebase" : "change";
+  // changed holds the ignores made on this screen, by kind and key: the
+  // reason, or null for a finding reopened.
   const [changed, setChanged] = useState<Record<string, string | null>>({});
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -191,7 +194,9 @@ export function Findings({
         : {
             ...openedReview,
             findings: openedReview.findings.map((item) => {
-              const reason = item.key ? changed[item.key] : undefined;
+              const reason = item.key
+                ? changed[`${kind} ${item.key}`]
+                : undefined;
               return reason === undefined
                 ? item
                 : {
@@ -201,7 +206,7 @@ export function Findings({
                   };
             }),
           },
-    [openedReview, changed],
+    [openedReview, kind, changed],
   );
 
   useEffect(() => {
@@ -307,9 +312,9 @@ export function Findings({
     const key = item.key ?? "";
     try {
       if (reason === null) {
-        await reopenFinding(key);
+        await reopenFinding(key, kind);
       } else {
-        await ignoreFinding(key, reason);
+        await ignoreFinding(key, kind, reason);
       }
     } catch (error) {
       if (isUnauthorized(error)) {
@@ -319,7 +324,8 @@ export function Findings({
     }
     setChanged((all) => ({
       ...all,
-      [key]: reason === null ? null : reason.trim().split(/\s+/).join(" "),
+      [`${kind} ${key}`]:
+        reason === null ? null : reason.trim().split(/\s+/).join(" "),
     }));
     setNotice(
       reason === null

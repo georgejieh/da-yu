@@ -216,9 +216,10 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 		http.Error(w, "invalid context", http.StatusBadRequest)
 		return
 	}
+	discussion := packet.Task == "finding_discussion" || packet.Task == "target_finding_discussion"
 	if packet.Task == "candidate_generation" || packet.Task == "codebase_summary" {
 		err = review.ValidateCandidateModelRequest(request, packet.Scope)
-	} else if packet.Task == "candidate_verification" || packet.Task == "finding_discussion" || packet.Task == "check_authoring" || packet.Task == "custom_checks" {
+	} else if packet.Task == "candidate_verification" || discussion || packet.Task == "check_authoring" || packet.Task == "custom_checks" {
 		err = review.ValidateVerificationModelRequest(request, packet.Scope)
 	} else {
 		err = fmt.Errorf("unexpected model task")
@@ -280,7 +281,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 		}
 	}
 	// A discussion's sources are its finding's, which need not be these.
-	if packet.Task != "finding_discussion" && (changed.ID == "" || caller.ID == "" || changed.Stage != "changed_hunk" || caller.Stage != "direct_reference" || !strings.Contains(changed.Content, "return 10 / x") || !strings.Contains(caller.Content, "Changed(0)") || changed.Start > 2 || changed.End < 2) {
+	if !discussion && (changed.ID == "" || caller.ID == "" || changed.Stage != "changed_hunk" || caller.Stage != "direct_reference" || !strings.Contains(changed.Content, "return 10 / x") || !strings.Contains(caller.Content, "Changed(0)") || changed.Start > 2 || changed.End < 2) {
 		t.Error("source-to-model path omitted exact changed code or its unchanged caller")
 		http.Error(w, "missing source", http.StatusBadRequest)
 		return
@@ -301,7 +302,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 			})
 		}
 		result = map[string]any{"schema_version": 3, "candidates": candidates}
-	case "candidate_verification", "finding_discussion":
+	case "candidate_verification", "finding_discussion", "target_finding_discussion":
 		if m.model != "model-b" || packet.GenerationContext == "" || packet.CandidateBatch == "" {
 			t.Error("verification lost independent provider or generation lineage")
 		}
@@ -310,7 +311,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 			if candidate.ID == "" || packet.Task == "candidate_verification" && (!slices.Contains(candidate.Evidence, changed.ID) || !slices.Contains(candidate.Evidence, caller.ID)) {
 				t.Error("verification did not receive actual candidate/evidence identities")
 			}
-			if packet.Task == "finding_discussion" {
+			if discussion {
 				evidenceIDs = candidate.Evidence
 			}
 			outcome, severity := "verified", "high"
@@ -346,7 +347,7 @@ func (m *rmModelEndpoint) serve(t *testing.T, w http.ResponseWriter, r *http.Req
 			version = 3
 		}
 		result = map[string]any{"schema_version": version, "verdicts": verdicts}
-		if packet.Task == "finding_discussion" {
+		if discussion {
 			result = map[string]any{"schema_version": 1, "verdicts": verdicts, "answer": rmDiscussionAnswer}
 		}
 	}

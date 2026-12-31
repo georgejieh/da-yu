@@ -37,9 +37,9 @@ type Backend interface {
 	// finding is empty.
 	Brief(ctx context.Context, recordID, finding string) (string, error)
 	// Ignore ignores the tracked finding with the request's key in later
-	// reviews, and Reopen lifts the ignore.
+	// reviews, and Reopen lifts the ignore of the finding of kind with key.
 	Ignore(ctx context.Context, request reviewapp.IgnoreRequest) error
-	Reopen(ctx context.Context, key string) error
+	Reopen(ctx context.Context, key, kind string) error
 	// SaveLearning keeps text you wrote in a finding's discussion as a
 	// learning, as `yu learn add` does.
 	SaveLearning(ctx context.Context, request reviewapp.LearningRequest) (learning.Learning, error)

@@ -283,10 +283,15 @@ export interface Home {
   ignores_not_listed?: number;
 }
 
+// FindingKind says whether a change or a codebase review reported a finding.
+// A finding of each kind can have the same key.
+export type FindingKind = "change" | "codebase";
+
 // TrackedIgnore is a finding you ignored, where a review last reported it,
 // and your reason, which shows as plain text.
 export interface TrackedIgnore {
   key: string;
+  kind: FindingKind;
   severity: Finding["severity"];
   title: string;
   path: string;

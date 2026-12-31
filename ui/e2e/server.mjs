@@ -308,6 +308,7 @@ const keyedReview = {
 const ignores = [
   {
     key: "F-3f9a2c71b0d1",
+    kind: "change",
     severity: "medium",
     title: "Totals skip the last page of entries",
     path: "ledger/totals.go",
@@ -319,6 +320,7 @@ const ignores = [
   },
   {
     key: "F-9c41d07e5a22",
+    kind: "change",
     severity: "low",
     title: "Hard-coded password in a <b>fixture</b>",
     path: "testdata/seed.go",

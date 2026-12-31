@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/internal/learning"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
 	"github.com/georgejieh/da-yu/spending"
@@ -37,17 +38,8 @@ func appHome(ctx context.Context) reviewapp.Home {
 	if ready {
 		dir := discoverSetupDirectory(ctx, checkout)
 		home.History = readReviewHistory(dir)
-		tracked := storedTracked(ctx, checkout)
-		existing := storedFindings(ctx, checkout, codebaseFindingsFileName)
-		changes, codebase := ignoresOf(tracked), ignoresOf(existing)
-		for index, record := range home.History {
-			ignores := changes
-			if record.Review.Kind == reviewKindCodebase {
-				ignores = codebase
-			}
-			markIgnored(home.History[index:index+1], ignores)
-		}
-		home.Ignores, home.IgnoresNotListed = appIgnores(slices.Concat(tracked, existing))
+		tracked, existing := markHistory(ctx, checkout, home.History)
+		home.Ignores, home.IgnoresNotListed = appIgnores(tracked, existing)
 		if repo, err := loadRepositorySetup(ctx, checkout, dir); err == nil {
 			home.Spending = appSpending(repo.setup)
 		}
@@ -77,6 +69,23 @@ func appHome(ctx context.Context) reviewapp.Home {
 	}
 	home.Change = change
 	return home
+}
+
+// markHistory marks the findings of history that you ignore now, each by the
+// tracked findings of its kind of review, and returns those of change and of
+// codebase reviews.
+func markHistory(ctx context.Context, checkout string, history []reviewapp.Record) (changes, codebase []findingtrack.Tracked) {
+	changes = storedTracked(ctx, checkout)
+	codebase = storedFindings(ctx, checkout, codebaseFindingsFileName)
+	inChanges, inCodebase := ignoresOf(changes), ignoresOf(codebase)
+	for index, record := range history {
+		ignores := inChanges
+		if record.Review.Kind == reviewKindCodebase {
+			ignores = inCodebase
+		}
+		markIgnored(history[index:index+1], ignores)
+	}
+	return changes, codebase
 }
 
 // appReviewChoice is what `yu review` would review in checkout without a
@@ -211,8 +220,30 @@ func (b terminalBackend) Home(ctx context.Context) reviewapp.Home {
 	return home
 }
 
+func (b terminalBackend) Record(ctx context.Context, id string) (reviewapp.Record, bool) {
+	record, ok := findReviewRecord(discoverSetupDirectory(ctx, b.checkout), id)
+	if !ok {
+		return record, false
+	}
+	markHistory(ctx, b.checkout, []reviewapp.Record{record})
+	for _, discussion := range record.Discussions {
+		appTurns(discussion.Turns)
+	}
+	return record, true
+}
+
+func (b terminalBackend) SearchFindings(ctx context.Context, query string) reviewapp.FindingSearch {
+	search := reviewapp.NewFindingSearch(query)
+	eachReviewRecord(ctx, discoverSetupDirectory(ctx, b.checkout), search.Add)
+	return search
+}
+
 func (b terminalBackend) StartReview(ctx context.Context, request reviewapp.ReviewRequest) *reviewapp.Run {
 	return startServiceReview(ctx, b.checkout, request)
+}
+
+func (b terminalBackend) EstimateCodebase(ctx context.Context, request reviewapp.ReviewRequest) reviewapp.CodebaseEstimate {
+	return serviceCodebaseEstimate(ctx, b.checkout, request)
 }
 
 func (b terminalBackend) Source(ctx context.Context, commit, path string) ([]string, error) {
@@ -258,16 +289,40 @@ func appTurns(turns []reviewapp.DiscussionTurn) {
 	}
 }
 
+func (b terminalBackend) Ask(ctx context.Context, request reviewapp.QuestionRequest) reviewapp.QuestionResult {
+	return serviceQuestion(ctx, b.checkout, request)
+}
+
+func (b terminalBackend) Conversations(ctx context.Context) []reviewapp.ConversationSummary {
+	return serviceConversations(ctx, b.checkout)
+}
+
+func (b terminalBackend) Conversation(ctx context.Context, id string) (reviewapp.Conversation, bool) {
+	return serviceConversation(ctx, b.checkout, id)
+}
+
+func (b terminalBackend) Summary(ctx context.Context) reviewapp.SummaryView {
+	return serviceSummary(ctx, b.checkout)
+}
+
+func (b terminalBackend) EstimateSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryEstimate {
+	return serviceSummaryEstimate(ctx, b.checkout, request)
+}
+
+func (b terminalBackend) WriteSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryResult {
+	return serviceWriteSummary(ctx, b.checkout, request)
+}
+
 func (b terminalBackend) Brief(ctx context.Context, recordID, finding string) (string, error) {
 	return serviceBrief(ctx, b.checkout, recordID, finding)
 }
 
 func (b terminalBackend) Ignore(ctx context.Context, request reviewapp.IgnoreRequest) error {
-	return serviceIgnore(ctx, b.checkout, request.Key, request.Reason)
+	return serviceIgnore(ctx, b.checkout, request)
 }
 
-func (b terminalBackend) Reopen(ctx context.Context, key string) error {
-	return serviceReopen(ctx, b.checkout, key)
+func (b terminalBackend) Reopen(ctx context.Context, key, kind string) error {
+	return serviceReopen(ctx, b.checkout, key, kind)
 }
 
 func (b terminalBackend) SaveLearning(ctx context.Context, request reviewapp.LearningRequest) (learning.Learning, error) {

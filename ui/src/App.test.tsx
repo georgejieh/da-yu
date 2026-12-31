@@ -1545,6 +1545,7 @@ describe("ignoring a finding", () => {
     });
     expect(bodyOf(fetchMock, "POST /api/findings/ignore")).toEqual({
       key,
+      kind: "change",
       reason: "  test fixture,   never deployed ",
     });
     expect(
@@ -1579,7 +1580,10 @@ describe("ignoring a finding", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
     });
-    expect(bodyOf(fetchMock, "POST /api/findings/reopen")).toEqual({ key });
+    expect(bodyOf(fetchMock, "POST /api/findings/reopen")).toEqual({
+      key,
+      kind: "change",
+    });
     expect(
       await screen.findByText(
         `${key} reopened. Later reviews report it again.`,
@@ -1587,6 +1591,40 @@ describe("ignoring a finding", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ignored (1)" })).toBeNull();
     expect(screen.getByRole("button", { name: "Ignore" })).toBeInTheDocument();
+  });
+
+  it("names the kind of a codebase finding", async () => {
+    const fetchMock = mockServer({
+      ...defaults(),
+      "GET /api/home": () => {
+        const value = keyedHome();
+        value.history = value.history.map((item) => ({
+          ...item,
+          review: { ...item.review, review_kind: "codebase" },
+        }));
+        return value;
+      },
+      "POST /api/findings/ignore": () => ({ ignored: true }),
+    });
+    render(<App hasToken />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Blocked/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+    const form = screen.getByRole("form", { name: "Ignore this finding" });
+    fireEvent.change(
+      within(form).getByRole("textbox", { name: "Why ignore it?" }),
+      { target: { value: "test fixture" } },
+    );
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Ignore" }));
+    });
+    expect(bodyOf(fetchMock, "POST /api/findings/ignore")).toEqual({
+      key,
+      kind: "codebase",
+      reason: "test fixture",
+    });
+    expect(
+      await screen.findByRole("button", { name: "Ignored (1)" }),
+    ).toBeInTheDocument();
   });
 
   it("says why an ignore failed, and offers none without a key", async () => {
@@ -1645,6 +1683,7 @@ describe("ignoring a finding", () => {
     let ignores = [
       {
         key,
+        kind: "codebase" as const,
         severity: "medium" as const,
         title: "Hard-coded <b>password</b>",
         path: "testdata/seed.go",
@@ -1679,7 +1718,10 @@ describe("ignoring a finding", () => {
         within(section).getByRole("button", { name: `Reopen ${key}` }),
       );
     });
-    expect(bodyOf(fetchMock, "POST /api/findings/reopen")).toEqual({ key });
+    expect(bodyOf(fetchMock, "POST /api/findings/reopen")).toEqual({
+      key,
+      kind: "codebase",
+    });
     expect(
       await within(section).findByText(/You ignore no finding/),
     ).toBeInTheDocument();

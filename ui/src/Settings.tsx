@@ -49,7 +49,7 @@ export function Settings({ home, onChanged, onUnauthorized }: SettingsProps) {
         ) : (
           ignores.map((ignore) => (
             <IgnoredRow
-              key={ignore.key}
+              key={`${ignore.kind} ${ignore.key}`}
               ignore={ignore}
               onChanged={onChanged}
               onUnauthorized={onUnauthorized}
@@ -255,7 +255,7 @@ function IgnoredRow({
     setBusy(true);
     setError("");
     try {
-      await reopenFinding(ignore.key);
+      await reopenFinding(ignore.key, ignore.kind);
       onChanged();
     } catch (failure) {
       if (isUnauthorized(failure)) {

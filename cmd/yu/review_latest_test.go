@@ -10,8 +10,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/georgejieh/da-yu/internal/findingtrack"
 	"github.com/georgejieh/da-yu/spending"
 )
 
@@ -804,5 +806,54 @@ func TestReviewAtTheTipOfTheDefaultBranchReviewsTheLastCommit(t *testing.T) {
 	}
 	if records := readReviewHistory(dir); len(records) != 1 || records[0].Review.Kind != reviewKindLastCommit {
 		t.Fatalf("history %+v, want one last_commit review", records)
+	}
+}
+
+// stoppingTransport closes the review's standard input at the request number
+// at and holds that request and later ones until the review is canceled.
+type stoppingTransport struct {
+	next  http.RoundTripper
+	close func() error
+	at    int32
+	seen  atomic.Int32
+}
+
+func (s *stoppingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if s.seen.Add(1) < s.at {
+		return s.next.RoundTrip(request)
+	}
+	return stdinClosingTransport{s.close}.RoundTrip(request)
+}
+
+// A review of a change that is stopped after its general review found
+// something keeps the finding's key and your ignore.
+func TestAStoppedReviewKeepsYourIgnores(t *testing.T) {
+	checkout := latestChangeCheckout(t)
+	latestChangeSetupWith(t, checkout)
+	fakeBriefMasker(t)
+	transport := latestFixtureTransport(t)
+	_, stdout, stderr := runReviewCommand(t, checkout)
+	key := findingKeyLine.FindStringSubmatch(stdout)
+	if key == nil {
+		t.Fatalf("no finding:\n%s\n%s", stdout, stderr)
+	}
+	if code, _, stderr := runFindingsCommand(t, checkout, "ignore", key[1], "--reason", "test fixture"); code != 0 {
+		t.Fatalf("ignore: %s", stderr)
+	}
+	input, closer := io.Pipe()
+	previous := reviewChecksInput
+	reviewChecksInput = input
+	t.Cleanup(func() { reviewChecksInput = previous })
+	localReviewModelHTTPClient = &http.Client{Transport: &stoppingTransport{next: transport, close: closer.Close, at: 3}}
+	_, stdout, stderr = runReviewCommand(t, checkout, "--branch", "--format", "json", "--stop-on-stdin-close")
+	if receipt := setReceiptOf(t, stdout); receipt.Status != "canceled" || len(receipt.Findings) != 1 {
+		t.Fatalf("not stopped with a finding:\n%s\n%s", stdout, stderr)
+	}
+	tracked, err := readTrackedFindings(filepath.Join(reviewStateFolderFor(t, checkout), findingsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracked) != 1 || tracked[0].Key != key[1] || tracked[0].State != findingtrack.StateIgnored || tracked[0].LinesHash == "" {
+		t.Fatalf("%s was ignored; tracked %+v", key[1], tracked)
 	}
 }
