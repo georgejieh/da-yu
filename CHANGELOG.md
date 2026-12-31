@@ -493,6 +493,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
   folder is protected too when `HOME` or `USERPROFILE` names another folder. A folder that cannot be
   identified, or a `HOME` that is a relative path, stops the check, which reports that it could not
   run. On Windows, grants recorded by 0.1.0-alpha.1 are taken back once before the next run.
+- A high or critical finding you ignored no longer blocks a review whose specialists did not all
+  finish: such a review is inconclusive, or an error when a reviewer failed.
 - A change that removes one of the repository's checks, for example by deleting the `test` script
   from `package.json`, a module's `go.mod` or a linter's configuration, now says so. The checks are
   detected on the base commit too, and one that head no longer has is listed first as a check that

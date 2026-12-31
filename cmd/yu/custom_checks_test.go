@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/georgejieh/da-yu/diagnostics"
 	"github.com/georgejieh/da-yu/internal/review"
 	"github.com/georgejieh/da-yu/localreview"
 	"github.com/georgejieh/da-yu/runtimeconfig"
@@ -239,6 +240,39 @@ func TestAnIgnoredSetFindingKeepsAFailedCheckBlocking(t *testing.T) {
 		set.ignore(keys, reasons)
 		if want := map[bool]string{true: "blocked", false: "inconclusive"}[checks != nil]; set.Ignored == nil || set.CI != want {
 			t.Errorf("%s: ci=%s, want %s", name, set.CI, want)
+		}
+	}
+}
+
+// A high finding you ignored does not block a review set that did not
+// finish: the set is judged by its status again, and a high finding that is
+// not ignored still blocks it.
+func TestAnIgnoredFindingDoesNotBlockASetThatDidNotFinish(t *testing.T) {
+	merged, _ := mergeVerifiedFindings([]string{"general"}, [][]localreview.ReportFinding{{
+		severityTestFinding("a", "Seed token is never checked", diagnostics.ReviewSeverityHigh),
+		severityTestFinding("b", "Division by zero", diagnostics.ReviewSeverityHigh),
+	}})
+	if len(merged) != 2 || !hasErrorSeverityFinding(merged) {
+		t.Fatalf("merged = %+v", merged)
+	}
+	keys, reasons := map[string]string{}, map[string]string{}
+	for _, finding := range merged {
+		keys[finding.FindingIdentity], reasons[finding.FindingIdentity] = "F-3f9a2c71b0d4", "test fixture"
+	}
+	for _, test := range []struct {
+		status string
+		kept   int
+		want   string
+	}{{"canceled", 0, "inconclusive"}, {"failed", 0, "error"}, {"refused", 0, "blocked"}, {"canceled", 1, "blocked"}} {
+		set := customCheckSet(test.status, "blocked")
+		set.Complete, set.Findings = false, slices.Clone(merged)
+		ignored := map[string]string{}
+		for _, finding := range merged[test.kept:] {
+			ignored[finding.FindingIdentity] = reasons[finding.FindingIdentity]
+		}
+		set.ignore(keys, ignored)
+		if set.Ignored == nil || set.Ignored.Count != len(merged)-test.kept || set.CI != test.want {
+			t.Errorf("%s with %d not ignored: ci=%s, want %s", test.status, test.kept, set.CI, test.want)
 		}
 	}
 }
