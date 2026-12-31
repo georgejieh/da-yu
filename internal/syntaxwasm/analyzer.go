@@ -205,7 +205,7 @@ func New(ctx context.Context, config Config) (*Analyzer, error) {
 // failure.
 var newWazeroRuntime = wazero.NewRuntimeWithConfig
 
-// newRuntime returns a compiler runtime with the WASI and ot_host imports.
+// newRuntime returns a compiler runtime with the WASI and yu_host imports.
 // With terminating set, compiled code checks for a closed module on every
 // loop iteration, so a context deadline stops it.
 func (a *Analyzer) newRuntime(ctx context.Context, terminating bool) (r wazero.Runtime, err error) {
@@ -225,7 +225,7 @@ func (a *Analyzer) newRuntime(ctx context.Context, terminating bool) (r wazero.R
 		_ = r.Close(ctx)
 		return nil, err
 	}
-	_, err = r.NewHostModuleBuilder("ot_host").
+	_, err = r.NewHostModuleBuilder("yu_host").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context) uint32 {
 			if callAbandoned(ctx) {

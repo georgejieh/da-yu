@@ -14,7 +14,7 @@ package regexabi
 
 // Import module and function names.
 const (
-	ModuleName         = "ot_regex"
+	ModuleName         = "yu_regex"
 	FunctionCompile    = "compile"
 	FunctionFindAll    = "find_all"
 	FunctionReadResult = "read_result"

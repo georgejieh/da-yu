@@ -45,7 +45,7 @@ func watchdog(deadline time.Duration) time.Duration {
 // replace it to count those calls.
 var watchdogFired = func() {}
 
-// watch runs ot_analyze and waits at most until the watchdog. A call that
+// watch runs yu_analyze and waits at most until the watchdog. A call that
 // outlives it is abandoned: its next stop check traps it, its instance is
 // closed when it returns, and the family switches to terminating code.
 func (f *family) watch(ctx context.Context, deadline time.Duration, inst *instance, params ...uint64) (uint32, error) {
