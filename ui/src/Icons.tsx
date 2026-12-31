@@ -102,6 +102,17 @@ export function RunningIcon() {
   );
 }
 
+// CodebaseIcon is a stack of layers.
+export function CodebaseIcon() {
+  return (
+    <Svg size={20}>
+      <path d="m8 2.5 5.5 2.75L8 8 2.5 5.25z" />
+      <path d="M2.5 8 8 10.75 13.5 8" />
+      <path d="M2.5 10.75 8 13.5l5.5-2.75" />
+    </Svg>
+  );
+}
+
 export function SearchIcon() {
   return (
     <Svg>

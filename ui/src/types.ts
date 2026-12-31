@@ -34,6 +34,11 @@ export interface Finding {
   pre_existing?: boolean;
   unproven_origin?: boolean;
   blocking: boolean;
+  // unit and module are where a codebase review found it, and findings with
+  // the same group state one defect at several places.
+  unit?: string;
+  module?: string;
+  group?: number;
   // ignored is set for a finding you ignored, with your reason, which shows
   // as plain text. An ignored finding never blocks.
   ignored?: boolean;
@@ -125,6 +130,37 @@ export interface Review {
   carried?: CarriedFinding[];
   carried_not_listed?: number;
   recheck?: string;
+  // codebase is set for a codebase review.
+  codebase?: CodebaseScope;
+}
+
+// CodebaseScope is what a codebase review covered. stop is why it stopped
+// before its last run, and units_left_out the units it did not reach. The
+// fields after findings_not_kept are absent in older records.
+export interface CodebaseScope {
+  path: string;
+  units: number;
+  units_finished: number;
+  files: number;
+  planned_files: number;
+  findings_not_kept?: number;
+  max_units?: number;
+  checks_run?: boolean;
+  repository_checks?: RepositoryChecks;
+  left_out?: string;
+  stop?: string;
+  units_left_out?: number;
+  runs_reused?: number;
+  cap_micro_usd?: number;
+}
+
+// RepositoryChecks is what the repository's checks found at the head of a
+// codebase review.
+export interface RepositoryChecks {
+  summary: string;
+  entries?: string[];
+  entries_not_kept?: number;
+  failing?: number;
 }
 
 // CarriedFinding is a finding carried from your last review of the branch.
@@ -162,11 +198,42 @@ export interface ExcludedFile {
   glob: string;
 }
 
+// HistoryRecord is a saved review. The home lists it with finding_counts and
+// no findings or discussions.
 export interface HistoryRecord {
   id: string;
   recorded_at: string;
   review: Review;
   discussions?: Discussion[];
+  finding_counts?: FindingCounts;
+}
+
+// FindingCounts counts the findings you did not ignore by severity, how many
+// of them block, and the ignored ones.
+export interface FindingCounts {
+  severities: Partial<Record<Finding["severity"], number>>;
+  blocking: number;
+  ignored: number;
+}
+
+// FoundFinding is a finding of a saved review that matched a search.
+export interface FoundFinding {
+  record_id: string;
+  recorded_at: string;
+  branch?: string;
+  identity: string;
+  severity: Finding["severity"];
+  blocking: boolean;
+  title: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+}
+
+// FindingSearch is the first findings that matched, and how many did.
+export interface FindingSearch {
+  findings: FoundFinding[];
+  total: number;
 }
 
 export interface DiscussionRequest {
@@ -231,6 +298,81 @@ export interface Turn {
   result?: DiscussionResult;
 }
 
+// QuestionRequest is a question about the codebase, in the conversation with
+// that ID or in a new one.
+export interface QuestionRequest {
+  question: string;
+  conversation?: string;
+}
+
+// QuestionCitation is a checked citation: of kind file for lines of path, or
+// of a fact about the codebase with its label and, when it has one, its place.
+export interface QuestionCitation {
+  kind: string;
+  label?: string;
+  path?: string;
+  start_line?: number;
+  end_line?: number;
+}
+
+export interface QuestionStatement {
+  text: string;
+  cites: QuestionCitation[];
+  uncited?: boolean;
+}
+
+// QuestionTurn is a question and its answer; details are the lines yu ask
+// prints under the answer.
+export interface QuestionTurn {
+  at: string;
+  commit: string;
+  question: string;
+  statements: QuestionStatement[];
+  run_id: string;
+  details?: string[];
+}
+
+// Spent is what was sent, and its cost: an upper bound unless cost_known.
+export interface Spent {
+  requests: number;
+  cost_micro_usd: number;
+  cost_known: boolean;
+}
+
+// QuestionResult is how a question ended; kept says the turn was saved in
+// conversation.
+export interface QuestionResult extends Spent {
+  code: number;
+  problem?: string;
+  hint?: string;
+  conversation?: string;
+  kept?: boolean;
+  turn?: QuestionTurn;
+  notices?: string[];
+}
+
+// Question is a question of this session: being answered until it has a
+// result.
+export interface Question {
+  id: string;
+  request: QuestionRequest;
+  started_at: string;
+  stopping?: boolean;
+  result?: QuestionResult;
+}
+
+export interface ConversationSummary {
+  id: string;
+  asked_at: string;
+  first_question: string;
+  turns: number;
+}
+
+export interface Conversation {
+  id: string;
+  turns: QuestionTurn[];
+}
+
 // KeySpending is what one API key spent of its limit in the period; only
 // label, state and next count when there is a problem.
 export interface KeySpending {
@@ -247,7 +389,12 @@ export interface KeySpending {
 }
 
 export type ReviewKind =
-  "since_last" | "branch" | "last_commit" | "uncommitted" | "commits";
+  | "since_last"
+  | "branch"
+  | "last_commit"
+  | "uncommitted"
+  | "commits"
+  | "codebase";
 
 // KindChoice is one kind of review; reason says why it cannot run now.
 export interface KindChoice {
@@ -309,7 +456,8 @@ export type EventKind =
   | "reviewer_started"
   | "reviewer_done"
   | "request"
-  | "notice";
+  | "notice"
+  | "unit";
 
 export interface ReviewEvent {
   kind: EventKind;
@@ -321,6 +469,21 @@ export interface ReviewEvent {
   total?: number;
   seconds?: number;
   text?: string;
+  unit?: UnitProgress;
+}
+
+// UnitProgress is how far a codebase review is: the unit whose run started
+// last, counted from 1, and how many finished. spent_micro_usd is an upper
+// bound unless spent_exact; without cap_micro_usd there is no cost cap.
+export interface UnitProgress {
+  unit: number;
+  units: number;
+  units_done: number;
+  module: string;
+  path: string;
+  spent_micro_usd: number;
+  spent_exact: boolean;
+  cap_micro_usd?: number;
 }
 
 export interface Result {
@@ -329,6 +492,9 @@ export interface Result {
   problem?: string;
   hint?: string;
   review?: Review;
+  // estimate_changed says a codebase review did not start because it is no
+  // longer the one estimated.
+  estimate_changed?: boolean;
 }
 
 export interface EventsPage {
@@ -347,6 +513,152 @@ export interface ReviewRequest {
   checks: "run" | "skip";
   model_checks: boolean;
   note?: string;
+}
+
+// CurrentReview is the newest review of this session, and what was asked for;
+// id is empty before the first one.
+export interface CurrentReview {
+  id: string;
+  request?: Partial<ReviewRequest> & EstimateRequest & { estimate_id?: string };
+}
+
+// EstimateRequest is a codebase review to estimate; path is empty for the
+// whole repository, max_units is absent for the default limit, and fresh
+// starts a stopped review over.
+export interface EstimateRequest {
+  path?: string;
+  checks?: "run" | "skip";
+  note?: string;
+  max_units?: number;
+  max_cost_micro_usd?: number;
+  fresh?: boolean;
+}
+
+// WorkCost is what a codebase review may cost before it starts. Only
+// most_micro_usd counts the retries, and price_unknown the requests that
+// neither amount covers.
+export interface WorkCost {
+  requests: number;
+  retries: number;
+  expected_micro_usd: number;
+  most_micro_usd: number;
+  price_unknown?: number;
+  cap_micro_usd?: number;
+  stops_at_micro_usd?: number;
+  cap_given?: boolean;
+  // cap_binds says the cap stops the review before it can cost the most.
+  cap_binds?: boolean;
+  free?: boolean;
+}
+
+export interface SummarySection {
+  title: string;
+  statements: QuestionStatement[];
+}
+
+// SummaryView is the kept codebase summary. sentence says whether a review of
+// HEAD gets it or why not. problem is set when it could not be looked up.
+export interface SummaryView {
+  state?: "none" | "used" | "left_out";
+  reason?: string;
+  sentence?: string;
+  commit?: string;
+  model?: string;
+  written_at?: string;
+  files_changed_since?: number;
+  details?: string[];
+  sections?: SummarySection[];
+  code: number;
+  problem?: string;
+  hint?: string;
+}
+
+export interface SummaryRequest {
+  note?: string;
+  estimate_id?: string;
+  max_cost_micro_usd?: number;
+}
+
+// SummaryEstimate is what writing a summary would send and cost. id is set
+// when it can start; otherwise problem says why not.
+export interface SummaryEstimate {
+  id?: string;
+  commit?: string;
+  destination?: string;
+  scope?: string;
+  cut?: string;
+  cost: WorkCost;
+  needs_cap_micro_usd?: number;
+  code: number;
+  problem?: string;
+  hint?: string;
+  notices?: string[];
+}
+
+// SummaryResult is how writing a summary ended. A code other than 0 says that
+// none was kept.
+export interface SummaryResult extends Spent {
+  code: number;
+  problem?: string;
+  hint?: string;
+  notices?: string[];
+}
+
+// SummaryEstimateJob and SummaryWrite run until they have a result.
+export interface SummaryEstimateJob {
+  id: string;
+  request: SummaryRequest;
+  started_at: string;
+  stopping?: boolean;
+  result?: SummaryEstimate;
+}
+
+export interface SummaryWrite {
+  id: string;
+  request: SummaryRequest;
+  started_at: string;
+  stopping?: boolean;
+  result?: SummaryResult;
+}
+
+// CodebaseEstimate is what a codebase review would cover, send and cost. id
+// is set when it can start; otherwise problem says why not.
+export interface CodebaseEstimate {
+  id?: string;
+  head?: string;
+  path?: string;
+  destination?: string;
+  units: number;
+  files: number;
+  bytes: number;
+  reviewers?: string[];
+  cost: WorkCost;
+  left_out?: string;
+  incomplete?: string[];
+  checks?: boolean;
+  unfinished?: {
+    units_done: number;
+    spent_micro_usd: number;
+    spent_exact: boolean;
+  };
+  // needs_cap_micro_usd is the smallest cap that allows the next run, when
+  // the cap does not.
+  needs_cap_micro_usd?: number;
+  code: number;
+  problem?: string;
+  hint?: string;
+  can_start_over?: boolean;
+  notices?: string[];
+}
+
+// Estimate is an estimate of this session, being worked out until it has a
+// result.
+export interface Estimate {
+  id: string;
+  request: EstimateRequest;
+  started_at: string;
+  stopping?: boolean;
+  result?: CodebaseEstimate;
 }
 
 // SetupState is a setup session, the steps of yu init as a form. A key's

@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { sentence, severityName, verdict, type Tone } from "./format";
+import {
+  countFindings,
+  reported,
+  sentence,
+  severityName,
+  verdict,
+  type Tone,
+} from "./format";
 import { AlertIcon, CheckIcon, CrossIcon, DashIcon, StateIcon } from "./Icons";
 import type { Finding, Review, Row } from "./types";
 
@@ -207,8 +214,9 @@ export function VerdictBanner({
   align?: string;
 }) {
   const result = verdict(review);
-  const blocking = review.findings.filter((item) => item.blocking).length;
-  const advisory = review.findings.length - blocking;
+  const found = countFindings(review.findings);
+  const { blocking } = found;
+  const advisory = reported(found) - blocking;
   const regressions = review.regressions?.length ?? 0;
   const counts: string[] = [];
   if (blocking > 0 && advisory > 0) {
@@ -238,8 +246,8 @@ export function VerdictBanner({
         )}
         {result.tone === "ok" && (
           <p className="verdict-counts">
-            No problem was found and confirmed. That does not prove the change
-            is correct.
+            No problem was found and confirmed. That does not prove the{" "}
+            {review.review_kind === "codebase" ? "code" : "change"} is correct.
           </p>
         )}
       </div>
@@ -254,7 +262,7 @@ export function SeverityBadge({
   finding,
   withdrawn = false,
 }: {
-  finding: Finding;
+  finding: Pick<Finding, "severity" | "blocking">;
   withdrawn?: boolean;
 }) {
   return (

@@ -4,8 +4,8 @@ import {
   plural,
   problemCount,
   recordedWhen,
+  recordVerdict,
   reviewedCommits,
-  verdict,
 } from "./format";
 import { MarkOutline, RunningIcon, StateIcon } from "./Icons";
 import { ErrorCard, Rows, Skeleton } from "./parts";
@@ -142,7 +142,7 @@ export function HomeScreen(props: Props) {
               </div>
               <ul className="history-list">
                 {home.history.map((record) => {
-                  const result = verdict(record.review);
+                  const result = recordVerdict(record);
                   return (
                     <li key={record.id}>
                       <button

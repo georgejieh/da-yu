@@ -174,6 +174,27 @@ func TestATurnRunsOnceAndStaysForLateReaders(t *testing.T) {
 	}
 }
 
+// The JSON of a message, as the page reads it.
+func TestTheJSONOfATurn(t *testing.T) {
+	server, backend, token := newTestServer(t)
+	at := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
+	backend.discuss = func(context.Context, reviewapp.DiscussionRequest) reviewapp.DiscussionResult {
+		return reviewapp.DiscussionResult{Turn: &reviewapp.DiscussionTurn{At: at, Message: "Why?", Answer: "Because.", Verdict: "stands"}, Notices: []string{"one"}}
+	}
+	id := startTurn(t, server, token).ID
+	readTurn(t, server, token, id)
+	server.mu.Lock()
+	server.turns.kept[0].started, server.turns.kept[0].stopping = at, true
+	server.mu.Unlock()
+	turn := `{"id":"` + id + `","request":{"record_id":"r1","finding":"f1","message":"Why \u003cb\u003enot\u003c/b\u003e?","recheck":true},"started_at":"2026-12-30T08:00:00Z","stopping":true,` +
+		`"result":{"code":0,"turn":{"at":"2026-12-30T08:00:00Z","message":"Why?","answer":"Because.","verdict":"stands","cost_micro_usd":0,"cost_known":false,"tokens_known":false},"notices":["one"]}}`
+	for path, want := range map[string]string{"/api/discussions/" + id: turn, "/api/discussions": `{"turns":[` + turn + `]}`} {
+		if got := do(t, server, http.MethodGet, path, token, "", nil); strings.TrimSpace(got.Body.String()) != want {
+			t.Errorf("%s:\n%s\nwant\n%s", path, got.Body.String(), want)
+		}
+	}
+}
+
 // A reader that leaves does not stop the turn; stop does.
 func TestStopEndsTheTurn(t *testing.T) {
 	server, backend, token := newTestServer(t)

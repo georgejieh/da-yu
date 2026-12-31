@@ -1,7 +1,24 @@
 import { useId, useState } from "react";
-import { modifierName, sentence, splitChange } from "./format";
+import { CodebaseEstimate } from "./CodebaseEstimate";
+import { sameSettings, type Estimates } from "./estimate";
+import {
+  modifierName,
+  parseUSD,
+  plural,
+  sentence,
+  splitChange,
+  usd,
+} from "./format";
 import { ArrowLeftIcon } from "./Icons";
-import type { Home, ReviewChoice, ReviewKind, ReviewRequest } from "./types";
+import type {
+  CodebaseEstimate as Figures,
+  Estimate,
+  EstimateRequest,
+  Home,
+  ReviewChoice,
+  ReviewKind,
+  ReviewRequest,
+} from "./types";
 
 // KindRow is one choice of what to review; kind is empty for the automatic
 // choice.
@@ -18,9 +35,11 @@ const kindNames: Record<ReviewKind, string> = {
   last_commit: "Last commit",
   uncommitted: "My uncommitted changes",
   commits: "Two commits",
+  codebase: "Whole codebase",
 };
 
-// kindRows are the automatic choice and then each kind the home offers.
+// kindRows are the automatic choice, each kind the home offers and then the
+// codebase.
 function kindRows(choice: ReviewChoice): KindRow[] {
   const rows: KindRow[] = [
     {
@@ -45,6 +64,12 @@ function kindRows(choice: ReviewChoice): KindRow[] {
       detail: sentence(detail ?? ""),
     });
   }
+  rows.push({
+    kind: "codebase",
+    name: kindNames.codebase,
+    available: true,
+    detail: "The code at HEAD as it is, not a change",
+  });
   return rows;
 }
 
@@ -53,6 +78,10 @@ interface Props {
   busy: boolean;
   problem: string;
   conflict: boolean;
+  estimates: Estimates;
+  // draft fills in a codebase review that was asked for before.
+  draft: EstimateRequest | undefined;
+  onStartCodebase: (estimate: Estimate, figures: Figures) => void;
   onBack: () => void;
   onStart: (request: ReviewRequest) => void;
   onWatch: () => void;
@@ -66,14 +95,31 @@ export function StartReview({
   busy,
   problem,
   conflict,
+  estimates,
+  draft: asked,
+  onStartCodebase,
   onBack,
   onStart,
   onWatch,
 }: Props) {
-  const [checks, setChecks] = useState(home.checks === "allowed");
+  const draft = estimates.current?.request ?? asked;
+  const [checks, setChecks] = useState(
+    draft?.checks ? draft.checks === "run" : home.checks === "allowed",
+  );
   const [modelChecks, setModelChecks] = useState(false);
-  const [note, setNote] = useState("");
-  const [kind, setKind] = useState<ReviewKind | "">("");
+  const [note, setNote] = useState(draft?.note ?? "");
+  const [kind, setKind] = useState<ReviewKind | "">(draft ? "codebase" : "");
+  const [folder, setFolder] = useState(draft?.path ?? "");
+  const [cap, setCap] = useState(
+    draft?.max_cost_micro_usd === undefined
+      ? ""
+      : usd(draft.max_cost_micro_usd).slice(1),
+  );
+  const [maxUnits, setMaxUnits] = useState(draft?.max_units);
+  // over holds the settings that start a stopped review over.
+  const [over, setOver] = useState<EstimateRequest | undefined>(
+    draft?.fresh ? draft : undefined,
+  );
   const [base, setBase] = useState("");
   const [head, setHead] = useState("");
   const noteId = useId();
@@ -87,12 +133,59 @@ export function StartReview({
   const rows = choice ? kindRows(choice) : [];
   const selected = rows.find((row) => row.kind === kind);
   const offersUncommitted = rows.some((row) => row.kind === "uncommitted");
+  const codebase = kind === "codebase";
+  const limit = parseUSD(cap);
+  const badCap = cap.trim() !== "" && limit === undefined;
+  const estimating =
+    estimates.sending ||
+    (estimates.current !== undefined && !estimates.current.result);
   const ready =
     (selected === undefined || selected.available) &&
-    (kind !== "commits" || base.trim() !== "");
+    (kind !== "commits" || base.trim() !== "") &&
+    (!codebase || (!badCap && !estimating));
+
+  let settings: EstimateRequest = { checks: checks ? "run" : "skip" };
+  if (folder.trim() !== "") {
+    settings.path = folder.trim();
+  }
+  if (note.trim() !== "") {
+    settings.note = note;
+  }
+  if (maxUnits) {
+    settings.max_units = maxUnits;
+  }
+  if (limit !== undefined) {
+    settings.max_cost_micro_usd = limit;
+  }
+  if (over && sameSettings({ ...settings, fresh: true }, over)) {
+    settings = over;
+  }
+
+  // estimate asks for the cost of the settings with change made to them, and
+  // never starts the review.
+  const estimate = (change: Partial<EstimateRequest> = {}) => {
+    if (busy || !ready) {
+      return;
+    }
+    const next = { ...settings, ...change };
+    if (change.max_cost_micro_usd !== undefined) {
+      const shown = usd(change.max_cost_micro_usd).slice(1);
+      setCap(shown);
+      next.max_cost_micro_usd = parseUSD(shown);
+    }
+    if (!next.fresh) {
+      delete next.fresh;
+    }
+    setOver(next.fresh ? next : undefined);
+    estimates.start(next);
+  };
 
   const start = () => {
     if (busy || !ready) {
+      return;
+    }
+    if (codebase) {
+      estimate();
       return;
     }
     const request: ReviewRequest = {
@@ -124,7 +217,7 @@ export function StartReview({
           Home
         </button>
         <h1 className="title" data-align="page">
-          Review {branch || "this branch"}
+          Review {codebase ? "the codebase" : branch || "this branch"}
         </h1>
         <p className="muted" data-align="page">
           {offersUncommitted
@@ -196,6 +289,66 @@ export function StartReview({
               </div>
             </div>
           )}
+          {codebase && (
+            <div className="field-row codebase-fields">
+              <div className="field">
+                <label className="label" htmlFor={`${kindId}-folder`}>
+                  Folder <span className="muted normal">(optional)</span>
+                </label>
+                <input
+                  id={`${kindId}-folder`}
+                  className="input"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${kindId}-folder-help`}
+                  value={folder}
+                  onChange={(event) => setFolder(event.target.value)}
+                />
+                <p className="caption" id={`${kindId}-folder-help`}>
+                  A folder or file from the top of the repository. Empty reviews
+                  all of it.
+                </p>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor={`${kindId}-cap`}>
+                  Cost cap in US dollars{" "}
+                  <span className="muted normal">(optional)</span>
+                </label>
+                <input
+                  id={`${kindId}-cap`}
+                  className="input"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={badCap}
+                  aria-describedby={`${kindId}-cap-help`}
+                  value={cap}
+                  onChange={(event) => setCap(event.target.value)}
+                />
+                <p
+                  className={badCap ? "caption tone-high" : "caption"}
+                  id={`${kindId}-cap-help`}
+                >
+                  {badCap
+                    ? "Type an amount with at most two decimals, such as 10 or 25.50."
+                    : "Empty takes the cap from the expected cost, or keeps the one of a stopped review."}
+                </p>
+              </div>
+            </div>
+          )}
+          {codebase && maxUnits !== undefined && maxUnits > 0 && (
+            <p className="caption">
+              Reviews at most {plural(maxUnits, "unit", "units")}.{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setMaxUnits(undefined)}
+              >
+                Use the default limit
+              </button>
+            </p>
+          )}
         </fieldset>
       )}
 
@@ -210,8 +363,8 @@ export function StartReview({
               Repository checks
             </label>
             <p className="caption" id="checks-help">
-              Runs this repository's tests in a sandbox on the base and head
-              commits.
+              Runs this repository's tests in a sandbox{" "}
+              {codebase ? "at HEAD." : "on the base and head commits."}
             </p>
             {home.checks !== "allowed" && home.checks !== "denied" && (
               <p className="caption tone-medium">
@@ -235,28 +388,30 @@ export function StartReview({
             }}
           />
         </div>
-        <div className="setting">
-          <div className="setting-text">
-            <label htmlFor="model-checks" className="label">
-              Model-written checks
-            </label>
-            <p className="caption" id="model-checks-help">
-              {checks
-                ? "The checker writes a test for each confirmed finding."
-                : "Turn on repository checks to use this."}
-            </p>
+        {!codebase && (
+          <div className="setting">
+            <div className="setting-text">
+              <label htmlFor="model-checks" className="label">
+                Model-written checks
+              </label>
+              <p className="caption" id="model-checks-help">
+                {checks
+                  ? "The checker writes a test for each confirmed finding."
+                  : "Turn on repository checks to use this."}
+              </p>
+            </div>
+            <input
+              id="model-checks"
+              type="checkbox"
+              role="switch"
+              className="switch"
+              aria-describedby="model-checks-help"
+              checked={checks && modelChecks}
+              disabled={!checks}
+              onChange={(event) => setModelChecks(event.target.checked)}
+            />
           </div>
-          <input
-            id="model-checks"
-            type="checkbox"
-            role="switch"
-            className="switch"
-            aria-describedby="model-checks-help"
-            checked={checks && modelChecks}
-            disabled={!checks}
-            onChange={(event) => setModelChecks(event.target.checked)}
-          />
-        </div>
+        )}
         <div className="setting">
           <div className="setting-text">
             <span className="label">Sends source to</span>
@@ -289,10 +444,25 @@ export function StartReview({
           }}
         />
         <p className="caption" id={noteHelp}>
-          Both models get this note with the change. It can point them at what
-          to look at, but it cannot mark a finding as fixed or confirmed.
+          Both models get this note with the {codebase ? "source" : "change"}.
+          It can point them at what to look at, but it cannot mark a finding as
+          fixed or confirmed.
         </p>
       </section>
+
+      {codebase && (
+        <CodebaseEstimate
+          estimates={estimates}
+          settings={badCap ? undefined : settings}
+          starting={busy}
+          onStart={(estimated, figures) => {
+            if (!badCap) {
+              onStartCodebase(estimated, figures);
+            }
+          }}
+          onEstimate={estimate}
+        />
+      )}
 
       {problem !== "" && (
         <div className="callout tone-box-high" role="alert" data-align="page">
@@ -300,7 +470,9 @@ export function StartReview({
           {conflict && (
             <div>
               <button type="button" className="button" onClick={onWatch}>
-                Watch the running review
+                {codebase
+                  ? "Show the current review"
+                  : "Watch the running review"}
               </button>
             </div>
           )}
@@ -309,7 +481,8 @@ export function StartReview({
 
       <div className="form-actions" data-align="page">
         <span className="caption">
-          <kbd>{modifier}</kbd> <kbd>Enter</kbd> in the note starts the review.
+          <kbd>{modifier}</kbd> <kbd>Enter</kbd> in the note{" "}
+          {codebase ? "estimates the cost." : "starts the review."}
         </span>
         <div className="actions">
           <button type="button" className="button" onClick={onBack}>
@@ -317,10 +490,14 @@ export function StartReview({
           </button>
           <button
             type="submit"
-            className="button button-primary"
+            className={codebase ? "button" : "button button-primary"}
             disabled={busy || !ready}
           >
-            {busy ? "Starting…" : "Start the review"}
+            {codebase
+              ? "Estimate the cost"
+              : busy
+                ? "Starting…"
+                : "Start the review"}
           </button>
         </div>
       </div>

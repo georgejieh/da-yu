@@ -17,11 +17,22 @@ import (
 )
 
 type fakeBackend struct {
-	requests []reviewapp.ReviewRequest
-	runs     []*reviewapp.Run
-	doctors  int
-	setups   func(context.Context) reviewapp.SetupSession
-	discuss  func(context.Context, reviewapp.DiscussionRequest) reviewapp.DiscussionResult
+	requests        []reviewapp.ReviewRequest
+	runs            []*reviewapp.Run
+	doctors         int
+	setups          func(context.Context) reviewapp.SetupSession
+	discuss         func(context.Context, reviewapp.DiscussionRequest) reviewapp.DiscussionResult
+	estimate        func(context.Context, reviewapp.ReviewRequest) reviewapp.CodebaseEstimate
+	ask             func(context.Context, reviewapp.QuestionRequest) reviewapp.QuestionResult
+	summary         func(context.Context) reviewapp.SummaryView
+	estimateSummary func(context.Context, reviewapp.SummaryRequest) reviewapp.SummaryEstimate
+	writeSummary    func(context.Context, reviewapp.SummaryRequest) reviewapp.SummaryResult
+	// conversations are the kept conversations about the codebase.
+	conversations []reviewapp.Conversation
+	// history is the saved reviews.
+	history []reviewapp.Record
+	// searches are the queries searched for.
+	searches []string
 	// ignored holds the keys ignored, with their reasons.
 	ignored map[string]string
 	// kind is the kind the last ignore or reopen named.
@@ -37,7 +48,7 @@ func (f *fakeBackend) Home(context.Context) reviewapp.Home {
 		{Kind: reviewapp.KindLastCommit, Reason: "HEAD is the first commit in this repository."},
 		{Kind: reviewapp.KindCommits, Available: true},
 	}}
-	return reviewapp.Home{Title: "calc", Ready: true, Rows: []reviewapp.Row{}, History: []reviewapp.Record{}, Choice: choice}
+	return reviewapp.Home{Title: "calc", Ready: true, Rows: []reviewapp.Row{}, History: append([]reviewapp.Record{}, f.history...), Choice: choice}
 }
 
 func (f *fakeBackend) StartReview(_ context.Context, request reviewapp.ReviewRequest) *reviewapp.Run {
@@ -45,6 +56,28 @@ func (f *fakeBackend) StartReview(_ context.Context, request reviewapp.ReviewReq
 	run := reviewapp.NewRun(func() {})
 	f.runs = append(f.runs, run)
 	return run
+}
+
+func (f *fakeBackend) EstimateCodebase(ctx context.Context, request reviewapp.ReviewRequest) reviewapp.CodebaseEstimate {
+	return f.estimate(ctx, request)
+}
+
+func (f *fakeBackend) Record(_ context.Context, id string) (reviewapp.Record, bool) {
+	for _, record := range f.history {
+		if record.ID == id {
+			return record, true
+		}
+	}
+	return reviewapp.Record{}, false
+}
+
+func (f *fakeBackend) SearchFindings(_ context.Context, query string) reviewapp.FindingSearch {
+	f.searches = append(f.searches, query)
+	search := reviewapp.NewFindingSearch(query)
+	for _, record := range f.history {
+		search.Add(record)
+	}
+	return search
 }
 
 func (f *fakeBackend) Source(_ context.Context, commit, path string) ([]string, error) {
@@ -56,6 +89,37 @@ func (f *fakeBackend) Source(_ context.Context, commit, path string) ([]string, 
 
 func (f *fakeBackend) Discuss(ctx context.Context, request reviewapp.DiscussionRequest) reviewapp.DiscussionResult {
 	return f.discuss(ctx, request)
+}
+
+func (f *fakeBackend) Ask(ctx context.Context, request reviewapp.QuestionRequest) reviewapp.QuestionResult {
+	return f.ask(ctx, request)
+}
+
+func (f *fakeBackend) Summary(ctx context.Context) reviewapp.SummaryView { return f.summary(ctx) }
+
+func (f *fakeBackend) EstimateSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryEstimate {
+	return f.estimateSummary(ctx, request)
+}
+
+func (f *fakeBackend) WriteSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryResult {
+	return f.writeSummary(ctx, request)
+}
+
+func (f *fakeBackend) Conversations(context.Context) []reviewapp.ConversationSummary {
+	var out []reviewapp.ConversationSummary
+	for _, c := range f.conversations {
+		out = append(out, reviewapp.ConversationSummary{ID: c.ID, AskedAt: c.Turns[len(c.Turns)-1].At, FirstQuestion: c.Turns[0].Question, Turns: len(c.Turns)})
+	}
+	return out
+}
+
+func (f *fakeBackend) Conversation(_ context.Context, id string) (reviewapp.Conversation, bool) {
+	for _, c := range f.conversations {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return reviewapp.Conversation{}, false
 }
 
 func (f *fakeBackend) Brief(_ context.Context, recordID, finding string) (string, error) {

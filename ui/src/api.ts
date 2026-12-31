@@ -1,13 +1,27 @@
 import type {
+  CodebaseEstimate,
+  Conversation,
+  ConversationSummary,
+  CurrentReview,
   DiscussionRequest,
+  Estimate,
+  EstimateRequest,
   EventsPage,
   FindingKind,
+  FindingSearch,
+  HistoryRecord,
   Home,
   Learning,
   LearningRequest,
+  Question,
+  QuestionRequest,
   ReviewRequest,
   Section,
   SetupState,
+  SummaryEstimateJob,
+  SummaryRequest,
+  SummaryView,
+  SummaryWrite,
   Turn,
 } from "./types";
 
@@ -129,6 +143,22 @@ export function getHome(): Promise<Home> {
   return request<Home>("/api/home");
 }
 
+// getRecord reads a saved review with its findings and discussions.
+export function getRecord(id: string): Promise<HistoryRecord> {
+  return request<HistoryRecord>(`/api/history/${encodeURIComponent(id)}`);
+}
+
+// searchFindings searches the findings of every saved review.
+export function searchFindings(
+  query: string,
+  signal: AbortSignal,
+): Promise<FindingSearch> {
+  return request<FindingSearch>(
+    `/api/history/findings?${new URLSearchParams({ q: query })}`,
+    { signal },
+  );
+}
+
 // getDoctor runs the doctor checks, or with last reads the result of the
 // last run of this session if there is one.
 export function getDoctor(last = false): Promise<Section[]> {
@@ -184,9 +214,65 @@ export async function startReview(body: ReviewRequest): Promise<string> {
   return answer.id;
 }
 
-export async function currentReview(): Promise<string> {
-  const answer = await request<{ id: string }>("/api/reviews/current");
+// startCodebaseReview starts the review that result estimated for estimated.
+export async function startCodebaseReview(
+  estimated: EstimateRequest,
+  result: CodebaseEstimate,
+): Promise<string> {
+  const answer = await request<{ id: string }>("/api/reviews", {
+    method: "POST",
+    body: {
+      ...estimated,
+      kind: "codebase",
+      estimate_id: result.id,
+      max_cost_micro_usd: result.cost.cap_micro_usd,
+    },
+  });
   return answer.id;
+}
+
+// JobCalls are the requests about background jobs of one kind.
+export interface JobCalls<Job, Request> {
+  list: () => Promise<Job[]>;
+  start: (body: Request) => Promise<Job>;
+  read: (id: string, signal: AbortSignal) => Promise<Job>;
+  cancel: (id: string) => Promise<void>;
+}
+
+// jobCalls are the requests of the jobs at path, which the list answers under
+// the last part of path.
+function jobCalls<Job, Request>(path: string): JobCalls<Job, Request> {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const job = (id: string) => `${path}/${encodeURIComponent(id)}`;
+  return {
+    list: async () => (await request<Record<string, Job[]>>(path))[name]!,
+    start: (body) => request<Job>(path, { method: "POST", body }),
+    read: (id, signal) => request<Job>(job(id), { signal }),
+    cancel: async (id) => {
+      await request<unknown>(`${job(id)}/cancel`, { method: "POST" });
+    },
+  };
+}
+
+export const estimateCalls = jobCalls<Estimate, EstimateRequest>(
+  "/api/codebase/estimates",
+);
+
+export const summaryEstimateCalls = jobCalls<
+  SummaryEstimateJob,
+  SummaryRequest
+>("/api/codebase/summary/estimates");
+
+export const summaryWriteCalls = jobCalls<SummaryWrite, SummaryRequest>(
+  "/api/codebase/summary/writes",
+);
+
+export function getSummary(signal: AbortSignal): Promise<SummaryView> {
+  return request<SummaryView>("/api/codebase/summary", { signal });
+}
+
+export function currentReview(): Promise<CurrentReview> {
+  return request<CurrentReview>("/api/reviews/current");
 }
 
 export function reviewEvents(
@@ -225,6 +311,41 @@ export async function cancelTurn(id: string): Promise<void> {
   await request<unknown>(`/api/discussions/${encodeURIComponent(id)}/cancel`, {
     method: "POST",
   });
+}
+
+export function askQuestion(body: QuestionRequest): Promise<Question> {
+  return request<Question>("/api/questions", { method: "POST", body });
+}
+
+export async function listQuestions(): Promise<Question[]> {
+  const answer = await request<{ questions: Question[] }>("/api/questions");
+  return answer.questions;
+}
+
+export function readQuestion(
+  id: string,
+  signal: AbortSignal,
+): Promise<Question> {
+  return request<Question>(`/api/questions/${encodeURIComponent(id)}`, {
+    signal,
+  });
+}
+
+export async function cancelQuestion(id: string): Promise<void> {
+  await request<unknown>(`/api/questions/${encodeURIComponent(id)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export async function listConversations(): Promise<ConversationSummary[]> {
+  const answer = await request<{ conversations: ConversationSummary[] }>(
+    "/api/conversations",
+  );
+  return answer.conversations;
+}
+
+export function getConversation(id: string): Promise<Conversation> {
+  return request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`);
 }
 
 export async function getSource(

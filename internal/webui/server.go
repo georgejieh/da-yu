@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/georgejieh/da-yu/internal/learning"
 	"github.com/georgejieh/da-yu/internal/reviewapp"
@@ -32,10 +33,32 @@ import (
 // Backend is what the UI asks the yu command for.
 type Backend interface {
 	Home(ctx context.Context) reviewapp.Home
+	// Record is the saved review id with its findings and discussions, as
+	// Home lists it.
+	Record(ctx context.Context, id string) (reviewapp.Record, bool)
+	// SearchFindings searches the findings of every saved review, newest
+	// first, and ends early with ctx.
+	SearchFindings(ctx context.Context, query string) reviewapp.FindingSearch
 	StartReview(ctx context.Context, request reviewapp.ReviewRequest) *reviewapp.Run
+	// EstimateCodebase estimates the codebase review request asks for,
+	// sends nothing and returns when the estimate has ended.
+	EstimateCodebase(ctx context.Context, request reviewapp.ReviewRequest) reviewapp.CodebaseEstimate
 	Source(ctx context.Context, commit, path string) ([]string, error)
 	// Discuss runs one turn about a finding and returns when it has ended.
 	Discuss(ctx context.Context, request reviewapp.DiscussionRequest) reviewapp.DiscussionResult
+	// Ask answers one question about the codebase and returns when it has
+	// ended. Conversations lists the conversations of the checkout, the one
+	// asked in last first, and Conversation is the one with that ID, without
+	// the path of the checkout.
+	Ask(ctx context.Context, request reviewapp.QuestionRequest) reviewapp.QuestionResult
+	Conversations(ctx context.Context) []reviewapp.ConversationSummary
+	Conversation(ctx context.Context, id string) (reviewapp.Conversation, bool)
+	// Summary is the kept codebase summary of HEAD, and ends early with ctx.
+	// EstimateSummary estimates a new one and sends nothing; WriteSummary
+	// writes the one estimated. Both return when they have ended.
+	Summary(ctx context.Context) reviewapp.SummaryView
+	EstimateSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryEstimate
+	WriteSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryResult
 	// Brief is the Markdown brief for a coding agent of the saved review
 	// recordID: of the finding with that key or identity, or of the whole
 	// review when finding is empty.
@@ -68,7 +91,7 @@ const (
 	// eventsWait is how long a request for new events waits before it
 	// returns none, so a client polls again.
 	eventsWait = 25 * time.Second
-	// keptRuns bounds the finished reviews, and the ended discussion turns,
+	// keptRuns bounds the finished reviews, and the ended jobs of each kind,
 	// that the server remembers.
 	keptRuns = 8
 	// CloseWait bounds how long Serve waits for what it stopped, so that a
@@ -81,11 +104,15 @@ const (
 )
 
 var (
-	assetName  = regexp.MustCompile(`^/assets/index-[A-Za-z0-9_-]+\.(js|css)$`)
-	runPath    = regexp.MustCompile(`^/api/reviews/([0-9a-f]{16})/(events|cancel)$`)
-	turnPath   = regexp.MustCompile(`^/api/discussions/([0-9a-f]{16})(/cancel)?$`)
-	commitName = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
-	recordName = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$`)
+	assetName = regexp.MustCompile(`^/assets/index-[A-Za-z0-9_-]+\.(js|css)$`)
+	runPath   = regexp.MustCompile(`^/api/reviews/([0-9a-f]{16})/(events|cancel)$`)
+	jobPath   = regexp.MustCompile(`^/api/(discussions|codebase/estimates|questions|codebase/summary/estimates|codebase/summary/writes)/([0-9a-f]{16})(/cancel)?$`)
+	// conversationPath is a kept conversation, and conversationName its ID.
+	conversationPath = regexp.MustCompile(`^/api/conversations/(q-[0-9a-f]{16})$`)
+	conversationName = regexp.MustCompile(`^q-[0-9a-f]{16}$`)
+	recordPath       = regexp.MustCompile(`^/api/history/([0-9]{8}T[0-9]{6}Z-[0-9a-f]{12})$`)
+	commitName       = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	recordName       = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$`)
 )
 
 // maxFindingBytes bounds the key or identity of a finding in a request.
@@ -93,20 +120,33 @@ const maxFindingBytes = 128
 
 // Server is one running UI.
 type Server struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	backend  Backend
-	token    string
-	host     string
-	files    fs.FS
-	mu       sync.Mutex
-	runs     map[string]*reviewapp.Run
-	order    []string
-	current  string
-	turns    []*turn
-	setup    *setup
-	checked  []reviewapp.Section
-	listener net.Listener
+	ctx     context.Context
+	cancel  context.CancelFunc
+	backend Backend
+	token   string
+	host    string
+	files   fs.FS
+	mu      sync.Mutex
+	runs    map[string]*reviewapp.Run
+	order   []string
+	current string
+	// asked is the request that started the current run.
+	asked reviewapp.ReviewRequest
+	// started and written are the estimates that started a review and a write
+	// of the codebase summary.
+	started   starts
+	written   starts
+	turns     jobs[reviewapp.DiscussionRequest, reviewapp.DiscussionResult]
+	estimates jobs[reviewapp.ReviewRequest, reviewapp.CodebaseEstimate]
+	questions jobs[reviewapp.QuestionRequest, reviewapp.QuestionResult]
+	// summaryEstimates and summaryWrites are of the codebase summary, and
+	// summaryRead holds a value while the kept one is looked up.
+	summaryEstimates jobs[reviewapp.SummaryRequest, reviewapp.SummaryEstimate]
+	summaryWrites    jobs[reviewapp.SummaryRequest, reviewapp.SummaryResult]
+	summaryRead      chan struct{}
+	setup            *setup
+	checked          []reviewapp.Section
+	listener         net.Listener
 }
 
 // Listen opens the loopback port (0 picks a free one) and returns the
@@ -123,12 +163,13 @@ func Listen(ctx context.Context, backend Backend, port int, files fs.FS) (*Serve
 	}
 	host := listener.Addr().String()
 	ctx, cancel := context.WithCancel(ctx)
-	server := &Server{ctx: ctx, cancel: cancel, backend: backend, token: hex.EncodeToString(secret), host: host, files: files, runs: map[string]*reviewapp.Run{}, listener: listener}
+	server := &Server{ctx: ctx, cancel: cancel, backend: backend, token: hex.EncodeToString(secret), host: host, files: files, runs: map[string]*reviewapp.Run{}, started: starts{}, written: starts{}, turns: newTurns(backend), questions: newQuestions(backend), summaryWrites: newSummaryWrites(backend), summaryRead: make(chan struct{}, 1), listener: listener}
+	server.estimates, server.summaryEstimates = newEstimates(server.estimate), newSummaryEstimates(server.estimateSummary)
 	return server, "http://" + host + "/#token=" + server.token, nil
 }
 
 // Serve answers requests until ctx ends. It then stops the review and the
-// discussion turn in progress and waits a while for them.
+// jobs in progress and waits a while for them.
 func (s *Server) Serve() error {
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, BaseContext: func(net.Listener) context.Context { return s.ctx }}
 	closed := make(chan struct{})
@@ -152,21 +193,23 @@ func (s *Server) Serve() error {
 	return nil
 }
 
-// waitForStopped waits up to CloseWait for the review, the turn and the
+// waitForStopped waits up to CloseWait for the review, the jobs and the
 // request of the setup that the end of the server's context stops.
 func (s *Server) waitForStopped() {
 	s.mu.Lock()
-	run, turn := s.runs[s.current], s.lastTurn()
+	run := s.runs[s.current]
 	var ending []<-chan struct{}
 	if s.setup != nil && s.setup.busy {
 		ending = append(ending, s.setup.done)
 	}
+	for _, running := range []<-chan struct{}{s.turns.running(), s.estimates.running(), s.questions.running(), s.summaryEstimates.running(), s.summaryWrites.running()} {
+		if running != nil {
+			ending = append(ending, running)
+		}
+	}
 	s.mu.Unlock()
 	if run != nil {
 		ending = append(ending, run.Done())
-	}
-	if turn != nil {
-		ending = append(ending, turn.done)
 	}
 	timer := time.NewTimer(CloseWait)
 	defer timer.Stop()
@@ -198,7 +241,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == "/api/home" && r.Method == http.MethodGet:
-		writeJSON(w, http.StatusOK, s.backend.Home(r.Context()))
+		home := s.backend.Home(r.Context())
+		for index, record := range home.History {
+			home.History[index] = record.Summary()
+		}
+		writeJSON(w, http.StatusOK, home)
 	case r.URL.Path == "/api/doctor" && r.Method == http.MethodGet:
 		s.doctor(w, r)
 	case r.URL.Path == "/api/source" && r.Method == http.MethodGet:
@@ -217,18 +264,58 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.changeLearning(w, r)
 	case r.URL.Path == "/api/reviews/current" && r.Method == http.MethodGet:
 		s.mu.Lock()
-		id := s.current
+		current := map[string]any{"id": s.current}
+		if s.current != "" {
+			current["request"] = s.asked
+		}
 		s.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]string{"id": id})
+		writeJSON(w, http.StatusOK, current)
 	case r.URL.Path == "/api/discussions" && r.Method == http.MethodGet:
-		s.listTurns(w)
+		s.turns.list(s, w, "turns")
 	case r.URL.Path == "/api/discussions" && r.Method == http.MethodPost:
 		s.startTurn(w, r)
+	case r.URL.Path == "/api/codebase/estimates" && r.Method == http.MethodGet:
+		s.estimates.list(s, w, "estimates")
+	case r.URL.Path == "/api/codebase/estimates" && r.Method == http.MethodPost:
+		s.startEstimate(w, r)
+	case r.URL.Path == "/api/codebase/summary" && r.Method == http.MethodGet:
+		s.summary(w, r)
+	case r.URL.Path == "/api/codebase/summary/estimates" && r.Method == http.MethodGet:
+		s.summaryEstimates.list(s, w, "estimates")
+	case r.URL.Path == "/api/codebase/summary/estimates" && r.Method == http.MethodPost:
+		s.startSummaryEstimate(w, r)
+	case r.URL.Path == "/api/codebase/summary/writes" && r.Method == http.MethodGet:
+		s.summaryWrites.list(s, w, "writes")
+	case r.URL.Path == "/api/codebase/summary/writes" && r.Method == http.MethodPost:
+		s.startSummaryWrite(w, r)
+	case r.URL.Path == "/api/questions" && r.Method == http.MethodGet:
+		s.questions.list(s, w, "questions")
+	case r.URL.Path == "/api/questions" && r.Method == http.MethodPost:
+		s.startQuestion(w, r)
+	case r.URL.Path == "/api/conversations" && r.Method == http.MethodGet:
+		s.listConversations(w, r)
+	case conversationPath.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+		s.conversation(w, r, conversationPath.FindStringSubmatch(r.URL.Path)[1])
+	case r.URL.Path == "/api/history/findings" && r.Method == http.MethodGet:
+		s.searchFindings(w, r)
+	case recordPath.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+		s.record(w, r, recordPath.FindStringSubmatch(r.URL.Path)[1])
 	case setupPath.MatchString(r.URL.Path):
 		s.serveSetup(w, r, setupPath.FindStringSubmatch(r.URL.Path)[1])
 	default:
-		if match := turnPath.FindStringSubmatch(r.URL.Path); match != nil {
-			s.serveTurn(w, r, match[1], match[2] != "")
+		if match := jobPath.FindStringSubmatch(r.URL.Path); match != nil {
+			serve := s.turns.serve
+			switch match[1] {
+			case "codebase/estimates":
+				serve = s.estimates.serve
+			case "questions":
+				serve = s.questions.serve
+			case "codebase/summary/estimates":
+				serve = s.summaryEstimates.serve
+			case "codebase/summary/writes":
+				serve = s.summaryWrites.serve
+			}
+			serve(s, w, r, match[2], match[3] != "")
 			return
 		}
 		match := runPath.FindStringSubmatch(r.URL.Path)
@@ -289,8 +376,8 @@ func readBody(r *http.Request, limit int, value any) bool {
 
 func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	var request reviewapp.ReviewRequest
-	kinds := []string{"", reviewapp.KindSinceLast, reviewapp.KindBranch, reviewapp.KindLastCommit, reviewapp.KindCommits, reviewapp.KindUncommitted, reviewapp.KindStaged}
-	if !readRequest(r, &request) || request.Checks != "" && request.Checks != "run" && request.Checks != "skip" || !slices.Contains(kinds, request.Kind) {
+	kinds := []string{"", reviewapp.KindSinceLast, reviewapp.KindBranch, reviewapp.KindLastCommit, reviewapp.KindCommits, reviewapp.KindUncommitted, reviewapp.KindStaged, reviewapp.KindCodebase}
+	if !readRequest(r, &request) || !validChecks(request.Checks) || !slices.Contains(kinds, request.Kind) {
 		writeError(w, http.StatusBadRequest, "the review request is not valid")
 		return
 	}
@@ -301,6 +388,8 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
 }
+
+func validChecks(checks string) bool { return checks == "" || checks == "run" || checks == "skip" }
 
 // startRun starts a review and returns its ID, or why it does not.
 func (s *Server) startRun(request reviewapp.ReviewRequest) (id, refusal string) {
@@ -316,9 +405,13 @@ func (s *Server) startRun(request reviewapp.ReviewRequest) (id, refusal string) 
 	if s.savingSetup() {
 		return "", "the setup is being saved. Start the review when saving has finished"
 	}
+	run, refusal := s.startReview(request)
+	if refusal != "" {
+		return "", refusal
+	}
 	id = randomID()
-	s.runs[id] = s.backend.StartReview(s.ctx, request)
-	s.current = id
+	s.runs[id] = run
+	s.current, s.asked = id, request
 	s.order = append(s.order, id)
 	for len(s.order) > keptRuns {
 		delete(s.runs, s.order[0])
@@ -381,6 +474,20 @@ func (s *Server) doctor(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, sections)
+}
+
+// searchFindings answers with the findings of the saved reviews that match
+// the query.
+func (s *Server) searchFindings(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	if len(query) > reviewapp.MaxSearchBytes || !utf8.ValidString(query) || strings.TrimSpace(query) == "" {
+		writeError(w, http.StatusBadRequest, "a search needs at least one word and at most "+strconv.Itoa(reviewapp.MaxSearchBytes)+" bytes")
+		return
+	}
+	found := s.backend.SearchFindings(r.Context(), query)
+	if r.Context().Err() == nil {
+		writeJSON(w, http.StatusOK, found)
+	}
 }
 
 func (s *Server) source(w http.ResponseWriter, r *http.Request) {

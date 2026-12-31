@@ -287,6 +287,152 @@ const finished = [
 ];
 
 const runId = "0123456789abcdef";
+const estimateId = "00112233445566ff";
+// estimate is what the whole codebase would cost; its texts hold markup,
+// which must show as text.
+const estimate = {
+  id: "e1",
+  head,
+  path: ".",
+  destination: "OpenRouter, zero data retention",
+  units: 57,
+  files: 431,
+  bytes: 1_840_000,
+  reviewers: ["general", "security_probe"],
+  cost: {
+    requests: 228,
+    retries: 114,
+    expected_micro_usd: 3_100_000,
+    most_micro_usd: 9_400_000,
+    cap_micro_usd: 5_050_000,
+    stops_at_micro_usd: 4_650_000,
+    cap_binds: true,
+  },
+  left_out: "12 generated files, 88 test files",
+  checks: true,
+  unfinished: {
+    units_done: 21,
+    spent_micro_usd: 1_180_000,
+    spent_exact: true,
+  },
+  code: 0,
+  notices: [
+    ".da-yu/config.yaml is read at <b>main</b>, not at HEAD: a branch does not steer its own review.",
+  ],
+};
+const codebaseRunning = [
+  ...running.slice(0, 6),
+  { kind: "reviewers", at: at("11:58:50"), total: 114 },
+  { kind: "stage", at: at("11:58:50"), stage: "Reviewing" },
+  {
+    kind: "unit",
+    at: at("11:59:41"),
+    unit: {
+      unit: 22,
+      units: 57,
+      units_done: 21,
+      module: "internal/webui",
+      path: "internal/webui/a_file_with_a_rather_long_name_<b>server</b>.go",
+      spent_micro_usd: 1_310_000,
+      spent_exact: true,
+      cap_micro_usd: 5_050_000,
+    },
+  },
+];
+// codebaseReview is a finished review of the whole codebase, whose first
+// finding is at three places, and codebaseStopped one that did not get to the
+// end; their texts hold markup, which must show as text.
+const codebaseFinding = (rank, path, title, rest) => ({
+  ...review.findings[0],
+  rank,
+  identity: `c${rank}`,
+  key: `F-5b1c9e07a2d${rank}`,
+  title,
+  path,
+  origin: "existing",
+  ...rest,
+});
+const codebaseReview = {
+  ...review,
+  base: "",
+  branch: undefined,
+  review_kind: "codebase",
+  regressions: [],
+  model_checks: [],
+  findings: [
+    codebaseFinding(1, "internal/webui/server.go", "The body is not bounded", {
+      module: "internal/webui",
+      group: 1,
+    }),
+    codebaseFinding(
+      2,
+      "internal/a_package_with_a_rather_long_name/handler_of_the_other_service.go",
+      "The body is not bounded either",
+      { module: "internal/a_package_with_a_rather_long_name", group: 1 },
+    ),
+    codebaseFinding(3, "main.go", "An error is dropped <b>here</b>", {
+      module: ".",
+      group: 2,
+      severity: "medium",
+    }),
+    codebaseFinding(4, "internal/webui/jobs.go", "The body is not bounded", {
+      module: "internal/webui",
+      group: 1,
+      severity: "low",
+      blocking: false,
+    }),
+    codebaseFinding(5, "internal/webui/events.go", "A timer is never stopped", {
+      module: "internal/webui",
+      group: 3,
+      severity: "low",
+      blocking: false,
+    }),
+  ],
+  cost_micro_usd: 3_420_000,
+  codebase: {
+    path: ".",
+    units: 57,
+    units_finished: 57,
+    files: 431,
+    planned_files: 431,
+    checks_run: true,
+    left_out: "12 generated files, 88 test files",
+    runs_reused: 40,
+    cap_micro_usd: 5_050_000,
+  },
+};
+const codebaseStopped = {
+  ...codebaseReview,
+  status: "refused",
+  finished: false,
+  failure:
+    "The review stopped at the cost cap. To continue, set a cost cap of $5.44 or more.",
+  findings: codebaseReview.findings.slice(0, 3),
+  unfinished: ["internal/<b>webui</b>, unit 22: the answer was cut off"],
+  cost_micro_usd: 4_980_000,
+  cost_known: false,
+  note: "Look at the error paths.",
+  codebase: {
+    ...codebaseReview.codebase,
+    units_finished: 21,
+    files: 160,
+    findings_not_kept: 2,
+    max_units: 60,
+    repository_checks: {
+      summary: "go test failed on 1 package",
+      entries: ["internal/webui: TestServer <img src=x onerror=alert(1)>"],
+      entries_not_kept: 3,
+    },
+    stop: "cost_cap",
+    units_left_out: 35,
+    runs_reused: undefined,
+  },
+};
+const codebaseHistory = (saved) => [
+  { id: "c1", recorded_at: "2026-11-28T10:30:00Z", review: saved },
+  ...history,
+];
+
 const turnId = "fedcba9876543210";
 // keyedReview is the review with tracked keys, and its second finding
 // ignored.
@@ -360,6 +506,48 @@ const scenarios = {
     learnings,
   },
   first: { home: home([]) },
+  estimated: { home: home(history), estimate },
+  "estimate-cap": {
+    home: home(history),
+    estimate: {
+      ...estimate,
+      id: undefined,
+      code: 2,
+      needs_cap_micro_usd: 5_120_000,
+      problem:
+        "The cost cap of $5.05 does not allow the next run, which may cost up to $0.40. Nothing was sent. Get an estimate with a cap of $5.12 or more.",
+    },
+  },
+  estimating: { home: home(history), estimating: true },
+  "codebase-running": {
+    home: home(history),
+    run: {
+      events: codebaseRunning,
+      request: {
+        kind: "codebase",
+        checks: "run",
+        path: "internal",
+        estimate_id: "e1",
+      },
+    },
+  },
+  "codebase-done": { home: home(codebaseHistory(codebaseReview)) },
+  "codebase-stopped": { home: home(codebaseHistory(codebaseStopped)) },
+  "codebase-folder": {
+    home: home(
+      codebaseHistory({
+        ...codebaseReview,
+        codebase: {
+          ...codebaseReview.codebase,
+          path: "internal/services/billing/ledger",
+        },
+      }),
+    ),
+  },
+  "codebase-empty": {
+    home: home(codebaseHistory({ ...codebaseStopped, findings: [] })),
+  },
+  unlisted: { home: home(history), missing: true },
   "no-spending": {
     home: home(history, [key({ ...unlimited, spent: "$0.00", percent: 0 })]),
   },
@@ -530,6 +718,242 @@ Object.assign(scenarios, {
   },
 });
 
+// Conversations about the codebase, the newest first.
+const questionId = "0011223344556677";
+const conversationId = (index) => `q-${index.toString(16).padStart(16, "0")}`;
+const describes =
+  "Describes commit 4c1d2e9a0b7c; model text, checked only for its citations: a citation shows the lines were sent, not that the statement follows from them.";
+function answered(question, time, statements, details = []) {
+  return {
+    at: at(time),
+    commit: "4c1d2e9a0b7c".padEnd(40, "0"),
+    question,
+    statements,
+    run_id: `question-${time}`,
+    details: [describes, ...details],
+  };
+}
+const answer = answered(
+  "Where is the web token checked?",
+  "11:40:00",
+  [
+    {
+      text: "In the server, before any API route is read. A request without the token gets no data and no reason.",
+      cites: [
+        {
+          kind: "file",
+          path: "internal/webui/server.go",
+          start_line: 5,
+          end_line: 8,
+        },
+        { kind: "module", label: "internal/webui" },
+      ],
+    },
+    {
+      text: "The page keeps it in <b>session storage</b> only.",
+      cites: [
+        {
+          kind: "public_api",
+          label: "takeToken",
+          path: "ui/src/a/folder/with/a/long/name/that/does/not/fit/on/a/phone/api.ts",
+          start_line: 3,
+          end_line: 3,
+        },
+      ],
+    },
+    { text: "It is compared in constant time.", cites: [], uncited: true },
+  ],
+  [
+    "Sent 11 source excerpts (18204 bytes); kept codebase summary: written for 4c1d2e9a0b7c by deepseek/deepseek-v4-flash, 2 files changed since.",
+    "Left out to fit: 3 source excerpts, 12 codebase facts.",
+    "Dropped from the answer: 1 citation that did not check, 0 statements holding a secret.",
+    "Cost: $0.004.",
+  ],
+);
+const unsavedAnswer = answered(
+  "Who calls it?",
+  "11:58:00",
+  [{ text: "Only the request handler does.", cites: [], uncited: true }],
+  [
+    "Sent 4 source excerpts (3310 bytes); kept codebase summary: none.",
+    "Cost: unknown; the provider did not report the usage, so up to $0.02 is counted.",
+  ],
+);
+const talks = [
+  { id: conversationId(1), turns: [answer] },
+  ...[
+    "How are the cost caps of a codebase review held when several runs are on their way at once?",
+    "What writes to the usage ledger?",
+    "Which modules import internal/review?",
+    "Is there a retry after a rate limit?",
+    "What does the ignore file remove?",
+  ].map((question, index) => ({
+    id: conversationId(index + 2),
+    turns: [
+      answered(question, `10:0${9 - index}:00`, [
+        { text: "By one rule.", cites: [], uncited: true },
+      ]),
+    ],
+  })),
+];
+const question = (rest) => ({
+  id: questionId,
+  request: { question: "Who calls it?", conversation: conversationId(1) },
+  started_at: at("11:59:48"),
+  ...rest,
+});
+Object.assign(scenarios, {
+  "ask-kept": { home: home(history), talks },
+  "ask-running": { home: home(history), talks, questions: [question({})] },
+  "ask-refused": {
+    home: home(history),
+    talks,
+    questions: [
+      question({
+        result: {
+          code: 3,
+          problem:
+            "an API key of this setup is at its spending limit. Nothing was sent.",
+          hint: "yu usage",
+        },
+      }),
+    ],
+  },
+  "ask-stopped": {
+    home: home(history),
+    talks,
+    questions: [
+      question({
+        result: {
+          code: 1,
+          problem:
+            "the question was stopped. A request already sent still counts toward spending.",
+          requests: 1,
+          cost_micro_usd: 12_000,
+          cost_known: false,
+        },
+      }),
+    ],
+  },
+  "ask-unsaved": {
+    home: home(history),
+    talks,
+    questions: [
+      question({
+        result: {
+          code: 1,
+          conversation: conversationId(1),
+          problem: `the answer was not saved (the disk is full): it is not part of conversation ${conversationId(1)}, and a follow-up will not see it. Its cost still counts toward spending.`,
+          turn: unsavedAnswer,
+        },
+      }),
+    ],
+  },
+});
+
+// The kept codebase summary, and a new one being estimated and written.
+const summaryJobId = "0011223344550000";
+const summaryUsed = {
+  state: "used",
+  sentence: "A review of HEAD gets this summary.",
+  commit: "4c1d2e9a0b7c".padEnd(40, "0"),
+  model: "deepseek/deepseek-v4-flash",
+  written_at: at("09:12:00"),
+  files_changed_since: 2,
+  details: [
+    "Model text, not checked by Da Yu beyond its citations. A citation shows the place exists, not that the statement follows from it.",
+    "Dropped from the model's answers: 1 statement left with no citation that checks.",
+  ],
+  sections: [
+    {
+      title: "Overview",
+      statements: [
+        {
+          text: "Da Yu reviews commits on the user's own machine. The <b>daemon</b> keeps the queue.",
+          cites: [
+            {
+              kind: "file",
+              path: "internal/webui/server.go",
+              start_line: 5,
+              end_line: 8,
+            },
+            { kind: "module", label: "internal/webui" },
+          ],
+        },
+      ],
+    },
+    {
+      title: "Conventions",
+      statements: [
+        {
+          text: "Every answer of a model is parsed strictly before it is used.",
+          cites: [
+            {
+              kind: "public_api",
+              label: "takeToken",
+              path: "ui/src/a/folder/with/a/long/name/that/does/not/fit/on/a/phone/api.ts",
+              start_line: 3,
+              end_line: 3,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  code: 0,
+};
+const summaryLeftOut = {
+  ...summaryUsed,
+  state: "left_out",
+  reason: "modules_changed",
+  sentence:
+    "A review of HEAD gets no summary: the modules changed since 4c1d2e9a0b7c.",
+  files_changed_since: undefined,
+};
+const summaryNone = {
+  state: "none",
+  sentence: "No summary is kept for HEAD or an earlier commit.",
+  code: 0,
+};
+const summaryEstimate = {
+  id: "s1",
+  commit: head,
+  destination: "OpenRouter, zero data retention",
+  scope: "One request of 182044 bytes for the whole codebase.",
+  cut: "14 signatures, 3 headings",
+  cost: {
+    requests: 1,
+    retries: 1,
+    expected_micro_usd: 60_000,
+    most_micro_usd: 210_000,
+    cap_micro_usd: 90_000,
+    stops_at_micro_usd: 80_000,
+    cap_binds: true,
+  },
+  code: 0,
+};
+Object.assign(scenarios, {
+  "summary-used": { home: home(history), summary: summaryUsed },
+  "summary-left-out": { home: home(history), summary: summaryLeftOut },
+  "summary-writing": {
+    home: home(history),
+    summary: summaryLeftOut,
+    writing: true,
+  },
+  "summary-failed": {
+    home: home(history),
+    summary: summaryNone,
+    written: {
+      code: 1,
+      problem:
+        "The model's answer kept no statement (7 statements dropped for citations that do not check, 0 for a secret). Stopped after 1 of 1 requests; no summary was kept.",
+      requests: 1,
+      cost_micro_usd: 60_000,
+      cost_known: true,
+    },
+  },
+});
+
 // A scenario with a setup in progress; a page that sends to it gets the setup
 // back as it is.
 for (const [name, setup] of Object.entries(setups)) {
@@ -550,6 +974,42 @@ Object.assign(scenarios, {
     refuses: "a setup is already in progress, perhaps in another window",
   },
 });
+
+// summary is a review as the home lists it.
+function summary({ discussions, review, ...record }) {
+  const counted = review.findings.filter((finding) => !finding.ignored);
+  const severities = {};
+  for (const { severity } of counted) {
+    severities[severity] = (severities[severity] ?? 0) + 1;
+  }
+  return {
+    ...record,
+    review: { ...review, findings: [] },
+    finding_counts: {
+      severities,
+      blocking: counted.filter((finding) => finding.blocking).length,
+      ignored: review.findings.length - counted.length,
+    },
+  };
+}
+
+// searched is the findings of history that have every word of the query.
+function searched(records, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = records.flatMap(({ id, recorded_at, review }) =>
+    review.findings
+      .filter(({ title, path }) =>
+        words.every((word) => `${title} ${path}`.toLowerCase().includes(word)),
+      )
+      .map((finding) => ({
+        ...finding,
+        record_id: id,
+        recorded_at,
+        branch: review.branch,
+      })),
+  );
+  return { findings: all.slice(0, 20), total: all.length };
+}
 
 const source = Array.from({ length: 12 }, (_, index) =>
   index === 4
@@ -630,7 +1090,26 @@ createServer((request, response) => {
     return request.socket.destroy();
   }
   if (path === "/api/home") {
-    return json(response, 200, scenario.home);
+    return json(response, 200, {
+      ...scenario.home,
+      history: scenario.home.history.map(summary),
+    });
+  }
+  if (path === "/api/history/findings") {
+    const query = url.searchParams.get("q") ?? "";
+    return json(response, 200, searched(scenario.home.history, query));
+  }
+  if (path.startsWith("/api/history/") && !scenario.missing) {
+    const id = path.slice("/api/history/".length);
+    const record = scenario.home.history.find((item) => item.id === id);
+    if (record) {
+      return json(response, 200, record);
+    }
+  }
+  if (path.startsWith("/api/history/")) {
+    return json(response, 404, {
+      error: "this review is no longer in the history",
+    });
   }
   if (path === "/api/doctor") {
     return json(response, 200, doctor);
@@ -639,10 +1118,64 @@ createServer((request, response) => {
     return json(response, 200, { lines: source });
   }
   if (path === "/api/reviews/current") {
-    return json(response, 200, { id: scenario.run ? runId : "" });
+    return json(response, 200, {
+      id: scenario.run ? runId : "",
+      request: scenario.run?.request,
+    });
   }
   if (path === "/api/reviews" && request.method === "POST") {
     return json(response, 409, { error: "a review is already running" });
+  }
+  const asked = {
+    id: estimateId,
+    request: { checks: "run" },
+    started_at: at("11:59:50"),
+  };
+  if (path === "/api/codebase/estimates") {
+    return request.method === "POST"
+      ? json(response, 201, asked)
+      : json(response, 200, {
+          estimates: scenario.estimating ? [asked] : [],
+        });
+  }
+  if (path === `/api/codebase/estimates/${estimateId}`) {
+    if (scenario.estimate) {
+      return json(response, 200, { ...asked, result: scenario.estimate });
+    }
+    // An estimate holds the long poll open until it ends.
+    const timer = setTimeout(() => json(response, 200, asked), 20000);
+    request.on("close", () => clearTimeout(timer));
+    return undefined;
+  }
+  if (path === "/api/codebase/summary") {
+    return json(response, 200, scenario.summary ?? summaryNone);
+  }
+  const summaryJob = {
+    id: summaryJobId,
+    request: {},
+    started_at: at("11:59:48"),
+  };
+  if (path === "/api/codebase/summary/estimates") {
+    return request.method === "POST"
+      ? json(response, 201, summaryJob)
+      : json(response, 200, { estimates: [] });
+  }
+  if (path === `/api/codebase/summary/estimates/${summaryJobId}`) {
+    return json(response, 200, { ...summaryJob, result: summaryEstimate });
+  }
+  if (path === "/api/codebase/summary/writes") {
+    return request.method === "POST"
+      ? json(response, 201, summaryJob)
+      : json(response, 200, { writes: scenario.writing ? [summaryJob] : [] });
+  }
+  if (path === `/api/codebase/summary/writes/${summaryJobId}`) {
+    if (scenario.written) {
+      return json(response, 200, { ...summaryJob, result: scenario.written });
+    }
+    // A write holds the long poll open until it ends.
+    const timer = setTimeout(() => json(response, 200, summaryJob), 20000);
+    request.on("close", () => clearTimeout(timer));
+    return undefined;
   }
   if (path === "/api/setup" && request.method === "POST" && scenario.refuses) {
     return json(response, 409, { error: scenario.refuses });
@@ -657,6 +1190,34 @@ createServer((request, response) => {
   }
   if (path === "/api/learnings") {
     return json(response, 200, { learnings: scenario.learnings ?? [] });
+  }
+  if (path === "/api/questions" && request.method === "GET") {
+    return json(response, 200, { questions: scenario.questions ?? [] });
+  }
+  if (path === `/api/questions/${questionId}`) {
+    // A question holds the long poll open until it ends.
+    const timer = setTimeout(
+      () => json(response, 200, scenario.questions[0]),
+      20000,
+    );
+    request.on("close", () => clearTimeout(timer));
+    return undefined;
+  }
+  if (path === "/api/conversations") {
+    return json(response, 200, {
+      conversations: (scenario.talks ?? []).map(({ id, turns }) => ({
+        id,
+        asked_at: turns[turns.length - 1].at,
+        first_question: turns[0].question,
+        turns: turns.length,
+      })),
+    });
+  }
+  const talk = scenario.talks?.find(
+    ({ id }) => path === `/api/conversations/${id}`,
+  );
+  if (talk) {
+    return json(response, 200, talk);
   }
   if (path === "/api/discussions" && request.method === "GET") {
     return json(response, 200, { turns: scenario.turns ?? [] });

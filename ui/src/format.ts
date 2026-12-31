@@ -1,4 +1,14 @@
-import type { CustomCheck, Finding, Home, Review, Row, Section } from "./types";
+import type {
+  CustomCheck,
+  Finding,
+  FindingCounts,
+  HistoryRecord,
+  Home,
+  Review,
+  Row,
+  Section,
+  Spent,
+} from "./types";
 
 // problemCount counts the doctor rows that fail.
 export function problemCount(sections: Section[]): number {
@@ -23,21 +33,73 @@ export function severityName(severity: Finding["severity"]): string {
   return severity.charAt(0).toUpperCase() + severity.slice(1);
 }
 
-function problems(findings: Finding[]): string {
-  const first = findings[0]?.severity;
-  if (first === "hint" && findings.every((item) => item.severity === first)) {
-    return plural(findings.length, "hint", "hints");
+// countFindings counts the findings of a review as the history does.
+export function countFindings(findings: Finding[]): FindingCounts {
+  const counts: FindingCounts = { severities: {}, blocking: 0, ignored: 0 };
+  for (const finding of findings) {
+    if (finding.ignored) {
+      counts.ignored++;
+      continue;
+    }
+    counts.severities[finding.severity] =
+      (counts.severities[finding.severity] ?? 0) + 1;
+    if (finding.blocking) {
+      counts.blocking++;
+    }
   }
-  if (first && findings.every((item) => item.severity === first)) {
-    return plural(findings.length, `${first} problem`, `${first} problems`);
+  return counts;
+}
+
+// reported is how many findings counts holds that you did not ignore.
+export function reported(counts: FindingCounts): number {
+  return Object.values(counts.severities).reduce((sum, some) => sum + some, 0);
+}
+
+function problems(counts: FindingCounts): string {
+  const total = reported(counts);
+  const found = Object.entries(counts.severities).filter(([, some]) => some);
+  if (total === 0) {
+    return plural(counts.ignored, "ignored finding", "ignored findings");
   }
-  return plural(findings.length, "problem", "problems");
+  if (found.length > 1) {
+    return plural(total, "problem", "problems");
+  }
+  const severity = found[0]![0];
+  return severity === "hint"
+    ? plural(total, "hint", "hints")
+    : plural(total, `${severity} problem`, `${severity} problems`);
+}
+
+// incomplete reports a review whose result is no clean one, though it may
+// list no finding: one that did not reach its end, or one that left something
+// undecided.
+export function incomplete(review: Review): boolean {
+  return !review.finished || review.status === "incomplete";
 }
 
 // verdict words a review's result: a word such as Blocked and the counts
-// behind it.
-export function verdict(review: Review): Verdict {
-  const blocking = review.findings.filter((item) => item.blocking).length;
+// behind it. A finding you ignored never blocks. counts stands in for the
+// findings of a review listed without them.
+export function verdict(
+  review: Review,
+  counts = countFindings(review.findings),
+): Verdict {
+  const { blocking } = counts;
+  if (review.review_kind === "codebase" && incomplete(review)) {
+    const scope = review.codebase;
+    const parts =
+      scope && !review.finished
+        ? [`${scope.units_finished} of ${plural(scope.units, "unit", "units")}`]
+        : [];
+    if (reported(counts) > 0) {
+      parts.push(problems(counts));
+    }
+    return {
+      word: "Incomplete",
+      detail: parts.join(", "),
+      tone: review.ci === "blocked" && blocking > 0 ? "high" : "medium",
+    };
+  }
   const regressions = review.regressions?.length ?? 0;
   const regressionText = plural(
     regressions,
@@ -54,7 +116,11 @@ export function verdict(review: Review): Verdict {
     review.status === "findings" ||
     (review.status === "no_candidates" &&
       (regressions > 0 || failedChecks > 0));
-  if (flagged && review.ci === "blocked") {
+  if (
+    flagged &&
+    review.ci === "blocked" &&
+    blocking + regressions + failedChecks > 0
+  ) {
     let detail = regressionText;
     if (blocking > 0) {
       detail = plural(blocking, "confirmed problem", "confirmed problems");
@@ -66,7 +132,7 @@ export function verdict(review: Review): Verdict {
   if (review.status === "findings") {
     return {
       word: "Advisory",
-      detail: problems(review.findings),
+      detail: problems(counts),
       tone: "medium",
     };
   }
@@ -80,7 +146,17 @@ export function verdict(review: Review): Verdict {
       tone: "medium",
     };
   }
+  if (
+    review.status === "incomplete" ||
+    (review.status === "no_candidates" && incomplete(review))
+  ) {
+    return { word: "Incomplete", detail: "", tone: "medium" };
+  }
   if (review.status === "no_candidates") {
+    const failed = failures(review);
+    if (failed !== "") {
+      return { word: "No model finding", detail: failed, tone: "medium" };
+    }
     return { word: "Nothing confirmed", detail: "", tone: "ok" };
   }
   const words = review.status.replaceAll("_", " ");
@@ -91,10 +167,46 @@ export function verdict(review: Review): Verdict {
   };
 }
 
+// recordVerdict is the verdict of a review of the history.
+export function recordVerdict(record: HistoryRecord): Verdict {
+  return verdict(record.review, record.finding_counts);
+}
+
 export function verdictLine(result: Verdict): string {
   return result.detail === ""
     ? result.word
     : `${result.word}: ${result.detail}`;
+}
+
+// failures counts the test regressions, the checks that did not pass and what
+// failed in the repository's checks of a codebase review, such as "1 test
+// regression and 1 failed check", or is empty.
+export function failures({
+  regressions = [],
+  checks = [],
+  codebase,
+}: Review): string {
+  const failed = checks.filter(({ status }) => status === "failed").length;
+  const unanswered = checks.filter(
+    ({ status, blocking }) => blocking && status !== "failed",
+  ).length;
+  return [
+    [regressions.length, "test regression", "test regressions"] as const,
+    [failed, "failed check", "failed checks"] as const,
+    [
+      unanswered,
+      "blocking check without an answer",
+      "blocking checks without an answer",
+    ] as const,
+    [
+      codebase?.repository_checks?.failing ?? 0,
+      "repository check failure",
+      "repository check failures",
+    ] as const,
+  ]
+    .filter(([count]) => count > 0)
+    .map(([count, one, many]) => plural(count, one, many))
+    .join(" and ");
 }
 
 // splitChange turns "fix/rounding → main · 3 commits · ..." into the branch
@@ -145,11 +257,30 @@ export function modifierName(): string {
   return /mac|iphone|ipad/i.test(platform) ? "Cmd" : "Ctrl";
 }
 
+// cost is what a review cost, or empty when that is not known. Of a codebase
+// review it is then the upper bound.
 export function cost(review: Review): string {
   if (!review.cost_known) {
-    return "";
+    return review.review_kind === "codebase"
+      ? `Up to ${usd(review.cost_micro_usd)}`
+      : "";
   }
   return `$${(review.cost_micro_usd / 1e6).toFixed(2)}`;
+}
+
+// usd writes an amount with two decimals, rounded up to the cent.
+export function usd(microUSD: number): string {
+  return `$${(Math.ceil(microUSD / 10_000) / 100).toFixed(2)}`;
+}
+
+// parseUSD reads an amount such as 10, 10.5 or $0.25 into micro-USD, or
+// returns undefined for anything else.
+export function parseUSD(text: string): number | undefined {
+  const match = /^\$?(\d{1,7})(?:\.(\d{1,2}))?$/.exec(text.trim());
+  if (!match) {
+    return undefined;
+  }
+  return Number(match[1]! + (match[2] ?? "").padEnd(2, "0")) * 10_000;
 }
 
 // sentence starts text with a capital letter.
@@ -157,15 +288,24 @@ export function sentence(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// sentText says how many requests were sent and what they cost.
+export function sentText(spent: Spent): string {
+  const were = spent.requests === 1 ? "was" : "were";
+  const atMost = spent.cost_known ? "" : "at most ";
+  return `${plural(spent.requests, "request", "requests")} ${were} sent and cost ${atMost}${usd(spent.cost_micro_usd)}.`;
+}
+
 export function shortCommit(commit: string): string {
   return commit.length > 7 ? commit.slice(0, 7) : commit;
 }
 
 // reviewedCommits names what a review compared: base → head, or the head
-// of a codebase review.
+// of a codebase review and its folder, unless it covered the whole repository.
 export function reviewedCommits(review: Review): string {
   if (review.review_kind === "codebase") {
-    return `Codebase at ${shortCommit(review.head)}`;
+    const folder = review.codebase?.path ?? ".";
+    const at = `Codebase at ${shortCommit(review.head)}`;
+    return folder === "." || folder === "" ? at : `${at} · ${folder}`;
   }
   return `${shortCommit(review.base)} → ${shortCommit(review.head)}`;
 }
@@ -230,11 +370,13 @@ export function duration(seconds: number): string {
   return `${rest}s`;
 }
 
-export function lastLine(finding: Finding): number {
+type Place = Pick<Finding, "path" | "start_line" | "end_line">;
+
+export function lastLine(finding: Place): number {
   return Math.max(finding.end_line, finding.start_line);
 }
 
-export function location(finding: Finding): string {
+export function location(finding: Place): string {
   let where = `${finding.path}:${finding.start_line}`;
   if (lastLine(finding) > finding.start_line) {
     where += `-${lastLine(finding)}`;

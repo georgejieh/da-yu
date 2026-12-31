@@ -5,6 +5,7 @@ Yu in your browser. It shows the same things as the
 [terminal app](terminal-app.md): the setup with anything that needs fixing,
 the repository's recent reviews, a review with live progress, the findings
 next to their code, and the doctor checks. It also
+[answers questions about the codebase](#asking-about-the-codebase) and
 [sets the repository up](#setup).
 
 ```sh
@@ -16,11 +17,11 @@ yu ui --port 8765  # listens on 127.0.0.1:8765 instead of a free port
 The [desktop app](desktop-app.md) shows the same page in its own window.
 
 `yu ui` keeps running until you press Ctrl-C. Closing the browser tab
-does not stop it, and a review, a checker's answer on its way or a setup carries
-on when you reload the page. Ctrl-C stops them, and waits, up to about a minute
-and a half, until a request already sent is counted and a setup being saved is
-finished. A second Ctrl-C ends it at once, and then that cost or part of the
-setup may be missing.
+does not stop it, and a review, an estimate, an answer on its way or a
+setup carries on when you reload the page. Ctrl-C stops them, and waits, up to
+about a minute and a half, until a request already sent is counted and a setup
+being saved is finished. A second Ctrl-C ends it at once, and then that cost or
+part of the setup may be missing.
 
 ## Screens
 
@@ -48,12 +49,16 @@ setup may be missing.
   unstaged and untracked changes against HEAD, listed only when you have some;
   and Two commits, with a base and a head you type (the head is HEAD when left
   empty). A kind that cannot run now is disabled, with the reason. The other
-  kinds leave uncommitted changes out.
+  kinds leave uncommitted changes out. Whole codebase, the last choice, starts
+  from an [estimate](#reviewing-the-whole-codebase).
 - **Review in progress:** every step of the review from the start, with the
   time of each finished step and a bar of the steps done, each reviewer of a
   [specialist review](agent-profiles.md) with what it is doing, and the
   lines `yu review` prints, under Log. Stop asks before it stops the
   review. While a review runs, the sidebar shows it above the other places.
+  A codebase review shows its units instead of its reviewers: how many are done,
+  the one started last with its module and first file, and what was spent of the
+  cost cap.
 - **Reviews:** the reviewed branch (or the time of a review that kept none) and
   the verdict, such as Blocked: 2 confirmed problems, the
   [risk rating](local-model-review.md#risk-rating), then the findings by rank,
@@ -69,14 +74,19 @@ setup may be missing.
   left out.
   Copy for coding agent copies the finding as a [brief](brief.md); Copy brief
   and Download .md, under the verdict, copy or save the whole review as one,
-  named `da-yu-brief-<record id>.md`. J and K move between findings. An advisory finding and one withdrawn by its
+  named `da-yu-brief-<record id>.md`. J and K move between findings. An advisory
+  finding and one withdrawn by its
   [discussion](#discussing-a-finding) are marked in the list. Ignore, under a
   finding with a key, asks for a one-line reason and
   [ignores the finding](review-state.md#ignoring-a-finding) in later reviews;
   Ignored (n) lists the findings you ignored, each with its reason and Reopen.
   A finding you ignored never blocks, and the verdict does not count it. A
   finding on removed lines says that it cannot be ignored, and one that
-  resembles a finding you ignored names it.
+  resembles a finding you ignored names it. A codebase review shows
+  [more](#the-result-of-a-codebase-review).
+- **Codebase:** the conversations about the code, the one asked in last first,
+  and a box to [ask a question](#asking-about-the-codebase). **Summary** shows
+  the kept [codebase summary](#the-codebase-summary) and writes a new one.
 - **Doctor:** the checks of [`yu doctor`](commands.md#yu-doctor),
   without the live network checks.
 - **Settings:** the findings you ignore in this repository, newest first, each
@@ -148,22 +158,23 @@ such as `ollama signin`, the page shows the command and a Check again button.
 
 **Change setup** replaces the key, the spending limit or the checks answer of a
 saved setup at once. For a setup on the ChatGPT plan it shows the account, signs
-it in again with **Continue with ChatGPT**, and signs it out. An empty amount keeps the limit; Remove the limit removes
-it. Changing the provider or the models creates a new setup in a new folder, as
+it in again with **Continue with ChatGPT**, and signs it out. An empty amount
+keeps the limit; Remove the limit removes it. Changing the provider or the
+models creates a new setup in a new folder, as
 [`yu init` does](getting-started.md#changing-the-setup). The names, another
 key variable and another setup folder stay with `yu init`. Changing a
 setup keeps the sidebar.
 
-One setup is in progress at a time. It ends when you cancel it or stop
-`yu ui`; a window that still shows it then changes nothing. While a review
-runs or the checker answers, `yu ui` refuses to start a setup, to save one,
-to change the key, the limit or the checks answer of a saved one, and to sign
-out of ChatGPT; you can
+One setup is in progress at a time. It ends when you cancel it or stop `yu ui`;
+a window that still shows it then changes nothing. While a review runs, a
+codebase review is being estimated, a question is being answered or the checker
+answers, `yu ui` refuses to start a setup, to save one, to change the key, the
+limit or the checks answer of a saved one, and to sign out of ChatGPT; you can
 still go through the steps of a setup that is open. While any of those is being
-saved, it refuses to start a review or to send the checker a message. A setup
-that `yu init` saved meanwhile is never overwritten. When the commits
-changed since you looked at them, saving asks you to look again, and it saves
-the commits you confirmed.
+saved, it refuses to start or estimate a review, to send the checker a message
+or to ask a question. A setup that `yu init` saved meanwhile is never
+overwritten. When the commits changed since you looked at them, saving asks you
+to look again, and it saves the commits you confirmed.
 
 A key typed here is kept in the memory of `yu ui` until the last step, and
 then saved in the [credential store](keys.md). It is not asked for when its
@@ -175,12 +186,66 @@ it stops.
 ## Search
 
 The search field in the sidebar opens the search, and so do Ctrl-K (Cmd-K on a
-Mac) and `/` outside a text box. In a narrow window it is the magnifying glass
-at the top. It finds the commands, such as Review this branch or Doctor, the
-reviews of the history by branch, commit, time and result, and their findings by
-title and path. Every word you type has to match. The arrow keys move through
-the results, Enter opens one and Esc closes the search. The search runs in the
-page and sends nothing.
+Mac) and `/` outside a text box. In a narrow window it is the magnifying glass at
+the top. It finds the commands, such as Review this branch or Doctor, the reviews
+of the history by branch, commit, folder, time and result, and their findings by
+title, path and lines. Every word you type has to match. The arrow keys move
+through the results, Enter opens one and Esc closes the search. It lists the first
+20 results of a kind and says how many there are. `yu ui` searches the findings of
+every review in the history, and nothing leaves this machine.
+
+## Reviewing the whole codebase
+
+**Whole codebase** under Start a review reviews the code at `HEAD` as it is, as
+[`yu review --codebase`](commands.md#reviewing-existing-code) does.
+
+1. Choose the options: a folder or file from the top of the repository, empty for
+   all of it; a cost cap in US dollars, empty to take it from the expected cost;
+   the repository checks; and a note. Model-written checks are not available.
+2. Press **Estimate the cost**. This sends nothing to a model. The estimate shows
+   the commit, the files and units, the reviewers, where the source is sent, the
+   requests, the expected cost, the most the review can cost, the cost cap and the
+   files left out. When the cap is lower than the most, the most is marked as
+   the cost without the cap: the review stops before its spending could pass the
+   cap, even if units are left. When the price of some requests is not known, the
+   estimate says so in place of the most, and each of them counts toward the cap
+   at the setup's limit for one request. **Stop the estimate** ends it.
+3. Press **Start the review**. Nothing else starts it: Enter in a field and
+   Ctrl-Enter in the note only estimate again.
+
+After you change an option, the estimate no longer holds, and you estimate again
+before you can start. An estimate starts one review. When the code or the setup
+changed since the estimate, the review does not start, nothing is sent, and **Get a
+new estimate** opens the same options again.
+
+When a review of the same commit with the same options stopped before its end, the
+estimate says how many units it did and what it spent. **Continue the review** goes
+on with it, and what it spent counts toward the cap. **Estimate starting over**
+estimates the review from the beginning. A cap too low for the next run is
+refused, with a button that estimates with the smallest cap that is enough.
+
+### The result of a codebase review
+
+The findings are listed by module, the module with the best-ranked finding
+first. Findings that state the same defect at several places are one entry, and
+**and 2 more places** below it lists the others. Ignore and the discussion work
+for each place on its own.
+
+A review that did not get to the end says Incomplete with the units it finished,
+and never that nothing was found. One that got to the end but left something
+undecided says Incomplete too. A finished one without findings whose repository
+checks failed, or with a failed custom check in warning mode, says No model
+finding and counts those failures. Below the verdict it says why it stopped. Under
+the findings are the runs that did not finish, the results of the repository
+checks, the custom checks, the units and files left out with the reason, the
+findings that did not fit in the history, the runs that reused a stored result,
+and the cost against the cap. **Up to** before the cost means that the exact
+amount is not known.
+
+**Estimate the rest** opens the settings of a review that stopped, with its
+folder, repository checks, note and unit limit. The cost cap is empty, which
+keeps the cap of the stopped review. It estimates only when you press the button.
+The review goes on only while `HEAD` and the setup are the same.
 
 ## Discussing a finding
 
@@ -217,6 +282,59 @@ It opens a form with the message to edit and a choice of where the
 default), a path pattern you type, or the whole repository. **Save** keeps it
 and shows its ID and where it applies; **Cancel** closes the form. When it
 cannot be saved, the form stays open and says why.
+
+## Asking about the codebase
+
+**Codebase** asks what [`yu ask`](codebase.md#questions) asks, about `HEAD`, and
+shows the conversations of this checkout, also those of `yu ask`. Choose one to
+read it and ask a follow-up question in it, or **New** to start another one.
+
+Write a question of at most 2 KiB. Enter starts a new line. **Ask**, or
+Ctrl-Enter (Cmd-Enter on a Mac), sends it once. Under the box the page says what
+a question sends and where. There is no estimate: the cost shows with the answer.
+A question is refused when an API key is at its
+[spending limit](spending-limits.md).
+
+Each statement of the answer lists the sources it cites, and one without a source
+starts with "Not cited". A source with lines opens its code below the statement,
+from the commit the answer describes, with the lines highlighted. Under the
+answer are the lines `yu ask` prints: the commit, what was sent and left out,
+what was dropped from the answer, and the cost.
+
+A refused question shows what is wrong, with the command that fixes it when there
+is one, and goes back to the box. A question that was stopped or not answered
+shows how many requests were sent and what they cost. An answer that could not be
+saved is shown and marked while `yu ui` keeps it, and a follow-up question does
+not see it. One question is answered at a time, those of `yu ask` included. While
+one is, the sidebar shows it, and it carries on when you leave the screen or
+reload the page. **Stop the answer** stops it. A request already sent still counts
+toward spending.
+
+## The codebase summary
+
+**Summary** in the **Codebase** place shows the summary that [`yu codebase
+summary`](codebase.md#summary) kept for `HEAD` or an earlier commit ([which
+one](codebase.md#the-kept-summary-in-reviews)), with its model, its commit, its
+age and the sources of each statement. Above the text it says whether a codebase
+review of `HEAD` gets the summary, or why not, for example because the modules
+changed since. A review of a change selects the summary of its [base
+commit](codebase.md#the-kept-summary-in-reviews) instead.
+
+To write a new summary of `HEAD`, type a note for the model and a cost cap if you
+want them, and press **Estimate the cost**. This sends nothing to a model. The
+estimate shows where the facts are sent, the size and number of the requests, the
+expected cost, the most it can cost and the cap. Only **Write the summary** starts
+it, under the cap shown. An estimate starts one summary. When the note, the cap,
+the commit or the setup changed since, you estimate again.
+
+One summary of a setup is written at a time, those of `yu codebase summary` and
+the [terminal app](terminal-app.md#the-codebase-summary) included. While one is
+written here, the sidebar shows it, and it carries on when you leave the screen or
+reload the page. **Stop the summary** stops it. The kept summary stays until a new
+one is written, also when the new one fails or is stopped. The page then shows how
+many requests were sent and what they cost, also after a reload until you have
+seen it. Requests already sent still count toward spending. The setup cannot be
+changed while a summary is estimated or written.
 
 ## How it is protected
 

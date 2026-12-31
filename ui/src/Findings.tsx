@@ -17,12 +17,22 @@ import {
   saveLearning,
 } from "./api";
 import { Chat } from "./Chat";
+import { Code, type SourceEntry } from "./Code";
+import {
+  CoverageNotes,
+  Incomplete,
+  moduleName,
+  modulesOf,
+  RepositoryChecksNote,
+} from "./CodebaseResult";
 import {
   checkText,
   checksSummary,
+  failures,
   checkTone,
   commitOf,
   cost,
+  incomplete,
   joinNames,
   lastLine,
   location,
@@ -39,7 +49,6 @@ import {
   Commands,
   CopyButton,
   SeverityBadge,
-  Skeleton,
   VerdictBanner,
 } from "./parts";
 import { chatOf, type Talk } from "./turns";
@@ -54,9 +63,6 @@ import type {
   Turn,
 } from "./types";
 
-// context is how many lines show around a finding's lines.
-const context = 3;
-
 // Below this width the list and the detail are one drill-down.
 const drillQuery = "(max-width: 1023px)";
 
@@ -68,17 +74,24 @@ const severities = ["critical", "high", "medium", "low", "hint"] as const;
 // ignored filter lists the ones you did.
 type Filter = "all" | "ignored" | (typeof severities)[number];
 
+// incompleteReason says why a review without findings is no clean result.
+function incompleteReason(review: Review): string {
+  if (review.review_kind === "codebase") {
+    return review.finished
+      ? "The runs confirmed no finding."
+      : "The runs that finished confirmed no finding. The rest of the code was not reviewed to the end.";
+  }
+  return review.finished
+    ? "The review could not cover everything, so this is not a clean result."
+    : "The review stopped before it finished, so this is not a clean result.";
+}
+
 // riskTones colors a risk rating; low keeps the muted caption.
 const riskTones: Record<string, string> = {
   critical: "tone-high",
   high: "tone-high",
   medium: "tone-medium",
 };
-
-interface SourceEntry {
-  lines?: string[];
-  error?: string;
-}
 
 // Shown is the review on this screen; recordId is empty when it was not
 // saved, and discussions are the ones kept when it was opened.
@@ -106,6 +119,8 @@ interface Props {
   onUnauthorized: () => void;
   // onIgnored follows an ignore or a reopen, so the history reads it.
   onIgnored: () => void;
+  // onContinue opens the settings of a codebase review that stopped.
+  onContinue: (review: Review) => void;
 }
 
 export function typing(target: EventTarget | null): boolean {
@@ -168,6 +183,7 @@ export function Findings({
   onHome,
   onUnauthorized,
   onIgnored,
+  onContinue,
 }: Props) {
   const openedReview = opened?.review ?? null;
   const title = opened?.title ?? "";
@@ -184,8 +200,10 @@ export function Findings({
   // reason, or null for a finding reopened.
   const [changed, setChanged] = useState<Record<string, string | null>>({});
   const [notice, setNotice] = useState("");
+  // openGroups are the groups whose other places are listed.
+  const [openGroups, setOpenGroups] = useState<number[]>([]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
   const review = useMemo(
     () =>
@@ -209,8 +227,14 @@ export function Findings({
     [openedReview, kind, changed],
   );
 
+  // A saved review that is read again keeps the finding chosen.
+  const opening = recordId || openedReview;
   useEffect(() => {
-    setFilter("all");
+    const chosen = openedReview?.findings.find(
+      (item) => item.identity === target?.finding,
+    );
+    setFilter(chosen?.ignored ? "ignored" : "all");
+    setOpenGroups([]);
     setNotice("");
     setSelected(target?.finding ?? "");
     setDrilled(target !== null);
@@ -222,7 +246,7 @@ export function Findings({
         focusItem(target.finding);
       }
     }
-  }, [openedReview, target]);
+  }, [opening, target]);
 
   const ignored = review?.findings.filter((item) => item.ignored) ?? [];
   const active = filter === "ignored" && ignored.length === 0 ? "all" : filter;
@@ -235,13 +259,25 @@ export function Findings({
             (active === "all" || finding.severity === active),
         ) ?? []);
   const finding = shown.find((item) => item.identity === selected) ?? shown[0];
+  const scope =
+    review?.review_kind === "codebase" ? review.codebase : undefined;
+  const modules = kind === "codebase" ? modulesOf(shown) : [];
+  const isOpen = (group: Finding[]) =>
+    openGroups.includes(group[0]!.group ?? 0) ||
+    group.slice(1).some((item) => item === finding);
+  // listed is the findings of the list from the top.
+  const listed =
+    kind === "codebase"
+      ? modules.flatMap((module) =>
+          module.groups.flatMap((group) =>
+            isOpen(group) ? group : group.slice(0, 1),
+          ),
+        )
+      : shown;
   const sourceKey =
     review && finding ? `${commitOf(review, finding)}:${finding.path}` : "";
 
-  const kept = [
-    opened?.discussions ?? [],
-    home?.history.find((record) => record.id === recordId)?.discussions ?? [],
-  ];
+  const kept = [opened?.discussions ?? []];
   const chatAbout = (item: Finding) =>
     chatOf(recordId, item.identity, kept, talk.turns);
 
@@ -388,12 +424,13 @@ export function Findings({
           : event.key === "k" || (inList && event.key === "ArrowUp")
             ? -1
             : 0;
-      if (step === 0 || shown.length === 0 || !finding) {
+      if (step === 0 || listed.length === 0 || !finding) {
         return;
       }
       event.preventDefault();
-      const index = shown.indexOf(finding);
-      const next = shown[Math.min(Math.max(index + step, 0), shown.length - 1)];
+      const index = listed.indexOf(finding);
+      const next =
+        listed[Math.min(Math.max(index + step, 0), listed.length - 1)];
       if (next) {
         setSelected(next.identity);
         setChatting(false);
@@ -428,6 +465,7 @@ export function Findings({
     );
   }
 
+  const unclean = incomplete(review);
   const regressions = review.regressions ?? [];
   const checks = review.checks ?? [];
   const appliedChecks = checks.filter(
@@ -443,20 +481,6 @@ export function Findings({
   const present = severities.filter((severity) =>
     reported.some((item) => item.severity === severity),
   );
-  // A finding you ignored never blocks; with no other finding blocking the
-  // verdict is advisory, as a review that ran with the ignores is.
-  const blocked =
-    review.ci === "blocked" &&
-    (regressions.length > 0 ||
-      reported.some((item) => item.blocking) ||
-      checks.some((check) => check.blocking && check.status === "failed"));
-  const verdictOf = {
-    ...review,
-    findings: review.findings.map((item) =>
-      item.ignored ? { ...item, blocking: false } : item,
-    ),
-    ci: review.ci === "blocked" && !blocked ? "inconclusive" : review.ci,
-  };
   const meta = [title !== "" ? when : "", cost(review)].filter(
     (part) => part !== "",
   );
@@ -465,6 +489,38 @@ export function Findings({
       ? title
       : `Review from ${when.replace(/^(Today|Yesterday)/, (day) => day.toLowerCase()) || "the history"}`;
 
+  const findingItem = (item: Finding, align = "findings") => (
+    <button
+      type="button"
+      className="finding-item"
+      data-identity={item.identity}
+      aria-current={item === finding ? "true" : undefined}
+      onClick={() => select(item)}
+    >
+      <SeverityBadge finding={item} withdrawn={chatAbout(item).withdrawn} />
+      <span className="finding-item-title" data-align={align}>
+        {item.title}
+      </span>
+      <span className="mono-small muted">{location(item)}</span>
+    </button>
+  );
+
+  // togglePlaces shows or hides the other places of a finding. The finding
+  // chosen is never hidden.
+  const togglePlaces = (group: Finding[]) => {
+    const [first, ...rest] = group;
+    const number = first!.group ?? 0;
+    if (!isOpen(group)) {
+      setOpenGroups((all) => [...all, number]);
+      return;
+    }
+    setOpenGroups((all) => all.filter((item) => item !== number));
+    if (rest.some((item) => item === finding)) {
+      setSelected(first!.identity);
+      setChatting(false);
+    }
+  };
+
   const chat = finding && chatAbout(finding);
   const layout = [
     "findings-layout",
@@ -472,8 +528,47 @@ export function Findings({
     chatting ? "is-chatting" : "",
   ];
 
+  const customChecks = checks.length > 0 && (
+    <section className="list-section" aria-labelledby="checks-title">
+      <h2 id="checks-title" className="label muted" data-align="findings">
+        Checks: {checksSummary(checks)}
+      </h2>
+      {appliedChecks.length > 0 && (
+        <ul>
+          {appliedChecks.map((check) => (
+            <li key={check.name} className={`caption ${checkTone(check)}`}>
+              {checkText(check)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+  const unfinishedRuns = unfinished.length > 0 && (
+    <section className="list-section" aria-labelledby="unfinished-title">
+      <h2 id="unfinished-title" className="label muted" data-align="findings">
+        {scope ? "Runs that did not finish" : "Reviewers that did not finish"}
+      </h2>
+      <ul>
+        {unfinished.map((text, index) => (
+          <li key={index} className="caption tone-medium">
+            {text}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
   const extras = (
     <>
+      {scope && (
+        <>
+          {unfinishedRuns}
+          <RepositoryChecksNote scope={scope} />
+          {customChecks}
+          <CoverageNotes review={review} scope={scope} />
+        </>
+      )}
       {readingOrder.length > 0 && (
         <section className="list-section" aria-labelledby="reading-order-title">
           <h2
@@ -549,40 +644,8 @@ export function Findings({
           </ul>
         </section>
       )}
-      {checks.length > 0 && (
-        <section className="list-section" aria-labelledby="checks-title">
-          <h2 id="checks-title" className="label muted" data-align="findings">
-            Checks: {checksSummary(checks)}
-          </h2>
-          {appliedChecks.length > 0 && (
-            <ul>
-              {appliedChecks.map((check) => (
-                <li key={check.name} className={`caption ${checkTone(check)}`}>
-                  {checkText(check)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-      {unfinished.length > 0 && (
-        <section className="list-section" aria-labelledby="unfinished-title">
-          <h2
-            id="unfinished-title"
-            className="label muted"
-            data-align="findings"
-          >
-            Reviewers that did not finish
-          </h2>
-          <ul>
-            {unfinished.map((text, index) => (
-              <li key={index} className="caption tone-medium">
-                {text}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {!scope && customChecks}
+      {!scope && unfinishedRuns}
       {(review.omitted ?? 0) > 0 && (
         <p className="caption muted list-section">
           {plural(review.omitted ?? 0, "source item was", "source items were")}{" "}
@@ -668,7 +731,7 @@ export function Findings({
             {meta.length > 0 && <span> · {meta.join(" · ")}</span>}
           </p>
         </div>
-        <VerdictBanner review={verdictOf} align="findings" />
+        <VerdictBanner review={review} align="findings" />
         {review.risk && (
           <section aria-label="Risk">
             <p
@@ -688,7 +751,14 @@ export function Findings({
             />
           </div>
         )}
-        {!review.finished && (
+        {scope && unclean && (
+          <Incomplete
+            review={review}
+            scope={scope}
+            onContinue={() => onContinue(review)}
+          />
+        )}
+        {!scope && !review.finished && (
           <section
             className="callout tone-box-medium"
             aria-label="Review stopped"
@@ -705,12 +775,18 @@ export function Findings({
       {review.findings.length === 0 ? (
         <div className="findings-empty">
           <div className="empty-state">
-            <span className="empty-check">
-              <CheckIcon />
-            </span>
-            <p className="headline">No findings to show</p>
+            {!unclean && failures(review) === "" && (
+              <span className="empty-check">
+                <CheckIcon />
+              </span>
+            )}
+            <p className="headline">
+              {unclean ? "No finding so far" : "No findings to show"}
+            </p>
             <p className="muted">
-              The reviewers found nothing that the checker could confirm.
+              {unclean
+                ? incompleteReason(review)
+                : "The reviewers found nothing that the checker could confirm."}
             </p>
           </div>
           {extras}
@@ -748,32 +824,65 @@ export function Findings({
                 {notice}
               </p>
             )}
-            <ul
-              className="finding-items"
-              aria-label="Findings, by rank"
-              ref={list}
-            >
-              {shown.map((item) => (
-                <li key={item.identity}>
-                  <button
-                    type="button"
-                    className="finding-item"
-                    data-identity={item.identity}
-                    aria-current={item === finding ? "true" : undefined}
-                    onClick={() => select(item)}
+            <div ref={list} className="finding-modules">
+              {kind === "codebase" ? (
+                modules.map((module, index) => (
+                  <section
+                    key={module.name}
+                    aria-labelledby={
+                      module.name ? `module-title-${index}` : undefined
+                    }
                   >
-                    <SeverityBadge
-                      finding={item}
-                      withdrawn={chatAbout(item).withdrawn}
-                    />
-                    <span className="finding-item-title" data-align="findings">
-                      {item.title}
-                    </span>
-                    <span className="mono-small muted">{location(item)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    {module.name !== "" && (
+                      <h2
+                        id={`module-title-${index}`}
+                        className="label muted module-title"
+                        data-align="findings"
+                      >
+                        {moduleName(module.name)}
+                      </h2>
+                    )}
+                    <ul className="finding-items">
+                      {module.groups.map((group) => (
+                        <li key={group[0]!.identity}>
+                          {findingItem(group[0]!)}
+                          {group.length > 1 && (
+                            <button
+                              type="button"
+                              className="link-button places-button"
+                              aria-expanded={isOpen(group)}
+                              onClick={() => togglePlaces(group)}
+                            >
+                              {isOpen(group) ? "Hide " : "and "}
+                              {plural(
+                                group.length - 1,
+                                "more place",
+                                "more places",
+                              )}
+                            </button>
+                          )}
+                          {group.length > 1 && isOpen(group) && (
+                            <ul className="finding-items">
+                              {group.slice(1).map((item) => (
+                                <li key={item.identity}>
+                                  {findingItem(item, "places")}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))
+              ) : (
+                <ul className="finding-items" aria-label="Findings, by rank">
+                  {shown.map((item) => (
+                    <li key={item.identity}>{findingItem(item)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
             {extras}
             <p className="caption muted keys">
               <kbd>J</kbd> and <kbd>K</kbd> move between findings.
@@ -904,7 +1013,11 @@ function Detail({
   const checks = (review.model_checks ?? []).filter(
     (check) => check.finding === finding.identity,
   );
-  const where = [origin(finding)];
+  const where = [
+    review.review_kind === "codebase"
+      ? moduleName(finding.module ?? "")
+      : origin(finding),
+  ].filter((part) => part !== "");
   if (finding.side === "base") {
     where.unshift("removed lines");
   }
@@ -921,7 +1034,7 @@ function Detail({
         </h2>
         <p className="muted">
           <span className="mono-small">{location(finding)}</span>
-          <span> · {where.join(", ")}</span>
+          {where.length > 0 && <span> · {where.join(", ")}</span>}
         </p>
         {discuss}
         {onBrief && (
@@ -964,7 +1077,13 @@ function Detail({
         {finding.claim}
       </p>
 
-      <Code finding={finding} source={source} />
+      <Code
+        path={finding.path}
+        first={finding.start_line}
+        last={lastLine(finding)}
+        place={finding.side === "base" ? "Base, before the change" : "Head"}
+        source={source}
+      />
 
       {finding.fix && (
         <section
@@ -1173,84 +1292,5 @@ function IgnoreControl({
       </div>
       {problem}
     </form>
-  );
-}
-
-function Code({
-  finding,
-  source,
-}: {
-  finding: Finding;
-  source: SourceEntry | undefined;
-}) {
-  const first = finding.start_line;
-  const last = lastLine(finding);
-  let body;
-  if (first < 1) {
-    body = (
-      <p className="code-note muted">
-        This finding does not point to specific lines.
-      </p>
-    );
-  } else if (source?.error !== undefined) {
-    body = (
-      <p className="code-note muted">
-        The code cannot be shown: {source.error}
-      </p>
-    );
-  } else if (source?.lines === undefined) {
-    body = (
-      <div className="code-note">
-        <Skeleton label="Reading the code…" lines={4} />
-      </div>
-    );
-  } else {
-    const lines = source.lines;
-    const start = Math.max(first - context, 1);
-    const end = Math.min(last + context, lines.length);
-    const numbers: number[] = [];
-    for (let number = start; number <= end; number++) {
-      numbers.push(number);
-    }
-    body =
-      numbers.length === 0 ? (
-        <p className="code-note muted">The file has no line {first}.</p>
-      ) : (
-        <div
-          className="code-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label={`Code of ${finding.path}`}
-        >
-          <div className="code-lines">
-            {numbers.map((number) => {
-              const hit = number >= first && number <= last;
-              return (
-                <div
-                  key={number}
-                  className={hit ? "code-line is-hit" : "code-line"}
-                  data-line={number}
-                >
-                  <span className="code-number">{number}</span>
-                  <span className="code-text">{lines[number - 1]}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      );
-  }
-  return (
-    <section className="code" aria-label="Code" data-align="detail">
-      <div className="code-head">
-        <span className="mono-small">{finding.path}</span>
-        <span>
-          {finding.side === "base" ? "Base, before the change" : "Head"} ·{" "}
-          {first === last ? "line" : "lines"} {first}
-          {last > first ? `-${last}` : ""} highlighted
-        </span>
-      </div>
-      {body}
-    </section>
   );
 }

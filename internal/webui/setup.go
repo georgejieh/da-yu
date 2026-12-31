@@ -120,8 +120,8 @@ func (s *Server) beginSetup() (opening *setup, done chan struct{}, refusal strin
 	if s.setup != nil && (s.setup.busy || s.setup.state.Phase != "saved") {
 		return nil, nil, "a setup is already in progress, perhaps in another window"
 	}
-	if s.reviewing() {
-		return nil, nil, "a review is running. Open the setup when it has finished"
+	if work := s.working(); work != "" {
+		return nil, nil, work + ". Open the setup when it has finished"
 	}
 	s.endSetup()
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -226,8 +226,8 @@ func (s *Server) beginSetupWork(form setupForm, saves func(phase string) bool, w
 		return nil, nil, "the setup is still working on your last change. Try again in a moment"
 	case current.state.Revision != form.Revision:
 		return nil, nil, "the setup was changed in another window. This page now shows the latest version; check it and try again"
-	case saving && s.reviewing():
-		return nil, nil, "a review is running. Save the setup when the review has finished"
+	case saving && s.working() != "":
+		return nil, nil, s.working() + ". Save the setup when it has finished"
 	}
 	done = make(chan struct{})
 	current.busy, current.saving, current.done = true, saving, done
@@ -279,20 +279,31 @@ func (s *Server) awaitSetup(w http.ResponseWriter, r *http.Request, current *set
 // savingSetup reports whether a setup is being written. The caller holds mu.
 func (s *Server) savingSetup() bool { return s.setup != nil && s.setup.saving }
 
-// reviewing reports whether a review or a discussion turn is running. The
-// caller holds mu.
-func (s *Server) reviewing() bool {
-	if turn := s.lastTurn(); turn != nil && !turn.ended() {
-		return true
+// working says what runs that uses the setup: a review, a discussion turn, an
+// estimate, a question or a codebase summary. It is empty when nothing does.
+// The caller holds mu.
+func (s *Server) working() string {
+	if s.estimates.running() != nil {
+		return "a codebase review is being estimated"
 	}
-	run := s.runs[s.current]
-	if run == nil {
-		return false
+	if s.summaryEstimates.running() != nil {
+		return "a codebase summary is being estimated"
 	}
-	select {
-	case <-run.Done():
-		return false
-	default:
-		return true
+	if s.summaryWrites.running() != nil {
+		return "a codebase summary is being written"
 	}
+	if s.questions.running() != nil {
+		return "a question is being answered"
+	}
+	if s.turns.running() != nil {
+		return "a review is running"
+	}
+	if run := s.runs[s.current]; run != nil {
+		select {
+		case <-run.Done():
+		default:
+			return "a review is running"
+		}
+	}
+	return ""
 }

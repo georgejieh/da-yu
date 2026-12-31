@@ -9,10 +9,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { takeToken } from "./api";
 import { App } from "./App";
+import { found, summary } from "./test-history";
 import type {
   DiscussionTurn,
   EventsPage,
   Finding,
+  HistoryRecord,
   Home,
   KeySpending,
   Review,
@@ -106,14 +108,35 @@ const sourceLines = Array.from(
 // mockServer answers the API from routes; a route returns a body, a Reply
 // or a promise of either.
 function mockServer(routes: Record<string, Handler>) {
+  // The home lists the reviews with counts only, as yu ui does; each is read
+  // on its own, and its findings are searched on the server.
+  let history: HistoryRecord[] = [];
+  const listed = (answer: unknown) => {
+    if (typeof answer !== "object" || !answer || !("history" in answer)) {
+      return answer;
+    }
+    history = (answer as Home).history;
+    return { ...answer, history: history.map(summary) };
+  };
+  const saved = (key: string, url: string): unknown => {
+    if (key === "GET /api/history/findings") {
+      return found(history, new URL(url, "http://ui").searchParams.get("q")!);
+    }
+    return history.find((record) => key === `GET /api/history/${record.id}`);
+  };
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const url = String(input);
       const key = `${init.method ?? "GET"} ${url.split("?")[0]}`;
       const route = routes[key];
       const answer = route
-        ? await route(url, init)
-        : { status: 404, body: { error: "no such request" } };
+        ? key === "GET /api/home"
+          ? listed(await route(url, init))
+          : await route(url, init)
+        : (saved(key, url) ?? {
+            status: 404,
+            body: { error: "no such request" },
+          });
       const reply: Reply =
         answer !== null &&
         typeof answer === "object" &&
@@ -140,6 +163,10 @@ function defaults(): Record<string, Handler> {
     "GET /api/source": () => ({ lines: sourceLines }),
     "GET /api/doctor": () => [],
     "GET /api/discussions": () => ({ turns: [] }),
+    "GET /api/codebase/estimates": () => ({ estimates: [] }),
+    "GET /api/questions": () => ({ questions: [] }),
+    "GET /api/codebase/summary/estimates": () => ({ estimates: [] }),
+    "GET /api/codebase/summary/writes": () => ({ writes: [] }),
     "GET /api/learnings": () => ({ learnings: [] }),
   };
 }
@@ -490,6 +517,7 @@ describe("search", () => {
     await screen.findByText("Recent reviews");
     press("/");
     fireEvent.change(input()!, { target: { value: "problem f2" } });
+    await screen.findByRole("option", { name: /^Problem f2/ });
     press("Enter", {}, input()!);
     expect(
       await screen.findByRole("heading", { name: "Problem f2" }),
@@ -650,6 +678,7 @@ describe("starting a review", () => {
       expect.stringMatching(/^This branch/),
       expect.stringMatching(/^Last commit/),
       expect.stringMatching(/^Two commits/),
+      expect.stringMatching(/^Whole codebase/),
     ]);
     expect(radios[0]).toBeChecked();
     expect(
@@ -793,6 +822,7 @@ describe("starting a review", () => {
       expect.stringMatching(/^Last commit/),
       expect.stringMatching(/^My uncommitted changes/),
       expect.stringMatching(/^Two commits/),
+      expect.stringMatching(/^Whole codebase/),
     ]);
     expect(radios[3]).toHaveAccessibleDescription(
       "Your staged, unstaged and untracked changes against HEAD",
@@ -1564,6 +1594,53 @@ describe("ignoring a finding", () => {
     expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
   });
 
+  it("shows the review asked for last, whatever answers first", async () => {
+    const answers: Record<string, () => void> = {};
+    const [first, second] = home().history;
+    const slow = (record: HistoryRecord | undefined) => () =>
+      new Promise((resolve) => {
+        answers[record!.id] = () => resolve(record);
+      });
+    mockServer({
+      "GET /api/home": () => home(),
+      "GET /api/history/r1": slow(first),
+      "GET /api/history/r2": slow(second),
+    });
+    render(<App hasToken />);
+    const rows = await screen.findAllByRole("button", { name: /→/ });
+    fireEvent.click(rows[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /→/ })[1]!);
+    await vi.waitFor(() => expect(Object.keys(answers)).toHaveLength(2));
+    await act(async () => answers.r1!());
+    expect(screen.queryByRole("region", { name: "Verdict" })).toBeNull();
+    await act(async () => answers.r2!());
+    expect(
+      await screen.findByRole("region", { name: "Verdict" }),
+    ).toBeVisible();
+    expect(
+      screen.getAllByText(
+        new RegExp(second!.review.branch ?? "review", "i"),
+      )[0],
+    ).toBeVisible();
+  });
+
+  it("says why a review cannot be opened, and tries again", async () => {
+    let gone = true;
+    const [first] = home().history;
+    mockServer({
+      "GET /api/home": () => home(),
+      "GET /api/history/r1": () =>
+        gone ? { status: 404, body: { error: "this review is gone" } } : first,
+    });
+    render(<App hasToken />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reviews" }));
+    await screen.findByText(/this review is gone/i);
+    gone = false;
+    fireEvent.click(screen.getByRole("button", { name: /again/i }));
+    await screen.findByRole("region", { name: "Verdict" });
+  });
+
   it("reopens a finding you ignored", async () => {
     const fetchMock = mockServer({
       ...defaults(),
@@ -1572,7 +1649,11 @@ describe("ignoring a finding", () => {
       "POST /api/findings/reopen": () => ({ ignored: false }),
     });
     render(<App hasToken />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Blocked/ }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /^Advisory.*1 ignored finding/,
+      }),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Ignored (1)" }));
     expect(
       await screen.findByText("Ignored by you: <b>test fixture</b>"),

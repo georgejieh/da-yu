@@ -59,6 +59,13 @@ All notable changes to released versions of Da Yu will be documented in this fil
   only citations inside what was sent; a statement without one is marked. A question costs as a
   discussion turn does. Conversations are kept in the setup folder and continued with
   `--continue` or `--conversation ID`. See [codebase](docs/codebase.md#questions).
+- The web UI has a Codebase place that asks the questions of `yu ask`, one at a time, and lists the
+  conversations of the checkout. A cited source opens its code at the commit of the answer. See
+  [asking about the codebase](docs/web-ui.md#asking-about-the-codebase).
+- **Summary** in the Codebase place of the web UI shows the kept codebase summary, whether a
+  codebase review of `HEAD` gets it or why not, and writes a new one after an estimate. One summary
+  of a setup is written at a time, in the web UI or with `yu codebase summary`. See
+  [the codebase summary](docs/web-ui.md#the-codebase-summary).
 - The generation context is version 20.
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds
@@ -390,6 +397,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
 - `yu discuss --format json` prints the finding, your question, the checker's answer, its
   verdict and the cost as one JSON document. See
   [discussing a finding](docs/local-model-review.md#discussing-a-finding).
+- The web UI reviews the whole codebase or a folder of it. It estimates the cost first, starts only
+  when you press Start, and shows the units done and what was spent of the cost cap. An estimate
+  no longer holds once you change an option, and a stopped review can be continued. The result
+  lists the findings by module, one entry for near-identical ones, and says what an incomplete
+  review did not cover. See [web UI](docs/web-ui.md#reviewing-the-whole-codebase).
 - The homes of the web UI and the terminal app show what each API key of the setup spent of its
   limit, as `yu usage` works it out, with a meter and the command that sets the limit. They
   read only the usage folder. See [web UI](docs/web-ui.md) and

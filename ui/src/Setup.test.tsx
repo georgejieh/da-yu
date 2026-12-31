@@ -115,6 +115,10 @@ function serve(
           "/api/doctor": [],
           "/api/reviews/current": { id: "" },
           "/api/discussions": { turns: [] },
+          "/api/codebase/estimates": { estimates: [] },
+          "/api/codebase/summary/estimates": { estimates: [] },
+          "/api/codebase/summary/writes": { writes: [] },
+          "/api/questions": { questions: [] },
         };
         return reply(data[path] ?? {});
       }
@@ -1165,7 +1169,10 @@ describe("late answers", () => {
       vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
         const path = String(input);
         if (!path.startsWith("/api/setup")) {
-          const body = path === "/api/home" ? home : { turns: [], id: "" };
+          const body =
+            path === "/api/home"
+              ? home
+              : { turns: [], estimates: [], questions: [], writes: [], id: "" };
           return {
             ok: true,
             status: 200,
@@ -1335,7 +1342,13 @@ describe("late answers", () => {
               }
               return String(input) === "/api/home"
                 ? unset
-                : { turns: [], id: "" };
+                : {
+                    turns: [],
+                    estimates: [],
+                    questions: [],
+                    writes: [],
+                    id: "",
+                  };
             },
           }) as Response,
       ),

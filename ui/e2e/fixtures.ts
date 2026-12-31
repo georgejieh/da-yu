@@ -79,8 +79,39 @@ function setup(
   };
 }
 
+// openAnswer opens the newest conversation about the codebase.
+async function openAnswer(page: Page) {
+  await nav(page, "Codebase");
+  await page
+    .getByRole("navigation", { name: "Conversations" })
+    .getByText("Where is the web token checked?")
+    .click();
+  const log = page.getByRole("log");
+  await expect(log.getByText(/^In the server, before/)).toBeVisible();
+  return log;
+}
+
 async function press(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
+}
+
+// openSummary opens the codebase summary.
+async function openSummary(page: Page) {
+  await nav(page, "Codebase");
+  await press(page, "Summary");
+  await expect(
+    page.getByRole("heading", { name: "Codebase summary" }),
+  ).toBeVisible();
+}
+
+// estimated opens the estimate of the whole codebase.
+async function estimated(page: Page): Promise<Locator> {
+  await press(page, "Review this branch");
+  await page.getByRole("radio", { name: /^Whole codebase/ }).check();
+  await press(page, "Estimate the cost");
+  const card = page.getByRole("region", { name: "Estimate" });
+  await expect(card.getByText("Sends source to")).toBeVisible();
+  return card;
 }
 
 const waiting = "You can write again once the checker answers.";
@@ -90,6 +121,14 @@ export const screens: Record<string, Screen> = {
     scenario: "standard",
     open: async (page) => {
       await expect(page.getByText("Doctor found 1 problem.")).toBeVisible();
+    },
+  },
+  "home-folder": {
+    scenario: "codebase-folder",
+    open: async (page) => {
+      await expect(
+        page.getByText(/· internal\/services\/billing\/ledger$/),
+      ).toBeVisible();
     },
   },
   "home-first": {
@@ -119,7 +158,7 @@ export const screens: Record<string, Screen> = {
     open: async (page) => {
       await expect(page.getByText("Recent reviews")).toBeVisible();
       const dialog = await openSearch(page, "");
-      await expect(dialog.getByRole("option")).toHaveCount(9);
+      await expect(dialog.getByRole("option")).toHaveCount(10);
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
       const button = page.getByRole("button", { name: /^Search reviews/ });
@@ -202,6 +241,79 @@ export const screens: Record<string, Screen> = {
       ).toBeEnabled();
     },
   },
+  "start-codebase": {
+    scenario: "standard",
+    open: async (page) => {
+      await press(page, "Review this branch");
+      await page.getByRole("radio", { name: /^Whole codebase/ }).check();
+      await page
+        .getByRole("textbox", { name: /^Cost cap/ })
+        .fill("five dollars");
+      await expect(page.getByText(/^Type an amount with/)).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Estimate the cost" }),
+      ).toBeDisabled();
+    },
+  },
+  "estimate-running": {
+    scenario: "estimating",
+    open: async (page) => {
+      await press(page, "Review this branch");
+      await expect(
+        page.getByRole("button", { name: "Stop the estimate" }),
+      ).toBeEnabled();
+    },
+  },
+  "estimate-ready": {
+    scenario: "estimated",
+    open: async (page) => {
+      const card = await estimated(page);
+      await expect(card.getByText("$9.40 without the cost cap")).toBeVisible();
+      await expect(card.getByText(/<b>main<\/b>/)).toBeVisible();
+      await expect(
+        card.getByRole("button", { name: "Continue the review" }),
+      ).toBeEnabled();
+    },
+  },
+  "estimate-stale": {
+    scenario: "estimated",
+    open: async (page) => {
+      const card = await estimated(page);
+      await page.getByRole("textbox", { name: /^Folder/ }).fill("internal");
+      await expect(card.getByText(/^The settings changed/)).toBeVisible();
+      await expect(card.getByRole("button")).toHaveCount(0);
+    },
+  },
+  "estimate-bad-cap": {
+    scenario: "estimated",
+    open: async (page) => {
+      const card = await estimated(page);
+      await page.getByRole("textbox", { name: /^Cost cap/ }).fill("a lot");
+      await expect(card.getByText(/^The settings changed/)).toBeVisible();
+      await expect(card.getByRole("button")).toHaveCount(0);
+    },
+  },
+  "estimate-cap": {
+    scenario: "estimate-cap",
+    open: async (page) => {
+      const card = await estimated(page);
+      await expect(
+        card.getByRole("button", { name: "Estimate with a cap of $5.12" }),
+      ).toBeVisible();
+    },
+  },
+  "progress-codebase": {
+    scenario: "codebase-running",
+    open: async (page) => {
+      await page.getByRole("button", { name: /Review running/ }).click();
+      await expect(
+        page.getByRole("heading", { name: "Reviewing internal" }),
+      ).toBeVisible();
+      await expect(page.getByRole("region", { name: "Units" })).toContainText(
+        "21 of 57 done",
+      );
+    },
+  },
   "progress-running": {
     scenario: "running",
     open: async (page) => {
@@ -243,6 +355,68 @@ export const screens: Record<string, Screen> = {
     open: async (page) => {
       await nav(page, "Reviews");
       await expect(page.getByText("No findings to show")).toBeVisible();
+    },
+  },
+  "codebase-findings": {
+    scenario: "codebase-done",
+    open: async (page) => {
+      await page.getByRole("button", { name: /^Blocked.*Codebase at/ }).click();
+      await page.getByRole("button", { name: "and 2 more places" }).click();
+      await expect(page.locator(".finding-item")).toHaveCount(5);
+      await expect(
+        page.getByRole("region", { name: "Top folder" }),
+      ).toContainText("<b>here</b>");
+    },
+  },
+  "codebase-finding": {
+    scenario: "codebase-done",
+    open: async (page) => {
+      await expect(page.getByText("Recent reviews")).toBeVisible();
+      const dialog = await openSearch(page, "handler_of");
+      await expect(dialog.getByRole("option")).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "The body is not bounded either" }),
+      ).toBeVisible();
+      await expect(page.locator(".code-line").first()).toBeVisible();
+    },
+  },
+  "codebase-incomplete": {
+    scenario: "codebase-stopped",
+    open: async (page) => {
+      await nav(page, "Reviews");
+      await expect(
+        page.getByRole("button", { name: "Estimate the rest" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Repository checks" }),
+      ).toContainText("<img src=x");
+    },
+  },
+  "codebase-incomplete-empty": {
+    scenario: "codebase-empty",
+    open: async (page) => {
+      await nav(page, "Reviews");
+      await expect(page.getByText("No finding so far")).toBeVisible();
+    },
+  },
+  "codebase-continue": {
+    scenario: "codebase-stopped",
+    open: async (page) => {
+      await nav(page, "Reviews");
+      await press(page, "Estimate the rest");
+      await expect(page.getByText(/^Reviews at most 60 units/)).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Estimate the cost" }),
+      ).toBeEnabled();
+    },
+  },
+  "review-missing": {
+    scenario: "unlisted",
+    expected: /404/,
+    open: async (page) => {
+      await nav(page, "Reviews");
+      await expect(page.getByText(/no longer in the history/)).toBeVisible();
     },
   },
   "findings-ignored": {
@@ -686,6 +860,131 @@ export const screens: Record<string, Screen> = {
       await expect(
         chat.getByText("Lost the connection to yu ui. Trying again."),
       ).toBeVisible();
+    },
+  },
+  "ask-first": {
+    scenario: "standard",
+    open: async (page) => {
+      await nav(page, "Codebase");
+      await expect(
+        page.getByText("None yet. The newest 20 are kept."),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/one request to the finder model/),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Ask", exact: true }),
+      ).toBeDisabled();
+    },
+  },
+  "ask-answered": {
+    scenario: "ask-kept",
+    open: async (page) => {
+      const log = await openAnswer(page);
+      await expect(log.getByText(/<b>session storage<\/b>/)).toBeVisible();
+      await expect(log.getByText("Not cited:")).toBeVisible();
+      await expect(log.getByText("Cost: $0.004.")).toBeVisible();
+    },
+  },
+  "ask-source": {
+    scenario: "ask-kept",
+    open: async (page) => {
+      const log = await openAnswer(page);
+      await log
+        .getByRole("button", { name: "internal/webui/server.go:5-8" })
+        .click();
+      await expect(
+        log.getByRole("region", { name: "Code of internal/webui/server.go" }),
+      ).toBeVisible();
+    },
+  },
+  "ask-waiting": {
+    scenario: "ask-running",
+    open: async (page) => {
+      await nav(page, "Codebase");
+      await expect(page.getByRole("log").getByText("12s")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Stop the answer" }),
+      ).toBeEnabled();
+    },
+  },
+  "ask-refused": {
+    scenario: "ask-refused",
+    open: async (page) => {
+      await nav(page, "Codebase");
+      await expect(page.getByText("yu usage")).toBeVisible();
+      await expect(
+        page.getByRole("textbox", { name: "Follow-up question" }),
+      ).toHaveValue("Who calls it?");
+    },
+  },
+  "ask-stopped": {
+    scenario: "ask-stopped",
+    open: async (page) => {
+      await nav(page, "Codebase");
+      await expect(
+        page.getByText("1 request was sent and cost at most $0.02."),
+      ).toBeVisible();
+    },
+  },
+  "ask-not-saved": {
+    scenario: "ask-unsaved",
+    open: async (page) => {
+      await nav(page, "Codebase");
+      await expect(page.getByText("Not saved in a conversation")).toBeVisible();
+      await expect(
+        page.getByText("The answer was not saved", { exact: true }),
+      ).toBeVisible();
+    },
+  },
+  "summary-none": {
+    scenario: "standard",
+    open: async (page) => {
+      await openSummary(page);
+      await expect(
+        page.getByText(/^No summary is kept for HEAD/),
+      ).toBeVisible();
+    },
+  },
+  "summary-used": {
+    scenario: "summary-used",
+    open: async (page) => {
+      await openSummary(page);
+      await expect(
+        page.getByText("A review of HEAD gets this summary."),
+      ).toBeVisible();
+      await expect(page.getByText(/<b>daemon<\/b>/)).toBeVisible();
+    },
+  },
+  "summary-estimate": {
+    scenario: "summary-left-out",
+    open: async (page) => {
+      await openSummary(page);
+      await expect(page.getByText(/the modules changed since/)).toBeVisible();
+      await press(page, "Estimate the cost");
+      const start = page.getByRole("button", { name: "Write the summary" });
+      await expect(start).toBeEnabled();
+      await start.scrollIntoViewIfNeeded();
+    },
+  },
+  "summary-writing": {
+    scenario: "summary-writing",
+    open: async (page) => {
+      await openSummary(page);
+      const stop = page.getByRole("button", { name: "Stop the summary" });
+      await expect(stop).toBeEnabled();
+      await stop.scrollIntoViewIfNeeded();
+    },
+  },
+  "summary-failed": {
+    scenario: "summary-failed",
+    open: async (page) => {
+      await openSummary(page);
+      await press(page, "Estimate the cost");
+      await press(page, "Write the summary");
+      const problem = page.getByText("1 request was sent and cost $0.06.");
+      await expect(problem).toBeVisible();
+      await problem.scrollIntoViewIfNeeded();
     },
   },
 };

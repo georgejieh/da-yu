@@ -1,22 +1,23 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   location,
   modifierName,
   recordedWhen,
   reviewedCommits,
-  verdict,
+  recordVerdict,
   verdictLine,
 } from "./format";
 import { SearchIcon } from "./Icons";
 import { SeverityBadge } from "./parts";
-import {
-  findFindings,
-  findReviews,
-  matches,
-  recentReviews,
-  shownMatches,
-} from "./matching";
-import type { HistoryRecord } from "./types";
+import { findReviews, matches, recentReviews, shownMatches } from "./matching";
+import { errorText } from "./api";
+import type { FindingSearch, HistoryRecord } from "./types";
 
 export interface SearchCommand {
   label: string;
@@ -38,7 +39,10 @@ interface Props {
   // history is null until it is read; error is set when it cannot be.
   history: HistoryRecord[] | null;
   error: boolean;
-  onOpen: (record: HistoryRecord, finding?: string) => void;
+  // onSearch searches the findings of every saved review.
+  onSearch: (query: string, signal: AbortSignal) => Promise<FindingSearch>;
+  // onOpen opens a saved review, and a finding of it.
+  onOpen: (record: string, finding?: string) => void;
   onClose: () => void;
 }
 
@@ -60,12 +64,16 @@ export function isSearchKey(event: {
   );
 }
 
+// typingPause is how long the query stays the same before it is searched for.
+const typingPause = 200;
+
 // SearchDialog searches the commands, the reviews and the findings of the
 // history. The input keeps the focus; the arrow keys move through the results.
 export function SearchDialog({
   commands,
   history,
   error,
+  onSearch,
   onOpen,
   onClose,
 }: Props) {
@@ -74,6 +82,32 @@ export function SearchDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const words = query.trim();
+  // found is the answer to the last query searched for.
+  const [found, setFound] = useState<{
+    query: string;
+    answer?: FindingSearch;
+    problem?: string;
+  }>({ query: "" });
+
+  useEffect(() => {
+    if (words === "") {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(() => {
+      onSearch(words, signal).then(
+        (answer) => !signal.aborted && setFound({ query: words, answer }),
+        (failure: unknown) =>
+          !signal.aborted &&
+          setFound({ query: words, problem: errorText(failure) }),
+      );
+    }, typingPause);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [words, onSearch]);
 
   // Closing gives the focus back to what had it.
   useLayoutEffect(() => {
@@ -89,7 +123,7 @@ export function SearchDialog({
     words === ""
       ? records.slice(0, recentReviews)
       : findReviews(records, words);
-  const findings = words === "" ? [] : findFindings(records, words);
+  const findings = found.query === words ? found.answer : undefined;
   const groups: { name: string; total: number; options: Option[] }[] = [
     {
       name: "Commands",
@@ -107,32 +141,32 @@ export function SearchDialog({
       name: words === "" ? "Recent reviews" : "Reviews",
       total: reviews.length,
       options: reviews.slice(0, shownMatches).map((record) => {
-        const result = verdict(record.review);
+        const result = recordVerdict(record);
         return {
           id: record.id,
           icon: <span className={`dot tone-${result.tone}`} />,
           title: record.review.branch || recordedWhen(record.recorded_at),
           detail: `${verdictLine(result)} · ${reviewedCommits(record.review)}`,
           aside: record.review.branch && recordedWhen(record.recorded_at),
-          run: () => onOpen(record),
+          run: () => onOpen(record.id),
         };
       }),
     },
     {
       name: "Findings",
-      total: findings.length,
-      options: findings.slice(0, shownMatches).map(({ record, finding }) => ({
-        id: `${record.id} ${finding.identity}`,
+      total: findings?.total ?? 0,
+      options: (findings?.findings ?? []).map((finding) => ({
+        id: `${finding.record_id} ${finding.identity}`,
         title: finding.title,
         detail: [
           location(finding),
-          record.review.branch ?? "",
-          recordedWhen(record.recorded_at),
+          finding.branch ?? "",
+          recordedWhen(finding.recorded_at),
         ]
           .filter((part) => part !== "")
           .join(" · "),
         aside: <SeverityBadge finding={finding} />,
-        run: () => onOpen(record, finding.identity),
+        run: () => onOpen(finding.record_id, finding.identity),
       })),
     },
   ].filter((group) => group.options.length > 0);
@@ -157,6 +191,10 @@ export function SearchDialog({
   let note = "";
   if (history === null) {
     note = error ? "The reviews cannot be read." : "Reading the reviews…";
+  } else if (words !== "" && found.query !== words) {
+    note = "Searching the findings…";
+  } else if (words !== "" && found.problem !== undefined) {
+    note = `The findings cannot be searched: ${found.problem}`;
   } else if (options.length === 0) {
     note = `Nothing matches “${words}”.`;
   }
@@ -257,9 +295,9 @@ export function SearchDialog({
                   role="presentation"
                 >
                   {group.name}
-                  {group.total > shownMatches &&
+                  {group.total > group.options.length &&
                     words !== "" &&
-                    `, first ${shownMatches} of ${group.total}`}
+                    `, first ${group.options.length} of ${group.total}`}
                 </div>
                 {group.options.map((option) => {
                   const index = options.indexOf(option);

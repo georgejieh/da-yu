@@ -12,14 +12,19 @@ import {
   errorText,
   getDoctor,
   getHome,
+  getRecord,
   isAbort,
   isUnauthorized,
   retryDelay,
   reviewEvents,
+  searchFindings,
+  startCodebaseReview,
   startReview,
   wait,
 } from "./api";
+import { Codebase, type CodebaseView } from "./Codebase";
 import { Doctor } from "./Doctor";
+import { codebaseRequest, useEstimate } from "./estimate";
 import { Findings, typing, type Shown, type Target } from "./Findings";
 import {
   location,
@@ -32,6 +37,7 @@ import { HomeScreen } from "./Home";
 import {
   AlertIcon,
   CheckIcon,
+  CodebaseIcon,
   DoctorIcon,
   HomeIcon,
   Mark,
@@ -43,26 +49,83 @@ import {
   SettingsIcon,
   SetupIcon,
 } from "./Icons";
-import { Skeleton } from "./parts";
+import { ErrorCard, Skeleton } from "./parts";
 import { readEvents, type Plan } from "./progress";
 import { endOf, ReviewProgress, type RunState } from "./ReviewProgress";
+import { threadOf, useQuestions } from "./questions";
 import { isSearchKey, SearchDialog, type SearchCommand } from "./Search";
 import { Settings } from "./Settings";
 import { SetupFlow, SetupScreen } from "./Setup";
+import { useSummaries } from "./summaries";
 import { useSetup } from "./useSetup";
 import { StartReview } from "./StartReview";
 import { useTurns } from "./turns";
 import type {
+  CodebaseEstimate,
+  CurrentReview,
+  Estimate,
+  EstimateRequest,
   HistoryRecord,
   Home,
   Result,
+  Review,
   ReviewRequest,
   Section,
   Turn,
 } from "./types";
 
 type Screen =
-  "home" | "start" | "review" | "findings" | "doctor" | "setup" | "settings";
+  | "home"
+  | "start"
+  | "review"
+  | "findings"
+  | "codebase"
+  | "doctor"
+  | "setup"
+  | "settings";
+
+// shownRecord is a saved review as the findings screen shows it.
+function shownRecord(record: HistoryRecord): Shown {
+  return {
+    review: record.review,
+    recordId: record.id,
+    discussions: record.discussions ?? [],
+    when: recordedWhen(record.recorded_at),
+    title: record.review.branch ?? "",
+  };
+}
+
+function newRun(
+  id: string,
+  note: string,
+  plan: Plan,
+  codebase?: EstimateRequest,
+): RunState {
+  return {
+    id,
+    note,
+    plan,
+    codebase,
+    startedAt: Date.now(),
+    events: [],
+    done: false,
+    lost: false,
+    stopping: false,
+  };
+}
+
+// currentRun is the current review of this session, from its request.
+async function currentRun(current: CurrentReview): Promise<RunState> {
+  const codebase = await codebaseRequest(current);
+  const { request } = current;
+  const plan: Plan = request
+    ? {
+        checks: request.checks === "run",
+        modelChecks: request.model_checks === true,
+      }
+    : {};
+  return newRun(current.id, request?.note ?? "", plan, codebase);
+}
 
 export function NoToken() {
   return (
@@ -89,6 +152,12 @@ export function App({ hasToken }: { hasToken: boolean }) {
   const [conflict, setConflict] = useState(false);
   const [shown, setShown] = useState<Shown | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  // opening is the saved review being read, or that could not be.
+  const [opening, setOpening] = useState<{
+    id: string;
+    target: Target | null;
+    problem: string;
+  } | null>(null);
   const [searching, setSearching] = useState(false);
   const changeRef = useRef("");
   changeRef.current = splitChange(home?.change ?? "")[0];
@@ -114,6 +183,27 @@ export function App({ hasToken }: { hasToken: boolean }) {
     });
   }, [fail]);
 
+  // refresh reads the home and the saved review shown again.
+  const shownId = useRef("");
+  shownId.current = shown?.recordId ?? "";
+  const refresh = useCallback(() => {
+    loadHome();
+    const id = shownId.current;
+    if (id !== "") {
+      getRecord(id).then(
+        ({ review, discussions = [] }) =>
+          setShown((current) =>
+            current?.recordId === id
+              ? { ...current, review, discussions }
+              : current,
+          ),
+        (error: unknown) => {
+          fail(error);
+        },
+      );
+    }
+  }, [loadHome, fail]);
+
   const loadDoctor = useCallback(
     (last = false) => {
       setChecking(true);
@@ -129,15 +219,25 @@ export function App({ hasToken }: { hasToken: boolean }) {
     [fail],
   );
 
-  const talk = useTurns(hasToken, fail, loadHome);
+  const talk = useTurns(hasToken, fail, refresh);
+  const asking = useQuestions(hasToken, fail, loadHome);
+  const summaries = useSummaries(hasToken, fail, loadHome);
+  const [codebaseView, setCodebaseView] = useState<CodebaseView>("ask");
   const showSetup = useCallback(() => setScreen("setup"), []);
+  const estimates = useEstimate(hasToken, fail);
+  const [draft, setDraft] = useState<EstimateRequest>();
   const setup = useSetup(hasToken, fail, showSetup);
   const [setupNotice, setSetupNotice] = useState("");
   const refreshTurns = talk.refresh;
 
+  // wanted is the saved review asked for last.
+  const wanted = useRef("");
+
   // showResult makes the review that just ended the one under Reviews.
   const showResult = useCallback((result: Result) => {
     if (result.review) {
+      wanted.current = "";
+      setOpening(null);
       setTarget(null);
       setShown({
         review: result.review,
@@ -149,19 +249,6 @@ export function App({ hasToken }: { hasToken: boolean }) {
     }
   }, []);
 
-  const attach = useCallback((id: string, note: string, plan: Plan) => {
-    setRun({
-      id,
-      note,
-      plan,
-      startedAt: Date.now(),
-      events: [],
-      done: false,
-      lost: false,
-      stopping: false,
-    });
-  }, []);
-
   useEffect(() => {
     if (!hasToken) {
       return;
@@ -169,22 +256,10 @@ export function App({ hasToken }: { hasToken: boolean }) {
     loadHome();
     loadDoctor(true);
     currentReview().then(
-      (id) => {
-        if (id !== "") {
-          setRun((existing) =>
-            existing
-              ? existing
-              : {
-                  id,
-                  note: "",
-                  plan: {},
-                  startedAt: Date.now(),
-                  events: [],
-                  done: false,
-                  lost: false,
-                  stopping: false,
-                },
-          );
+      async (current) => {
+        if (current.id !== "") {
+          const next = await currentRun(current);
+          setRun((existing) => existing ?? next);
         }
       },
       (error: unknown) => {
@@ -357,6 +432,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
     if (next === "start") {
       setStartProblem("");
       setConflict(false);
+      setDraft(undefined);
     }
     setScreen(next);
   };
@@ -382,17 +458,14 @@ export function App({ hasToken }: { hasToken: boolean }) {
     setSetupNotice("This repository is set up and ready to review.");
   };
 
-  const start = (request: ReviewRequest) => {
+  const begin = (starts: Promise<string>, onStarted: (id: string) => void) => {
     setStarting(true);
     setStartProblem("");
     setConflict(false);
-    startReview(request)
+    starts
       .then(
         (id) => {
-          attach(id, request.note ?? "", {
-            checks: request.checks === "run",
-            modelChecks: request.model_checks,
-          });
+          onStarted(id);
           setScreen("review");
         },
         (error: unknown) => {
@@ -406,16 +479,59 @@ export function App({ hasToken }: { hasToken: boolean }) {
       .finally(() => setStarting(false));
   };
 
+  const start = (request: ReviewRequest) =>
+    begin(startReview(request), (id) =>
+      setRun(
+        newRun(id, request.note ?? "", {
+          checks: request.checks === "run",
+          modelChecks: request.model_checks,
+        }),
+      ),
+    );
+
+  const startCodebase = ({ request }: Estimate, figures: CodebaseEstimate) =>
+    begin(startCodebaseReview(request, figures), (id) => {
+      setRun(
+        newRun(
+          id,
+          request.note ?? "",
+          { checks: request.checks === "run" },
+          request,
+        ),
+      );
+      estimates.clear();
+    });
+
+  // estimateAgain opens the settings of a codebase review, to continue it when
+  // it stopped.
+  const estimateAgain = (request: EstimateRequest = {}) => {
+    if (estimates.current?.result) {
+      estimates.clear();
+    }
+    go("start");
+    setDraft({ ...request, fresh: false });
+  };
+
+  // estimateRest opens the settings of a saved codebase review. The cap stays
+  // empty, because yu keeps the one of the stopped review.
+  const estimateRest = ({ codebase, note }: Review) =>
+    estimateAgain({
+      path: codebase?.path === "." ? undefined : codebase?.path,
+      checks: codebase?.checks_run ? "run" : "skip",
+      note,
+      max_units: codebase?.max_units,
+    });
+
   const watchCurrent = () => {
     currentReview().then(
-      (id) => {
-        if (id === "") {
+      async (current) => {
+        if (current.id === "") {
           setStartProblem("No review is running now.");
           setConflict(false);
           return;
         }
-        if (run?.id !== id) {
-          attach(id, "", {});
+        if (run?.id !== current.id) {
+          setRun(await currentRun(current));
         }
         setScreen("review");
       },
@@ -440,40 +556,55 @@ export function App({ hasToken }: { hasToken: boolean }) {
     });
   };
 
-  const openRecord = (record: HistoryRecord) => {
+  // openRecord reads a saved review and shows it, with target chosen.
+  const openRecord = (id: string, target: Target | null = null) => {
     refreshTurns();
-    setTarget(null);
-    setShown({
-      review: record.review,
-      recordId: record.id,
-      discussions: record.discussions ?? [],
-      when: recordedWhen(record.recorded_at),
-      title: record.review.branch ?? "",
-    });
     setScreen("findings");
+    wanted.current = id;
+    setOpening({ id, target, problem: "" });
+    getRecord(id).then(
+      (record) => {
+        if (wanted.current === id) {
+          setOpening(null);
+          setTarget(target);
+          setShown(shownRecord(record));
+        }
+      },
+      (error: unknown) => {
+        if (!fail(error) && wanted.current === id) {
+          setOpening({ id, target, problem: errorText(error) });
+        }
+      },
+    );
   };
 
   // openTurn shows the discussion a message belongs to.
   const openTurn = (turn: Turn) => {
     const { record_id: id, finding } = turn.request;
-    if (shown?.recordId !== id) {
-      const record = home?.history.find((item) => item.id === id);
-      if (!record) {
-        return;
-      }
-      openRecord(record);
+    if (shown?.recordId !== id || opening) {
+      openRecord(id, { finding, chat: true });
+      return;
     }
     setTarget({ finding, chat: true });
     setScreen("findings");
   };
 
-  const openFound = (record: HistoryRecord, finding?: string) => {
-    openRecord(record);
-    if (finding !== undefined) {
-      setTarget({ finding, chat: false });
-    }
+  const openFound = (id: string, finding?: string) => {
+    openRecord(id, finding === undefined ? null : { finding, chat: false });
     mainRef.current?.focus({ preventScroll: true });
   };
+
+  const search = useCallback(
+    async (query: string, signal: AbortSignal) => {
+      try {
+        return await searchFindings(query, signal);
+      } catch (error) {
+        fail(error);
+        throw error;
+      }
+    },
+    [fail],
+  );
 
   const openFindings = () => {
     refreshTurns();
@@ -483,8 +614,8 @@ export function App({ hasToken }: { hasToken: boolean }) {
   // Reviews shows the newest review until another one is opened.
   const newest = home?.history[0];
   useEffect(() => {
-    if (screen === "findings" && !shown && newest) {
-      openRecord(newest);
+    if (screen === "findings" && !shown && !opening && newest) {
+      openRecord(newest.id);
     }
   });
 
@@ -493,13 +624,13 @@ export function App({ hasToken }: { hasToken: boolean }) {
   }
 
   // The page of the first setup waits for its session to open.
-  const opening =
+  const setupOpening =
     firstSetup &&
     (first === "reading" ||
       setup.working === "open" ||
       (first === "none" && !started.current));
   const setupBody =
-    setup.state !== null || opening ? (
+    setup.state !== null || setupOpening ? (
       <SetupFlow
         control={setup}
         onClose={() => void closeSetup()}
@@ -550,6 +681,12 @@ export function App({ hasToken }: { hasToken: boolean }) {
       action: openFindings,
     },
     {
+      screen: "codebase",
+      label: "Codebase",
+      icon: <CodebaseIcon />,
+      action: () => go("codebase"),
+    },
+    {
       screen: "setup",
       label: "Setup",
       icon: <SetupIcon />,
@@ -592,6 +729,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
   if (run) {
     const end = endOf(run);
     const progress = readEvents(run.events, run.plan, end);
+    const { unit } = progress;
     const result = run.result?.review ? verdict(run.result.review).word : "";
     reviewRow = (
       <button
@@ -602,7 +740,11 @@ export function App({ hasToken }: { hasToken: boolean }) {
         onClick={() => setScreen("review")}
       >
         <ProgressRing
-          value={progress.passed / Math.max(progress.steps.length, 1)}
+          value={
+            unit
+              ? unit.units_done / Math.max(unit.units, 1)
+              : progress.passed / Math.max(progress.steps.length, 1)
+          }
           running={running}
         />
         <span className="live-text">
@@ -611,7 +753,9 @@ export function App({ hasToken }: { hasToken: boolean }) {
           </span>
           <span className="live-detail">
             {running
-              ? `${progress.passed} of ${progress.steps.length} steps`
+              ? unit
+                ? `${unit.units_done} of ${unit.units} units`
+                : `${progress.passed} of ${progress.steps.length} steps`
               : result || "Did not run"}
           </span>
         </span>
@@ -623,12 +767,12 @@ export function App({ hasToken }: { hasToken: boolean }) {
   const { latest } = talk;
   let turnRow = null;
   if (latest && (!latest.result || latest.id !== talk.seen)) {
-    const about = [
-      ...(home?.history ?? []).map((record) => record.review),
-      ...(shown ? [shown.review] : []),
-    ]
-      .flatMap((review) => review.findings)
-      .find((finding) => finding.identity === latest.request.finding);
+    const { record_id: id, finding: identity } = latest.request;
+    const about =
+      shown?.recordId === id
+        ? shown.review.findings.find((item) => item.identity === identity)
+        : undefined;
+    const record = home?.history.find((item) => item.id === id);
     let icon = <RunningIcon />;
     let words = "Checker answering";
     if (latest.result?.turn) {
@@ -648,7 +792,77 @@ export function App({ hasToken }: { hasToken: boolean }) {
         {icon}
         <span className="live-text">
           <span className="live-title">{words}</span>
-          <span className="live-detail">{about && location(about)}</span>
+          <span className="live-detail">
+            {about
+              ? location(about)
+              : record &&
+                (record.review.branch || recordedWhen(record.recorded_at))}
+          </span>
+        </span>
+      </button>
+    );
+  }
+
+  // The question being answered, or one that ended and was not looked at yet.
+  const asked = asking.latest;
+  let questionRow = null;
+  if (asked && (!asked.result || asked.id !== asking.seen)) {
+    let icon = <RunningIcon />;
+    let words = "Answering";
+    if (asked.result?.turn) {
+      icon = <CheckIcon />;
+      words = "Question answered";
+    } else if (asked.result) {
+      icon = <AlertIcon />;
+      words = "No answer";
+    }
+    questionRow = (
+      <button
+        type="button"
+        key="question"
+        className="live-row"
+        onClick={() => {
+          asking.open(threadOf(asked));
+          setCodebaseView("ask");
+          go("codebase");
+        }}
+      >
+        {icon}
+        <span className="live-text">
+          <span className="live-title">{words}</span>
+          <span className="live-detail">{asked.request.question}</span>
+        </span>
+      </button>
+    );
+  }
+
+  // The summary being written, or one that ended and was not looked at yet.
+  const written = summaries.writes.current;
+  let summaryRow = null;
+  if (written && (!written.result || written.id !== summaries.seen)) {
+    let icon = <RunningIcon />;
+    let words = "Writing the summary";
+    if (written.result?.code === 0) {
+      icon = <CheckIcon />;
+      words = "Summary written";
+    } else if (written.result) {
+      icon = <AlertIcon />;
+      words = "No new summary";
+    }
+    summaryRow = (
+      <button
+        type="button"
+        key="summary"
+        className="live-row"
+        onClick={() => {
+          setCodebaseView("summary");
+          go("codebase");
+        }}
+      >
+        {icon}
+        <span className="live-text">
+          <span className="live-title">{words}</span>
+          <span className="live-detail">Codebase summary</span>
         </span>
       </button>
     );
@@ -656,6 +870,18 @@ export function App({ hasToken }: { hasToken: boolean }) {
 
   let body;
   switch (screen) {
+    case "codebase":
+      body = (
+        <Codebase
+          view={codebaseView}
+          onView={setCodebaseView}
+          asking={asking}
+          summaries={summaries}
+          home={home}
+          fail={fail}
+        />
+      );
+      break;
     case "start":
       body = home ? (
         <StartReview
@@ -663,6 +889,9 @@ export function App({ hasToken }: { hasToken: boolean }) {
           busy={starting}
           problem={startProblem}
           conflict={conflict}
+          estimates={estimates}
+          draft={draft}
+          onStartCodebase={startCodebase}
           onBack={() => go("home")}
           onStart={start}
           onWatch={watchCurrent}
@@ -680,6 +909,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
           change={change}
           onHome={() => go("home")}
           onStop={stop}
+          onEstimate={() => estimateAgain(run.codebase)}
           onFindings={() => {
             if (run.result) {
               showResult(run.result);
@@ -695,7 +925,15 @@ export function App({ hasToken }: { hasToken: boolean }) {
       break;
     case "findings":
       body =
-        !shown && (newest || (!home && homeError === "")) ? (
+        opening && opening.problem !== "" ? (
+          <div className="page">
+            <h1 className="title">Reviews</h1>
+            <ErrorCard
+              message={opening.problem}
+              retry={() => openRecord(opening.id, opening.target)}
+            />
+          </div>
+        ) : opening || (!shown && (newest || (!home && homeError === ""))) ? (
           <div className="page">
             <h1 className="title">Reviews</h1>
             <Skeleton label="Loading the reviews" lines={3} />
@@ -709,7 +947,8 @@ export function App({ hasToken }: { hasToken: boolean }) {
             onOpenTurn={openTurn}
             onHome={() => go("home")}
             onUnauthorized={onUnauthorized}
-            onIgnored={loadHome}
+            onIgnored={refresh}
+            onContinue={estimateRest}
           />
         );
       break;
@@ -730,7 +969,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
       body = (
         <Settings
           home={home}
-          onChanged={loadHome}
+          onChanged={refresh}
           onUnauthorized={onUnauthorized}
         />
       );
@@ -748,7 +987,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
           onRetry={loadHome}
           onStart={() => go("start")}
           onWatch={() => setScreen("review")}
-          onOpen={openRecord}
+          onOpen={(record) => openRecord(record.id)}
           onDoctor={() => go("doctor")}
           onChangeSetup={openSetup}
         />
@@ -790,7 +1029,9 @@ export function App({ hasToken }: { hasToken: boolean }) {
           <span className="search-label">Search</span>
           <kbd>{modifierName()} K</kbd>
         </button>
-        {running ? [reviewRow, turnRow] : [turnRow, reviewRow]}
+        {running
+          ? [reviewRow, turnRow, questionRow, summaryRow]
+          : [turnRow, questionRow, summaryRow, reviewRow]}
         <nav aria-label="Main" className="nav">
           <ul>
             {nav.map((item) => (
@@ -818,7 +1059,9 @@ export function App({ hasToken }: { hasToken: boolean }) {
         id="main"
         ref={mainRef}
         tabIndex={-1}
-        className={screen === "findings" && shown ? "main main-wide" : "main"}
+        className={
+          screen === "findings" && shown && !opening ? "main main-wide" : "main"
+        }
       >
         {body}
       </main>
@@ -827,6 +1070,7 @@ export function App({ hasToken }: { hasToken: boolean }) {
           commands={commands}
           history={home?.history ?? null}
           error={homeError !== ""}
+          onSearch={search}
           onOpen={openFound}
           onClose={() => setSearching(false)}
         />

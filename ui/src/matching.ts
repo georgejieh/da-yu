@@ -1,5 +1,5 @@
-import { location, recordedWhen, verdict, verdictLine } from "./format";
-import type { Finding, HistoryRecord } from "./types";
+import { recordedWhen, recordVerdict, verdictLine } from "./format";
+import type { HistoryRecord } from "./types";
 
 // shownMatches bounds how many results of one kind are listed.
 export const shownMatches = 20;
@@ -16,11 +16,6 @@ function longDateOf(at: string): string {
   return Number.isNaN(when.getTime()) ? "" : longDate.format(when);
 }
 
-export interface FoundFinding {
-  record: HistoryRecord;
-  finding: Finding;
-}
-
 // matches reports whether text has every word of the query.
 export function matches(text: string, query: string): boolean {
   const all = text.toLowerCase();
@@ -30,37 +25,25 @@ export function matches(text: string, query: string): boolean {
     .every((word) => all.includes(word));
 }
 
-// findReviews finds reviews by branch, commit, time and verdict.
+// findReviews finds reviews by branch, commit, folder, time and verdict.
 export function findReviews(
   history: HistoryRecord[],
   query: string,
 ): HistoryRecord[] {
-  return history.filter(({ recorded_at: at, review }) =>
-    matches(
+  return history.filter((record) => {
+    const { recorded_at: at, review } = record;
+    return matches(
       [
         review.branch ?? "",
         review.review_kind === "codebase" ? "codebase" : "",
+        review.codebase?.path ?? "",
         review.base,
         review.head,
         recordedWhen(at),
         longDateOf(at),
-        verdictLine(verdict(review)),
+        verdictLine(recordVerdict(record)),
       ].join(" "),
       query,
-    ),
-  );
-}
-
-// findFindings finds the findings of the history by title and place.
-export function findFindings(
-  history: HistoryRecord[],
-  query: string,
-): FoundFinding[] {
-  return history.flatMap((record) =>
-    record.review.findings
-      .filter((finding) =>
-        matches(`${finding.title} ${location(finding)}`, query),
-      )
-      .map((finding) => ({ record, finding })),
-  );
+    );
+  });
 }

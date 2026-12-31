@@ -3,13 +3,11 @@ import {
   ApiError,
   cancelTurn,
   errorText,
-  isAbort,
   listTurns,
   readTurn,
-  retryDelay,
   sendTurn,
-  wait,
 } from "./api";
+import { useJob } from "./jobs";
 import type {
   Discussion,
   DiscussionRequest,
@@ -202,56 +200,33 @@ export function useTurns(
   }, [enabled, refresh]);
 
   const running = turns.find((turn) => !turn.result)?.id ?? "";
-  useEffect(() => {
-    if (running === "") {
-      return undefined;
-    }
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const update = (next: Turn) =>
-      setTurns((all) => all.map((turn) => (turn.id === next.id ? next : turn)));
-    (async () => {
-      while (!signal.aborted) {
-        try {
-          const turn = await readTurn(running, signal);
-          if (signal.aborted) {
-            return;
-          }
-          setLost(false);
-          update(turn);
-          if (turn.result) {
-            restore(turn);
-            onEnded();
-            return;
-          }
-        } catch (error) {
-          if (isAbort(error) || signal.aborted || fail(error)) {
-            return;
-          }
-          if (error instanceof ApiError && error.status === 404) {
-            setLost(false);
-            setTurns((all) =>
-              all.map((turn) =>
-                turn.id === running
-                  ? {
-                      ...turn,
-                      result: {
-                        code: 1,
-                        problem: "yu ui no longer knows this message.",
-                      },
-                    }
-                  : turn,
-              ),
-            );
-            return;
-          }
-          setLost(true);
-          await wait(retryDelay, signal);
-        }
+  const update = (next: Turn) =>
+    setTurns((all) => all.map((turn) => (turn.id === next.id ? next : turn)));
+  useJob(running, readTurn, {
+    fail,
+    onLost: setLost,
+    onState: (turn) => {
+      update(turn);
+      if (turn.result) {
+        restore(turn);
+        onEnded();
       }
-    })();
-    return () => controller.abort();
-  }, [running, fail, restore, onEnded]);
+    },
+    onGone: () =>
+      setTurns((all) =>
+        all.map((turn) =>
+          turn.id === running
+            ? {
+                ...turn,
+                result: {
+                  code: 1,
+                  problem: "yu ui no longer knows this message.",
+                },
+              }
+            : turn,
+        ),
+      ),
+  });
 
   const send = useCallback(
     (request: DiscussionRequest) => {

@@ -3,14 +3,17 @@ import {
   checksSummary,
   checkText,
   cost,
+  countFindings,
   duration,
   homeHeading,
   recordedWhen,
+  recordVerdict,
   reviewedCommits,
   severityName,
   verdict,
+  verdictLine,
 } from "./format";
-import type { CustomCheck, Home, Review } from "./types";
+import type { CustomCheck, HistoryRecord, Home, Review } from "./types";
 
 function review(overrides: Partial<Review>): Review {
   return {
@@ -61,6 +64,76 @@ describe("verdict", () => {
     );
   });
 
+  it("does not count ignored findings, and reads counts like findings", () => {
+    const ignored = { ...finding("high", true), ignored: true };
+    const words = (
+      findings: Review["findings"],
+      rest: Partial<Review> = {},
+    ) => {
+      const full = review({ findings, ...rest });
+      const line = verdictLine(verdict(full));
+      const record: HistoryRecord = {
+        id: "r1",
+        recorded_at: "",
+        review: { ...full, findings: [] },
+        finding_counts: countFindings(findings),
+      };
+      expect(verdictLine(recordVerdict(record))).toBe(line);
+      return line;
+    };
+    expect(words([ignored, finding("low", false)])).toBe(
+      "Advisory: 1 low problem",
+    );
+    expect(words([ignored])).toBe("Advisory: 1 ignored finding");
+    expect(words([ignored, finding("high", true)])).toBe(
+      "Blocked: 1 confirmed problem",
+    );
+    expect(words([finding("hint", false), finding("hint", false)])).toBe(
+      "Advisory: 2 hints",
+    );
+    const incomplete: Partial<Review> = {
+      review_kind: "codebase",
+      finished: false,
+      codebase: {
+        path: ".",
+        units: 57,
+        units_finished: 21,
+        files: 1,
+        planned_files: 2,
+      },
+    };
+    expect(words([], { ...incomplete, status: "no_candidates" })).toBe(
+      "Incomplete: 21 of 57 units",
+    );
+    expect(words([finding("high", true)], incomplete)).toBe(
+      "Incomplete: 21 of 57 units, 1 high problem",
+    );
+  });
+
+  it("never words an unfinished review without findings as clean", () => {
+    const incomplete = { word: "Incomplete", detail: "", tone: "medium" };
+    const codebase = {
+      path: ".",
+      units: 57,
+      units_finished: 57,
+      files: 431,
+      planned_files: 431,
+    };
+    for (const rest of [
+      { status: "no_candidates", finished: false },
+      { status: "incomplete", finished: false },
+      { status: "incomplete" },
+      { status: "incomplete", review_kind: "codebase", codebase },
+    ] as Partial<Review>[]) {
+      expect(verdict(review({ ci: "inconclusive", ...rest }))).toEqual(
+        incomplete,
+      );
+    }
+    expect(verdict(review({ status: "canceled", finished: false })).word).toBe(
+      "Canceled",
+    );
+  });
+
   it("words a result whose only problem is a custom check", () => {
     const check = (
       status: CustomCheck["status"],
@@ -96,6 +169,48 @@ describe("verdict", () => {
         }),
       ),
     ).toEqual({ word: "Nothing confirmed", detail: "", tone: "ok" });
+    expect(
+      verdict(
+        review({
+          status: "no_candidates",
+          ci: "passed",
+          checks: [check("failed", false)],
+        }),
+      ),
+    ).toEqual({
+      word: "No model finding",
+      detail: "1 failed check",
+      tone: "medium",
+    });
+  });
+
+  it("names the failing repository checks of a codebase review", () => {
+    const checked = (failing?: number) =>
+      verdict(
+        review({
+          status: "no_candidates",
+          ci: "passed",
+          review_kind: "codebase",
+          codebase: {
+            path: ".",
+            units: 1,
+            units_finished: 1,
+            files: 1,
+            planned_files: 1,
+            repository_checks: { summary: "ran 1 of 1 checks", failing },
+          },
+        }),
+      );
+    expect(checked(2)).toEqual({
+      word: "No model finding",
+      detail: "2 repository check failures",
+      tone: "medium",
+    });
+    expect(checked()).toEqual({
+      word: "Nothing confirmed",
+      detail: "",
+      tone: "ok",
+    });
   });
 
   it("names severities once, without the advisory marker", () => {
@@ -162,6 +277,19 @@ describe("reviewedCommits", () => {
     expect(
       reviewedCommits(review({ head: "2222222bbbb", review_kind: "codebase" })),
     ).toBe("Codebase at 2222222");
+    const scope = { units: 1, units_finished: 1, files: 1, planned_files: 1 };
+    const covered = (path: string) =>
+      reviewedCommits(
+        review({
+          head: "2222222bbbb",
+          review_kind: "codebase",
+          codebase: { ...scope, path },
+        }),
+      );
+    expect(covered(".")).toBe("Codebase at 2222222");
+    expect(covered("services/billing")).toBe(
+      "Codebase at 2222222 · services/billing",
+    );
   });
 });
 

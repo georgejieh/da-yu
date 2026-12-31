@@ -1,4 +1,4 @@
-import type { ReviewEvent } from "./types";
+import type { ReviewEvent, UnitProgress } from "./types";
 
 export type StepState = "pending" | "active" | "done" | "skipped" | "stopped";
 
@@ -28,6 +28,9 @@ export interface Progress {
   total: number;
   reviewersDone: number;
   notices: string[];
+  // unit is how far a codebase review is. Its runs are counted by unit, so it
+  // lists no reviewers.
+  unit?: UnitProgress;
   // first and last are the times of the first and the last event, or NaN.
   first: number;
   last: number;
@@ -96,6 +99,7 @@ export function readEvents(
   const notices: string[] = [];
   let total = 0;
   let wave = false;
+  let unit: UnitProgress | undefined;
 
   const track = (key: string): Track => {
     let found = tracks.get(key);
@@ -213,6 +217,9 @@ export function readEvents(
           notices.push(event.text);
         }
         break;
+      case "unit":
+        unit = event.unit;
+        break;
     }
   }
 
@@ -290,8 +297,9 @@ export function readEvents(
   return {
     steps,
     passed,
-    reviewers,
-    total: Math.max(total, rows.length),
+    reviewers: unit ? [] : reviewers,
+    total: unit ? 0 : Math.max(total, rows.length),
+    unit,
     reviewersDone: rows.filter((item) => item.state === "done").length,
     notices,
     first: times.length > 0 ? Math.min(...times) : NaN,

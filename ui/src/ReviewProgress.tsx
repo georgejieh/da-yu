@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { duration } from "./format";
+import { duration, usd } from "./format";
 import { ArrowLeftIcon } from "./Icons";
 import { Commands, VerdictBanner } from "./parts";
 import { Piers, reviewerLook, StateGlyph, stepLook } from "./Piers";
@@ -10,12 +10,19 @@ import {
   type Plan,
   type Step,
 } from "./progress";
-import type { Result, ReviewEvent } from "./types";
+import type {
+  EstimateRequest,
+  Result,
+  ReviewEvent,
+  UnitProgress,
+} from "./types";
 
 export interface RunState {
   id: string;
   note: string;
   plan: Plan;
+  // codebase is the request of a codebase review.
+  codebase?: EstimateRequest;
   startedAt: number;
   events: ReviewEvent[];
   done: boolean;
@@ -38,6 +45,8 @@ interface Props {
   onHome: () => void;
   onStop: () => void;
   onFindings: () => void;
+  // onEstimate opens the settings of a codebase review again.
+  onEstimate: () => void;
 }
 
 // useNow is the time, again each second while active.
@@ -51,6 +60,49 @@ export function useNow(active: boolean): number {
     return () => window.clearInterval(timer);
   }, [active]);
   return now;
+}
+
+// Units shows how many units of a codebase review are done, the one started
+// last and what the review spent.
+function Units({ unit, running }: { unit: UnitProgress; running: boolean }) {
+  const done = `${unit.units_done} of ${unit.units}`;
+  const spent = `${unit.spent_exact ? "" : "Up to "}${usd(unit.spent_micro_usd)}`;
+  return (
+    <section className="card" aria-labelledby="units-title" data-align="page">
+      <div className="card-head">
+        <h2 id="units-title" className="headline">
+          Units
+        </h2>
+        <span className="muted numeric">{done} done</span>
+      </div>
+      <div
+        className="meter"
+        role="progressbar"
+        aria-label="Units done"
+        aria-valuemin={0}
+        aria-valuemax={unit.units}
+        aria-valuenow={unit.units_done}
+        aria-valuetext={`${done} units done`}
+      >
+        <span
+          style={{
+            width: `${(100 * unit.units_done) / Math.max(unit.units, 1)}%`,
+          }}
+        />
+      </div>
+      {running && (
+        <p>
+          Unit {unit.unit} of {unit.units} · {unit.module} ·{" "}
+          <span className="mono-small">{unit.path}</span>
+        </p>
+      )}
+      <p className="muted numeric">
+        {unit.cap_micro_usd === undefined
+          ? `${spent} spent`
+          : `${spent} of the ${usd(unit.cap_micro_usd)} cost cap spent`}
+      </p>
+    </section>
+  );
 }
 
 const stepWords: Record<Step["state"], string> = {
@@ -67,6 +119,7 @@ export function ReviewProgress({
   onHome,
   onStop,
   onFindings,
+  onEstimate,
 }: Props) {
   const [confirming, setConfirming] = useState(false);
   const now = useNow(!run.done);
@@ -75,7 +128,17 @@ export function ReviewProgress({
   const seconds = elapsed(progress, run.startedAt, now, run.done);
   const current = progress.steps.find((step) => step.state === "active");
   const result = run.result;
-  const subject = change || "this branch";
+  const { unit } = progress;
+  const codebase =
+    run.codebase !== undefined ||
+    unit !== undefined ||
+    result?.estimate_changed === true;
+  const subject = codebase
+    ? run.codebase?.path || "the codebase"
+    : change || "this branch";
+  const passed = unit
+    ? `${unit.units_done} of ${unit.units} units done`
+    : `${progress.passed} of ${progress.steps.length} steps done`;
 
   let status: string;
   if (run.stopping && !run.done) {
@@ -98,7 +161,7 @@ export function ReviewProgress({
             {run.done ? "Review of" : "Reviewing"} {subject}
           </h1>
           <p className="muted numeric" data-align="page">
-            {status} · {progress.passed} of {progress.steps.length} steps done
+            {status} · {passed}
           </p>
           <p className="visually-hidden" aria-live="polite">
             {run.done
@@ -180,6 +243,13 @@ export function ReviewProgress({
           </h2>
           {result.problem && <p>{result.problem}</p>}
           {result.hint && <Commands text={result.hint} />}
+          {codebase && (
+            <div>
+              <button type="button" className="button" onClick={onEstimate}>
+                Get a new estimate
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -187,16 +257,25 @@ export function ReviewProgress({
         <VerdictBanner
           review={result.review}
           action={
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={onFindings}
-            >
-              See the findings
-            </button>
+            <div className="actions">
+              {run.codebase && result.review.codebase?.stop && (
+                <button type="button" className="button" onClick={onEstimate}>
+                  Estimate the rest
+                </button>
+              )}
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={onFindings}
+              >
+                See the findings
+              </button>
+            </div>
           }
         />
       )}
+
+      {unit && <Units unit={unit} running={!run.done} />}
 
       <section
         className="card piers-card"
@@ -242,38 +321,42 @@ export function ReviewProgress({
       </section>
 
       <div className="progress-grid">
-        <section className="card" aria-labelledby="reviewers-title">
-          <div className="card-head">
-            <h2 id="reviewers-title" className="headline">
-              Reviewers
-            </h2>
-            {progress.total > 0 && (
-              <span className="muted numeric">
-                {progress.reviewersDone} of {progress.total} done
-              </span>
+        {!codebase && (
+          <section className="card" aria-labelledby="reviewers-title">
+            <div className="card-head">
+              <h2 id="reviewers-title" className="headline">
+                Reviewers
+              </h2>
+              {progress.total > 0 && (
+                <span className="muted numeric">
+                  {progress.reviewersDone} of {progress.total} done
+                </span>
+              )}
+            </div>
+            {progress.reviewers.length === 0 ? (
+              <p className="muted">
+                {run.done ? "No reviewer started." : "None started yet."}
+              </p>
+            ) : (
+              <ul className="reviewer-rows">
+                {progress.reviewers.map((reviewer) => (
+                  <li
+                    key={reviewer.name}
+                    className={`reviewer-row is-${reviewer.state}`}
+                  >
+                    <span className="step-mark">
+                      <StateGlyph look={reviewerLook[reviewer.state]} />
+                    </span>
+                    <span className="reviewer-name">{reviewer.name}</span>
+                    <span className="reviewer-activity">
+                      {reviewer.activity}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
-          </div>
-          {progress.reviewers.length === 0 ? (
-            <p className="muted">
-              {run.done ? "No reviewer started." : "None started yet."}
-            </p>
-          ) : (
-            <ul className="reviewer-rows">
-              {progress.reviewers.map((reviewer) => (
-                <li
-                  key={reviewer.name}
-                  className={`reviewer-row is-${reviewer.state}`}
-                >
-                  <span className="step-mark">
-                    <StateGlyph look={reviewerLook[reviewer.state]} />
-                  </span>
-                  <span className="reviewer-name">{reviewer.name}</span>
-                  <span className="reviewer-activity">{reviewer.activity}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+          </section>
+        )}
 
         {(run.note.trim() !== "" || progress.notices.length > 0) && (
           <div className="progress-side">
