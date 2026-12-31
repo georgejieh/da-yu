@@ -1,0 +1,40 @@
+ ◆ Da Yu  Codebase summary
+ ╭─ Kept summary ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ! A review of HEAD gets no summary: the modules changed since 222222222222.                                                            │
+ │   Written by model-a for commit 2222222 · Nov 27 09:20 · 3 files changed since                                                         │
+ │                                                                                                                                        │
+ │ Overview                                                                                                                               │
+ │   Calc is a library for exact amounts of money, with one package for the arithmetic.                                                   │
+ │     module calc                                                                                                                        │
+ │                                                                                                                                        │
+ │   Divide returns a / b without a check.                                                                                                │
+ │     calc/calc.go:3-4                                                                                                                   │
+ │                                                                                                                                        │
+ │ Entry points                                                                                                                           │
+ │   Callers use Divide.                                                                                                                  │
+ │     public api Divide at calc/calc.go:3                                                                                                │
+ │                                                                                                                                        │
+ │   Model text, not checked by Da Yu beyond its citations. A citation shows the place exists, not that                                   │
+ │   the statement follows from it.                                                                                                       │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╭─ New summary ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │   Note            press n to write one for the model                                                                                   │
+ │   Cost cap        0.5                                                                                                                  │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ enter done  ctrl+u clear  esc done

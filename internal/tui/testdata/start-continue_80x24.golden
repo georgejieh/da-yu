@@ -1,0 +1,24 @@
+ ◆ Da Yu  Review                                   fix/divide → main · 1 commit
+ ╭─ What to review ───────────────────────────────────────────────────────────╮
+ │                   with main.                                               │
+ │   This branch     the commits on fix/divide since its merge base with main │
+ │   Last commit     HEAD (1111111) is the first commit in this repository,   │
+ │                   so there is no earlier commit to compare it with.        │
+ │   Two commits     the base and head you type                               │
+ │ ▌ Whole codebase  the code at HEAD as it is, not a change                  │
+ │   Folder          src                                                      │
+ │   Cost cap        from the expected cost or a stopped review               │
+ │ Uncommitted changes are not included.                                      │
+ ╰───────────────────────────────────────────────────────────────── ↑ 2 more ─╯
+ ╭─ What this review does ────────────────────────────────────────────────────╮
+ │ Reviews at most 60 units. Press u to use the default limit.                │
+ │ c Repository checks    ✓ on  run its tests in the sandbox at HEAD          │
+ │                                                                            │
+ │   Sends source to  OpenRouter, zero data retention required on every       │
+ ╰───────────────────────────────────────────────────────────────── ↓ 2 more ─╯
+ ╭─ Note for the reviewers (optional) ────────────────────────────────────────╮
+ │ Look at errors.                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰───────────────────────────────────────────────────────── 15 of 4096 bytes ─╯
+ enter estimate the cost  ↑ ↓ choose  u default unit limit  ? help  esc back

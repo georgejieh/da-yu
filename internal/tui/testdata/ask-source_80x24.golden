@@ -1,0 +1,24 @@
+ ◆ Da Yu  Ask about the codebase
+ ╭─ Conversation ─────────────────────────────────────────────────────────────╮
+ │   ▌ calc/calc.go:3-4                                                       │
+ │          1  package calc                                                   │
+ │          2                                                                 │
+ │     ▌    3  func Divide(a, b int) int {                                    │
+ │     ▌    4      return a / b                                               │
+ │          5  }                                                              │
+ │     module calc                                                            │
+ │                                                                            │
+ │   It is part of the public API.                                            │
+ │     public api Divide at calc/calc.go:3                                    │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────── ↑ 5 more · ↓ 6 more ─╯
+ ╭─ Follow-up question ───────────────────────────────────────────────────────╮
+ │ Ask where something is, how it works or what uses it.                      │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────── 0 of 2048 bytes ─╯
+  A question is one request to the finder model, sent again only after an
+  unusable answer or a rate limit. It holds your question, the earlier ones
+  here, the codebase facts, the kept codebase summary and source excerpts,
+  after the secret scan. The cost shows with the answer. Runs on: OpenRouter,
+  zero data retention required on every request.
+ ↑↓ source  enter show or hide its code  pgup scroll  esc back to the question

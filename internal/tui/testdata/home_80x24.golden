@@ -21,4 +21,4 @@
  │   Nov 21 23:12 1111111 → 2222222 nothing found    $0.41                    │
  │   Nov 20 21:12 1111111 → 2222222 1 advisory       $0.41                    │
  ╰────────────────────────────────────────────────────────────────── 1 of 21 ─╯
- r review  f findings  s setup  d doctor  / commands  U update  ? help  q quit
+ r review  f findings  a ask  S summary  s setup  / commands  ? help  q quit

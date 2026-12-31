@@ -30,7 +30,7 @@ func TestSlashOpensEveryActionWithItsKey(t *testing.T) {
 	}
 	screen := view(a)
 	wantAll(t, screen, "Commands", "Review this branch", "Open the findings of the last review", "Set up or check this repository", "Manage API keys", "Show spending and limits", "Run the doctor checks", "Show the keys of this screen", "Quit", "type to filter")
-	if got := commandKeys(a.paletteItems()); !slices.Equal(got, []string{"r", "f", "s", "k", "u", "d", "?", "q"}) {
+	if got := commandKeys(a.paletteItems()); !slices.Equal(got, []string{"r", "f", "a", "S", "s", "k", "u", "d", "?", "q"}) {
 		t.Fatalf("the list offers %v", got)
 	}
 }
@@ -63,7 +63,7 @@ func TestCommandsFilterAndMove(t *testing.T) {
 	a.Update(press("/"))
 	a.Update(press("down"))
 	a.Update(press("down"))
-	if items := a.paletteItems(); items[a.palette.cursor].key != "s" {
+	if items := a.paletteItems(); items[a.palette.cursor].key != "a" {
 		t.Fatalf("two rows down is %q", items[a.palette.cursor].key)
 	}
 	a.Update(pressUp())
@@ -80,7 +80,7 @@ func TestCommandsFilterAndMove(t *testing.T) {
 
 // Enter on a row does what its key does on the home screen.
 func TestEnterRunsTheSelectedActionLikeItsKey(t *testing.T) {
-	for _, pressed := range []string{"r", "f", "s", "k", "u", "d", "U", "?", "q"} {
+	for _, pressed := range []string{"r", "f", "S", "s", "k", "u", "d", "U", "?", "q"} {
 		direct := newTestApp(t, &fakeBackend{home: manyReviews()})
 		viaList := newTestApp(t, &fakeBackend{home: manyReviews()})
 		directCmd := direct.key(pressed)
@@ -177,5 +177,7 @@ func TestUpdateRowOnlyWithANewerRelease(t *testing.T) {
 
 func TestHomeFooterNamesTheCommandsKey(t *testing.T) {
 	a := newTestApp(t, &fakeBackend{home: readyHome()})
-	wantAll(t, view(a), "r review", "f findings", "s setup", "d doctor", "/ commands", "? help", "q quit")
+	wantAll(t, view(a), "r review", "f findings", "S summary", "s setup", "d doctor", "/ commands", "? help", "q quit")
+	a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	wantAll(t, view(a), "r review  f findings  a ask  S summary  s setup  / commands  ? help  q quit")
 }

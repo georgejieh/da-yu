@@ -1,0 +1,40 @@
+ ◆ Da Yu  Estimate                                                                                                         codebase summary
+ ╭─ Estimate ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │   Summarizes              The codebase at 2222222                                                                                      │
+ │   Requests                1, and up to 1 retry                                                                                         │
+ │   Expected                $0.03                                                                                                        │
+ │   At most                 $0.08 without the cost cap                                                                                   │
+ │   Cost cap                $0.06. The summary stops before its spending could pass this, and then none is kept. No new request starts   │
+ │                           once more than $0.04 is spent.                                                                               │
+ │   Sends facts to          OpenRouter, zero data retention required on every request                                                    │
+ │   Scope                   One request of 41,208 bytes for the whole codebase.                                                          │
+ │   Left out                2 signatures                                                                                                 │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ y write the summary  m cost cap  ? help  esc settings

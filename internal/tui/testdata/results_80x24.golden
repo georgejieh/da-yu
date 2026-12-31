@@ -1,0 +1,24 @@
+ ◆ Da Yu  Findings · main  incomplete: 21 of 57 units, 5 problems  codebase 22…
+ ╭─ Findings by module ───────────────────────────────────────────────────────╮
+ │ calc                                                                       │
+ │   HIGH      Division by zero                     calc/calc.go:4 · 3 places │
+ │ ▌           also calc/mean.go:4                                            │
+ │             also stats/mean.go:4                                           │
+ │   HIGH      Lost error                                      calc/read.go:4 │
+ ╰─────────────────────────────────────────────────────────────────── 2 of 5 ─╯
+ ╭─ Finding 2 of 5 ───────────────────────────────────────────────────────────╮
+ │ HIGH  Division by nought                                                   │
+ │ calc/mean.go:4 · F-3 · calc                                                │
+ │ The same defect is at 2 more places. Press enter to show or hide the other │
+ │ places.                                                                    │
+ │                                                                            │
+ │ The claim.                                                                 │
+ │                                                                            │
+ │ Reading the code…                                                          │
+ │                                                                            │
+ │ Check the fix against the source before you apply it. Da Yu never edits    │
+ │ your files.                                                                │
+ │                                                                            │
+ │ ! Incomplete: not every unit was reviewed to the end.                      │
+ ╰──────────────────────────────────────────────────── ↓ 25 more · pgup pgdn ─╯
+ enter places  C estimate the rest  ↑↓ finding  a discuss  ? help  esc back

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -78,12 +77,10 @@ type chatTurn struct {
 
 // pendingTurn is the message the checker is answering. One runs at a time.
 type pendingTurn struct {
-	chat     *chat
-	message  string
-	recheck  bool
-	started  time.Time
-	cancel   context.CancelFunc
-	stopping bool
+	pending
+	chat    *chat
+	message string
+	recheck bool
 }
 
 type discussMsg reviewapp.DiscussionResult
@@ -175,6 +172,9 @@ func (a *app) chatKey(msg tea.KeyPressMsg) tea.Cmd {
 	pressed := msg.String()
 	if pressed != "ctrl+c" {
 		a.confirmQuit = false
+	}
+	if a.held && (pressed == "enter" || pressed == "ctrl+r") {
+		return nil
 	}
 	if c.learn != nil && pressed != "ctrl+c" {
 		return a.learnKey(msg)
@@ -369,7 +369,7 @@ func (a *app) sendTurn(recheck bool) tea.Cmd {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	a.turn = &pendingTurn{chat: c, message: message, recheck: recheck, started: a.now(), cancel: cancel}
+	a.turn = &pendingTurn{pending: pending{started: a.now(), cancel: cancel}, chat: c, message: message, recheck: recheck}
 	c.message.set("")
 	c.problem, c.hint, c.notices, c.scroll = "", "", nil, 0
 	request := reviewapp.DiscussionRequest{RecordID: c.key.record, Finding: c.key.finding, Message: message, Recheck: recheck}
@@ -383,8 +383,7 @@ func (a *app) sendTurn(recheck bool) tea.Cmd {
 // stopTurn stops the turn in progress; its end still arrives.
 func (a *app) stopTurn() {
 	if a.turn != nil {
-		a.turn.stopping = true
-		a.turn.cancel()
+		a.turn.stop()
 	}
 }
 
@@ -396,7 +395,7 @@ func (a *app) turnEnded(msg discussMsg) tea.Cmd {
 		return nil
 	}
 	a.turn = nil
-	if a.quitting && a.run == nil {
+	if a.quitting && !a.busy() {
 		return tea.Quit
 	}
 	c := turn.chat
@@ -416,9 +415,9 @@ func (a *app) turnEnded(msg discussMsg) tea.Cmd {
 		}
 	}
 	if a.current != screenChat || a.chat != c {
-		a.status = "the checker answered about " + c.finding.Title
+		a.status = "the checker answered about " + printable(c.finding.Title)
 		if msg.Turn == nil {
-			a.status = "the checker did not answer about " + c.finding.Title
+			a.status = "the checker did not answer about " + printable(c.finding.Title)
 		}
 	}
 	return a.loadHome()
@@ -433,32 +432,20 @@ func (a *app) chatView() string {
 	if c.withdrawn {
 		place = "withdrawn by discussion · " + place
 	}
-	about := []string{a.theme.severityLabel(c.finding) + "  " + a.theme.bold(a.theme.text).Render(c.finding.Title), a.muted(place)}
+	about := []string{a.theme.severityLabel(c.finding) + "  " + a.theme.bold(a.theme.text).Render(printable(c.finding.Title)), a.muted(printable(place))}
 
-	sent := a.sentLines(inner)
+	sent := a.sentLines("Sending gives the checker's provider your message, the earlier ones, the finding, its code and related source of this review, after the secret scan.", inner)
 	title := "Your message"
-	text, row, column := c.message.view(inner - 4)
-	boxRows := min(max(len(text), 2), max(a.rows()/5, 2))
-	top := max(row-boxRows+1, 0)
-	text = text[top:]
-	count := fmt.Sprintf("%d of %d bytes", len(c.message.text), c.message.limit)
-	caret := &tea.Position{X: column, Y: row - top}
-	switch {
-	case waiting:
-		text, count, caret = []string{a.muted("You can write again when the answer is here.")}, "", nil
-	case c.learn != nil:
+	text, count, boxRows, caret := a.writing(&c.message, "Ask about this finding, or add context for the checker.", waiting, inner-4)
+	if c.learn != nil && !waiting {
 		boxRows = learnRows
 		title, count, text, caret = a.learnBox(c, inner-4)
-	case c.message.text == "":
-		text = []string{a.muted("Ask about this finding, or add context for the checker.")}
 	}
 
 	aboutHeight, boxHeight := len(about)+2, boxRows+2
 	conversation := max(a.rows()-aboutHeight-boxHeight-len(sent), 3)
 	lines := a.chatLines(c, waiting, inner-4)
-	offset := len(lines) - (conversation - 2) - c.scroll
-	shown, note := scrolled(lines, conversation-2, &offset)
-	c.scroll = max(len(lines)-(conversation-2), 0) - offset
+	shown, note := scrolledUp(lines, conversation-2, &c.scroll)
 
 	body := strings.Join([]string{
 		a.box(fmt.Sprintf("Finding %d", c.finding.Rank), "", about, inner, aboutHeight, false),
@@ -470,10 +457,7 @@ func (a *app) chatView() string {
 		a.caret = &tea.Position{X: 3 + caret.X, Y: 1 + aboutHeight + conversation + 1 + caret.Y}
 	}
 
-	newLine := "ctrl+j"
-	if a.shiftEnter {
-		newLine = "shift+enter"
-	}
+	newLine := a.newLineKey()
 	keys := []key{{"enter", "send"}, {"ctrl+r", "re-check"}, {newLine, "new line"}, {"ctrl+l", "learning"}, {"pgup", "scroll"}, {"esc", "back"}}
 	switch {
 	case waiting:
@@ -483,104 +467,43 @@ func (a *app) chatView() string {
 	case c.learn != nil:
 		keys = []key{{"enter", "where it applies"}, {newLine, "new line"}, {"ctrl+u", "clear"}, {"esc", "cancel"}}
 	}
-	return a.screen(a.header("Discussion", "review of "+c.review), body, a.footer(keys, a.status))
-}
-
-// sentLines say what a message sends and where, before it is sent.
-func (a *app) sentLines(width int) []string {
-	destination := ""
-	for _, row := range a.home.Rows {
-		if row.Label == "Runs on" {
-			destination = " Runs on: " + row.Value + "."
-		}
-	}
-	var lines []string
-	for _, line := range wrap("Sending gives the checker's provider your message, the earlier ones, the finding, its code and related source of this review, after the secret scan."+destination, width-2) {
-		lines = append(lines, " "+a.theme.fg(a.theme.muted).Render(line))
-	}
-	return lines
+	return a.screen(a.header("Discussion", "review of "+printable(c.review)), body, a.footer(keys, a.status))
 }
 
 // chatLines is the conversation, oldest turn first, with the turn in
 // progress or the last turn's problem at its end.
 func (a *app) chatLines(c *chat, waiting bool, width int) []string {
-	// Long lines are hard to read, so a wide terminal keeps a margin.
-	width = min(width, 100)
-	var lines []string
-	say := func(who, detail, text string) {
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, a.theme.bold(a.theme.accent).Render(who)+a.theme.fg(a.theme.muted).Render(detail))
-		if text == "" {
-			return
-		}
-		for _, line := range wrap(text, width-2) {
-			lines = append(lines, "  "+a.theme.fg(a.theme.text).Render(line))
-		}
-	}
+	talk := a.newTranscript(width)
 	you := func(message string, recheck bool) {
 		detail := ""
 		if recheck {
 			detail = " · re-check"
 		}
-		say("You", detail, message)
+		talk.say("You", detail, message)
 	}
 	for _, turn := range c.turns {
 		you(turn.Message, turn.Recheck)
-		say("Checker", "", turn.Answer)
-		for _, line := range wrap(verdictText(turn.Verdict), width-2) {
-			lines = append(lines, "  "+a.theme.fg(a.theme.verdict(turn.Verdict)).Render(line))
-		}
-		lines = append(lines, "  "+a.theme.fg(a.theme.muted).Render(turnCost(turn.DiscussionTurn)))
+		talk.say("Checker", "", turn.Answer)
+		talk.add(verdictText(turn.Verdict), a.theme.verdict(turn.Verdict))
+		talk.lines = append(talk.lines, "  "+a.muted(turnCost(turn.DiscussionTurn)))
 		if !turn.kept {
-			lines = append(lines, "  "+a.theme.fg(a.theme.warn).Render("! Not kept in the review history"))
+			talk.add("! Not kept in the review history", a.theme.warn)
 		}
 	}
 	if waiting {
 		you(a.turn.message, a.turn.recheck)
 		state := "answering"
-		switch {
-		case a.turn.stopping:
-			state = "stopping"
-		case a.turn.recheck:
+		if a.turn.recheck {
 			state = "checking again"
 		}
-		say("Checker", "", "")
-		lines[len(lines)-1] += " " + a.theme.fg(a.theme.run).Render(spinner[a.frame%len(spinner)]) + a.theme.fg(a.theme.muted).Render(" "+state+" · "+a.now().Sub(a.turn.started).Truncate(time.Second).String())
-		return lines
+		talk.answering("Checker", state, a.turn.pending)
+		return talk.lines
 	}
-	for index, notice := range c.notices {
-		if index == 0 && len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		for _, line := range wrap(notice, width) {
-			lines = append(lines, a.theme.fg(a.theme.muted).Render(line))
-		}
+	talk.outcome(c.notices, c.problem, c.hint)
+	if len(talk.lines) == 0 {
+		return a.paragraph("No message yet. Ask why this is a problem, or say what the checker could not know and re-check the finding with it. The checker can confirm the finding or withdraw it; it never adds one, and the review's result stays as it was.", a.theme.muted, talk.width)
 	}
-	if c.problem != "" {
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		for index, line := range wrap(c.problem, width-2) {
-			mark := "  "
-			if index == 0 {
-				mark = "✗ "
-			}
-			lines = append(lines, a.theme.fg(a.theme.high).Render(mark+line))
-		}
-		for _, next := range strings.Split(c.hint, "\n") {
-			if next != "" {
-				lines = append(lines, a.command(next, 2, width)...)
-			}
-		}
-	}
-	if len(lines) == 0 {
-		for _, line := range wrap("No message yet. Ask why this is a problem, or say what the checker could not know and re-check the finding with it. The checker can confirm the finding or withdraw it; it never adds one, and the review's result stays as it was.", width) {
-			lines = append(lines, a.theme.fg(a.theme.muted).Render(line))
-		}
-	}
-	return lines
+	return talk.lines
 }
 
 // verdictText words a checker verdict.

@@ -42,6 +42,12 @@ func answered(message string, recheck bool, verdict string) reviewapp.Discussion
 	return reviewapp.DiscussionTurn{At: turnTime, Message: message, Recheck: recheck, Answer: "Consume still passes zero.\nThe division panics.", Verdict: verdict, CostMicroUSD: 12_345, CostKnown: true}
 }
 
+// letGo moves the clock past the time in which a key counts as held down.
+func letGo(a *app) {
+	now := a.now
+	a.now = func() time.Time { return now().Add(2 * time.Second) }
+}
+
 func openedChat(t *testing.T, backend *fakeBackend) *app {
 	t.Helper()
 	a := newTestApp(t, backend)
@@ -97,6 +103,7 @@ func TestDiscussionSendsAMessageAndShowsTheAnswer(t *testing.T) {
 		t.Fatal("the message box does not take typing again")
 	}
 	// Enter with nothing written sends nothing.
+	letGo(a)
 	a.Update(press("enter"))
 	if a.turn != nil || !strings.Contains(view(a), "write a message first") {
 		t.Fatal("an empty message was sent")
@@ -222,6 +229,56 @@ func TestDiscussionCanBeStoppedOrLeft(t *testing.T) {
 	a.Update(press("esc"))
 	a.Update(ask())
 	wantAll(t, view(a), "the checker did not answer about Division by zero")
+}
+
+// A key held down after it sent a message does not send it again when it
+// comes back, and neither does the Enter that saved a learning.
+func TestAHeldKeySendsOneMessage(t *testing.T) {
+	for _, pressed := range []tea.KeyPressMsg{press("enter"), ctrlR} {
+		backend := &fakeBackend{home: readyHome()}
+		a := openedChat(t, backend)
+		clock := turnTime
+		a.now = func() time.Time { return clock }
+		hold := func() {
+			t.Helper()
+			for range 3 {
+				clock = clock.Add(500 * time.Millisecond)
+				if _, cmd := a.Update(pressed); cmd != nil {
+					t.Fatalf("%s sent a message again", pressed)
+				}
+			}
+		}
+		typeText(a, "why?")
+		ask := startTurn(t, a, pressed)
+		hold()
+		a.Update(ask())
+		if a.chat.message.text != "why?" {
+			t.Fatalf("the message did not come back: %q", a.chat.message.text)
+		}
+		hold()
+		repeated := pressed
+		repeated.IsRepeat = true
+		clock = clock.Add(time.Minute)
+		if _, cmd := a.Update(repeated); cmd != nil {
+			t.Fatalf("a repeated %s sent a message", pressed)
+		}
+		clock = clock.Add(2 * time.Second)
+		a.Update(startTurn(t, a, pressed)())
+		if len(backend.asked) != 2 {
+			t.Fatalf("asked %+v", backend.asked)
+		}
+		if pressed.String() != "enter" {
+			continue
+		}
+		a.chat.turns = []chatTurn{{answered("why?", false, "stands"), true}}
+		a.Update(ctrlL)
+		a.Update(press("enter"))
+		clock = clock.Add(2 * time.Second)
+		if _, cmd := a.Update(press("enter")); cmd == nil || a.chat.learn != nil {
+			t.Fatal("the learning was not saved")
+		}
+		hold()
+	}
 }
 
 // Quitting while the checker answers asks first, then waits for the turn.
@@ -392,6 +449,7 @@ func TestDiscussionSavesYourMessageAsALearning(t *testing.T) {
 	wantAll(t, view(a), "ctrl+l learning")
 	save := func() {
 		t.Helper()
+		letGo(a)
 		_, cmd := a.Update(press("enter"))
 		if cmd == nil {
 			t.Fatalf("enter did not save: %q", a.status)

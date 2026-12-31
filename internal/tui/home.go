@@ -81,16 +81,22 @@ func (a *app) homeView() string {
 	if !a.homeLoaded {
 		title, detail = "", "reading this repository"
 	}
-	keys := []key{{"r", "review"}, {"f", "findings"}, {"s", "setup"}, {"d", "doctor"}, {"/", "commands"}, {"?", "help"}, {"q", "quit"}}
+	keys := []key{{"r", "review"}, {"f", "findings"}, {"a", "ask"}, {"S", "summary"}, {"s", "setup"}, {"/", "commands"}, {"d", "doctor"}, {"?", "help"}, {"q", "quit"}}
 	if a.updateAvailable() {
-		keys = slices.Insert(keys, 5, key{"U", "update"})
+		keys = slices.Insert(keys, 6, key{"U", "update"})
 	}
 	if a.needsSetup() {
 		keys = []key{{"s", "set up"}, {"d", "doctor"}, {"/", "commands"}, {"?", "help"}, {"q", "quit"}}
 	}
 	status := a.status
-	if status == "" && a.run != nil {
+	switch {
+	case status != "":
+	case a.run != nil:
 		status = a.theme.fg(a.theme.run).Render("a review is running: press r")
+	case a.asking.question != nil:
+		status = a.theme.fg(a.theme.run).Render("a question is being answered: press a")
+	case a.summary.write != nil:
+		status = a.theme.fg(a.theme.run).Render("a codebase summary is being written: press S")
 	}
 	var body []string
 	height := a.rows()
@@ -277,7 +283,7 @@ func (a *app) keyLines(width int, full bool) []string {
 		if key.Limit != "" {
 			cells := min(max(width/3, 10), 30)
 			filled := int(min(key.Percent, 100)) * cells / 100
-			meter = a.theme.fg(color).Render(strings.Repeat("█", filled)) + a.theme.fg(a.theme.border).Render(strings.Repeat("░", cells-filled)) + "  " + a.plain(fmt.Sprintf("%d%%", key.Percent)) + "  "
+			meter = a.meter(color, filled, cells) + "  " + a.plain(fmt.Sprintf("%d%%", key.Percent)) + "  "
 		}
 		mark := ""
 		if key.State == "attention" || key.State == "fail" {
@@ -353,11 +359,12 @@ func (a *app) historyBox(width, height int) string {
 	for index := start; index < min(start+size, len(history)); index++ {
 		review := history[index].Review
 		text, color := reviewOutcome(review, a.theme)
+		commits, spent, after := a.historyCells(review, room)
 		spans := []span{{pad(a.recordedWhen(history[index].RecordedAt), whenWidth), a.theme.muted, false}}
 		if room >= historyWidth {
-			spans = append(spans, span{pad(reviewedCommits(review), changeWidth), a.theme.text, false})
+			spans = append(spans, span{pad(commits, changeWidth), a.theme.text, false})
 		}
-		spans = append(spans, span{pad(text, outcomeWidth), color, false}, span{fmt.Sprintf("%*s", costWidth, cost(review)), a.theme.muted, false})
+		spans = append(spans, span{pad(text, outcomeWidth), color, false}, span{spent, a.theme.muted, false}, span{after, a.theme.text, false})
 		lines = append(lines, a.row(index == a.homeCursor, room, spans...))
 	}
 	note := ""
@@ -365,6 +372,32 @@ func (a *app) historyBox(width, height int) string {
 		note = fmt.Sprintf("%d of %d", a.homeCursor+1, len(history))
 	}
 	return a.box("Recent reviews", note, lines, width, height, true)
+}
+
+// historyCells are the commits and the cost of a review in a row of room
+// cells, and the folder of a codebase review after them. A folder that has
+// no room there takes the place of the commits, or of the cost when the row
+// has no commits.
+func (a *app) historyCells(review reviewapp.Review, room int) (commits, spent, after string) {
+	commits, spent = reviewedCommits(review), fmt.Sprintf("%*s", costWidth, cost(review))
+	folder := ""
+	if review.Codebase != nil && review.Codebase.Path != "." {
+		folder = printable(review.Codebase.Path)
+	}
+	if folder == "" {
+		return commits, spent, ""
+	}
+	free := room - historyWidth
+	if room < historyWidth {
+		free += changeWidth
+	}
+	switch {
+	case free >= 2+min(lipgloss.Width(folder), 12):
+		return commits, spent, "  " + truncateLeft(folder, free-2)
+	case room >= historyWidth:
+		return truncateLeft(folder, changeWidth-1), spent, ""
+	}
+	return commits, "", truncateLeft(folder, costWidth+max(free, 0))
 }
 
 // mark is the product's mark centered in width cells and the middle of
@@ -386,6 +419,10 @@ func (a *app) mark(width, height int) []string {
 // reviewOutcome words a review's result in a few words.
 func reviewOutcome(review reviewapp.Review, t theme) (string, color.Color) {
 	switch {
+	case incompleteCodebase(review) && review.CI == "blocked":
+		return "incomplete", t.high
+	case incompleteCodebase(review):
+		return "incomplete", t.warn
 	case review.Status == "findings" && review.CI == "blocked":
 		return fmt.Sprintf("%d confirmed", len(review.Findings)), t.high
 	case review.Status == "findings":
@@ -397,6 +434,10 @@ func reviewOutcome(review reviewapp.Review, t theme) (string, color.Color) {
 		return fmt.Sprintf("%d regressions", len(review.Regressions)), t.high
 	case review.Status == "no_candidates" && slices.ContainsFunc(review.Checks, func(check reviewapp.Check) bool { return check.Blocking }):
 		return "a check blocks", t.high
+	case review.Status == "no_candidates" && incomplete(review):
+		return "incomplete", t.warn
+	case review.Status == "no_candidates" && failures(review) != "":
+		return "a check failed", t.warn
 	case review.Status == "no_candidates":
 		return "nothing found", t.ok
 	}

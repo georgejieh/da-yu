@@ -1,0 +1,24 @@
+ ◆ Da Yu  Estimate                                             codebase summary
+ ╭─ Estimate ─────────────────────────────────────────────────────────────────╮
+ │ ✗ The cost cap of $0.01 does not allow the first request, which may cost   │
+ │   up to $0.08. Nothing was sent. Get an estimate with a cap of $0.08 or    │
+ │   more.                                                                    │
+ │                                                                            │
+ │   Summarizes              The codebase at 2222222                          │
+ │   Requests                1, and up to 1 retry                             │
+ │   Expected                $0.03                                            │
+ │   At most                 $0.08 without the cost cap                       │
+ │   Cost cap                $0.01. The summary stops before its spending     │
+ │                           could pass this, and then none is kept.          │
+ │   Sends facts to          OpenRouter, zero data retention required on      │
+ │                           every request                                    │
+ │   Scope                   One request of 41,208 bytes for the whole        │
+ │                           codebase.                                        │
+ │   Left out                2 signatures                                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+ m set a cap of $0.08  ? help  esc settings

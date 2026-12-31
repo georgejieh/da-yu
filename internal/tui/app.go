@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,10 +15,15 @@ type screenID int
 const (
 	screenHome screenID = iota
 	screenStart
+	screenEstimate
 	screenReview
 	screenFindings
 	screenDoctor
 	screenChat
+	screenConversations
+	screenAsk
+	screenSummary
+	screenSummaryEstimate
 )
 
 // app is the whole terminal app. One screen shows at a time; a review keeps
@@ -53,19 +59,34 @@ type app struct {
 	// head are the commits of a review of two commits.
 	kindCursor int
 	base, head textBox
+	// folder, costCap and fresh are the settings of a codebase review: what
+	// it covers, the most it may spend, whether it starts over and its unit
+	// limit, 0 for the default.
+	folder, costCap textBox
+	fresh           bool
+	maxUnits        int
+	// keepSettings is set once a codebase review did not start: the screen
+	// before a review then opens with its settings.
+	keepSettings bool
+	// estimate is the last estimate of a codebase review, until a review
+	// starts from it.
+	estimate       *codebaseEstimate
+	estimateOffset int
 	// note is the reviewer's note for both models.
 	note textBox
-	// editing is the note, base or head while keys type into it.
+	// editing is the box of the screen before a review that keys type into.
 	editing *textBox
 
-	run         *reviewapp.Run
+	run *reviewapp.Run
+	// request is what the last review was started with.
+	request     reviewapp.ReviewRequest
 	events      []reviewapp.Event
 	started     time.Time
 	frame       int
 	ticking     bool
 	confirmStop bool
-	// confirmQuit is set once quitting was asked for while a review or a
-	// turn runs, and quitting once both are being stopped to quit.
+	// confirmQuit is set once quitting was asked for while something runs, and
+	// quitting once it is being stopped to quit.
 	confirmQuit, quitting bool
 	// problem says why the last review did not run.
 	problem, hint string
@@ -78,8 +99,17 @@ type app struct {
 	chats map[chatKey]*chat
 	chat  *chat
 	turn  *pendingTurn
+	// asking is the conversations about the codebase.
+	asking asking
+	// summary is the kept codebase summary and the writing of a new one.
+	summary summaryState
 	// shiftEnter is set when the terminal tells Shift+Enter from Enter.
 	shiftEnter bool
+	// held is set while the pressed key is the last one held down, and lastKey
+	// and lastKeyAt are the last key press; a paste clears lastKey.
+	held      bool
+	lastKey   string
+	lastKeyAt time.Time
 	// caret is where typing goes on the screen, set while a text box shows.
 	caret *tea.Position
 
@@ -101,7 +131,7 @@ type (
 )
 
 func newApp(ctx context.Context, backend Backend) *app {
-	return &app{ctx: ctx, backend: backend, dark: true, theme: newTheme(true, false), now: time.Now, width: 100, height: 30, note: textBox{limit: maxNoteBytes}, base: textBox{limit: maxCommitBytes}, head: textBox{limit: maxCommitBytes}, findings: findingsView{source: map[string]sourceLines{}}, chats: map[chatKey]*chat{}}
+	return &app{ctx: ctx, backend: backend, dark: true, theme: newTheme(true, false), now: time.Now, width: 100, height: 30, note: textBox{limit: maxNoteBytes}, base: textBox{limit: maxCommitBytes}, head: textBox{limit: maxCommitBytes}, folder: textBox{limit: maxFolderBytes}, costCap: textBox{limit: maxCapBytes}, findings: findingsView{source: map[string]sourceLines{}}, chats: map[chatKey]*chat{}, asking: asking{threads: map[string]*thread{}}, summary: summaryState{note: textBox{limit: maxNoteBytes}, costCap: textBox{limit: maxCapBytes}}}
 }
 
 func (a *app) Init() tea.Cmd {
@@ -126,7 +156,9 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.theme = newTheme(a.dark, a.basic)
 		return a, nil
 	case homeMsg:
+		kind := a.selectedKind()
 		a.home, a.homeLoaded = reviewapp.Home(msg), true
+		a.selectKind(kind)
 		a.homeCursor = min(a.homeCursor, max(len(a.home.History)-1, 0))
 		return a, nil
 	case doctorMsg:
@@ -139,12 +171,29 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.loadHome()
 	case runMsg:
 		return a, a.runEvents(msg)
+	case estimateMsg:
+		return a, a.estimateEnded(msg)
+	case summaryViewMsg:
+		a.showSummary(msg)
+		return a, nil
+	case summaryEstimateMsg:
+		return a, a.summaryEstimateEnded(msg)
+	case summaryResultMsg:
+		return a, a.summaryWriteEnded(msg)
 	case tickMsg:
 		a.ticking = false
 		a.frame++
 		return a, a.tick()
 	case discussMsg:
 		return a, a.turnEnded(msg)
+	case questionMsg:
+		return a, a.questionEnded(msg)
+	case conversationsMsg:
+		a.listConversations(msg)
+		return a, nil
+	case conversationMsg:
+		msg.read()
+		return a, nil
 	case tea.KeyboardEnhancementsMsg:
 		a.shiftEnter = msg.SupportsKeyDisambiguation()
 		return a, nil
@@ -159,11 +208,15 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.learnSaved(msg)
 		return a, nil
 	case tea.PasteMsg:
-		if a.current == screenStart && a.editing != nil {
+		a.lastKey = ""
+		if a.typesInField() {
 			a.addText(msg.Content)
 		}
 		if a.current == screenFindings && a.findings.ignoring {
 			a.addReason(msg.Content)
+		}
+		if a.current == screenAsk {
+			a.pasteQuestion(msg.Content)
 		}
 		switch {
 		case a.current != screenChat || a.turn != nil && a.turn.chat == a.chat:
@@ -174,6 +227,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 	case tea.KeyPressMsg:
+		a.noteKey(msg)
 		if a.small() {
 			if pressed := msg.String(); pressed == "q" || pressed == "ctrl+c" {
 				return a, a.quit()
@@ -183,7 +237,10 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.current == screenChat {
 			return a, a.chatKey(msg)
 		}
-		if a.current == screenStart && a.editing != nil {
+		if a.current == screenAsk {
+			return a, a.askKey(msg)
+		}
+		if a.typesInField() {
 			return a, a.editKey(msg)
 		}
 		if a.current == screenFindings && a.findings.ignoring {
@@ -194,10 +251,32 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+// typesInField reports that keys type into a box of the screen before a
+// review or of the codebase summary.
+func (a *app) typesInField() bool {
+	return (a.current == screenStart || a.current == screenSummary) && a.editing != nil
+}
+
+// heldFor is how long after a key press another one of the same key, with
+// none between them, counts as the key held down. Most terminals do not tell
+// the two apart, and a key repeats after at most a second.
+const heldFor = time.Second
+
+// noteKey works out whether the pressed key is the last one held down. A key
+// that sends to a model or saves does so only when it is not.
+func (a *app) noteKey(msg tea.KeyPressMsg) {
+	pressed, now := msg.String(), a.now()
+	a.held = msg.IsRepeat || pressed == a.lastKey && now.Sub(a.lastKeyAt) < heldFor
+	a.lastKey, a.lastKeyAt = pressed, now
+}
+
 // key handles a key press on the current screen.
 func (a *app) key(pressed string) tea.Cmd {
 	a.status = ""
 	if pressed == "ctrl+c" && a.current != screenReview {
+		if a.current == screenSummary && a.stopSummary() {
+			return nil
+		}
 		return a.quit()
 	}
 	if pressed != "q" && pressed != "ctrl+c" {
@@ -216,28 +295,72 @@ func (a *app) key(pressed string) tea.Cmd {
 		return a.homeKey(pressed)
 	case screenStart:
 		return a.startKey(pressed)
+	case screenEstimate:
+		return a.estimateKey(pressed)
 	case screenReview:
 		return a.reviewKey(pressed)
 	case screenFindings:
 		return a.findingsKey(pressed)
 	case screenDoctor:
 		return a.doctorKey(pressed)
+	case screenConversations:
+		return a.conversationsKey(pressed)
+	case screenSummary:
+		return a.summaryKey(pressed)
+	case screenSummaryEstimate:
+		return a.summaryEstimateKey(pressed)
 	}
 	return nil
 }
 
-// quit ends the app. While a review or a turn runs it asks first, then stops
-// it and waits for its end; asking again quits at once.
+// busy reports a review, a turn, a question, a summary or an estimate that
+// runs.
+func (a *app) busy() bool {
+	return a.working() || a.estimating() || a.summary.estimating()
+}
+
+// working reports work that runs and costs money: a review, a turn, a question
+// or a summary.
+func (a *app) working() bool {
+	return a.run != nil || a.turn != nil || a.asking.question != nil || a.summary.write != nil
+}
+
+// runningText says which of that work runs.
+func (a *app) runningText() string {
+	var works []string
+	if a.run != nil {
+		works = append(works, "a review")
+	}
+	if a.asking.question != nil {
+		works = append(works, "a question")
+	}
+	if a.summary.write != nil {
+		works = append(works, "a summary")
+	}
+	switch {
+	case len(works) > 1:
+		last := len(works) - 1
+		return strings.Join(works[:last], ", ") + " and " + works[last] + " are running"
+	case a.run != nil:
+		return "a review is running"
+	case a.turn != nil:
+		return "the checker is answering"
+	case a.summary.write != nil:
+		return "a summary is being written"
+	}
+	return "a question is being answered"
+}
+
+// quit ends the app. While work runs it asks first, then stops it and waits
+// for its end; asking again quits at once. An estimate costs nothing, so it is
+// stopped without asking.
 func (a *app) quit() tea.Cmd {
 	switch {
-	case a.run == nil && a.turn == nil || a.quitting:
+	case !a.busy() || a.quitting:
 		return tea.Quit
-	case !a.confirmQuit:
+	case !a.confirmQuit && a.working():
 		a.confirmQuit = true
-		a.status = "a review is running: press again to stop it and quit"
-		if a.run == nil {
-			a.status = "the checker is answering: press again to stop it and quit"
-		}
+		a.status = a.runningText() + ": press again to stop it and quit"
 		return nil
 	}
 	a.quitting = true
@@ -246,6 +369,10 @@ func (a *app) quit() tea.Cmd {
 		a.run.Cancel()
 	}
 	a.stopTurn()
+	a.stopQuestion()
+	a.stopEstimate()
+	a.stopSummary()
+	a.stopSummaryEstimate()
 	return nil
 }
 
@@ -276,6 +403,8 @@ func (a *app) screenView() string {
 	switch a.current {
 	case screenStart:
 		return a.startView()
+	case screenEstimate:
+		return a.estimateView()
 	case screenReview:
 		return a.reviewView()
 	case screenFindings:
@@ -284,13 +413,21 @@ func (a *app) screenView() string {
 		return a.doctorView()
 	case screenChat:
 		return a.chatView()
+	case screenConversations:
+		return a.conversationsView()
+	case screenAsk:
+		return a.askView()
+	case screenSummary:
+		return a.summaryView()
+	case screenSummaryEstimate:
+		return a.summaryEstimateView()
 	}
 	return a.homeView()
 }
 
-// tick redraws the spinner while a review or a turn runs.
+// tick redraws the spinner while something runs.
 func (a *app) tick() tea.Cmd {
-	if a.ticking || a.run == nil && a.turn == nil {
+	if a.ticking || !a.busy() {
 		return nil
 	}
 	a.ticking = true
@@ -331,11 +468,12 @@ func (a *app) runEvents(msg runMsg) tea.Cmd {
 		return a.watch(a.run, len(a.events))
 	}
 	a.run, a.confirmStop = nil, false
-	if a.quitting && a.turn == nil {
+	if a.quitting && !a.busy() {
 		return tea.Quit
 	}
 	if msg.result.Review == nil {
 		a.problem, a.hint = msg.result.Problem, msg.result.Hint
+		a.keepSettings = a.request.Kind == reviewapp.KindCodebase
 		if a.problem == "" {
 			a.problem = "The review did not run."
 		}

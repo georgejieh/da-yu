@@ -1,0 +1,24 @@
+ ◆ Da Yu  Estimate                                              codebase review
+ ╭─ Estimate ─────────────────────────────────────────────────────────────────╮
+ │   Reviews                 The whole repository at 2222222                  │
+ │   Size                    431 files in 57 units                            │
+ │   Requests                228, and up to 114 retries                       │
+ │   Expected                $3.10                                            │
+ │   At most                 $9.40 without the cost cap                       │
+ │   Cost cap                $5.05. The review stops before its spending      │
+ │                           could pass this, even if units are left. No new  │
+ │                           run starts once more than $4.65 is spent.        │
+ │   Reviewers               general                                          │
+ │   Sends source to         OpenRouter, zero data retention required on      │
+ │                           every request                                    │
+ │   Repository checks       Run first                                        │
+ │   Files left out          12 generated, 3 test files (context only)        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+ y start the review  m cost cap  ? help  esc settings

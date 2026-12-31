@@ -21,9 +21,14 @@ type findingsView struct {
 	recordID    string
 	discussions []reviewapp.Discussion
 	// level is the strictness the list shows, and shown the positions in
-	// review.Findings it lists, in rank order. cursor is a position in shown.
+	// review.Findings in the order of the list. cursor is a position in
+	// shown. listed are the findings the level lists, in rank order: for a
+	// codebase review shown leaves out the other places of the groups that are
+	// not open.
 	level  diagnostics.Strictness
+	listed []int
 	shown  []int
+	open   map[int]bool
 	cursor int
 	// offset is how far the selected finding is scrolled.
 	offset   int
@@ -80,7 +85,8 @@ func (a *app) openFindings(record reviewapp.Record) {
 	// The list opens at the level the repository's config set for the
 	// review, standard when it set none.
 	a.findings.level, _ = diagnostics.ParseStrictness(record.Review.Strictness)
-	a.findings.shown = shownFindings(record.Review.Findings, a.findings.level)
+	a.findings.open = map[int]bool{}
+	a.relist()
 	a.findings.cursor, a.findings.offset, a.findings.showTest, a.findings.ignoring = 0, 0, false, false
 	a.current = screenFindings
 }
@@ -94,9 +100,9 @@ func (a *app) cycleLevel() {
 		previous = findings.shown[findings.cursor]
 	}
 	a.findings.level = findings.level.Next()
-	a.findings.shown = shownFindings(findings.review.Findings, a.findings.level)
+	a.relist()
 	a.findings.cursor, a.findings.offset, a.findings.showTest = max(slices.Index(a.findings.shown, previous), 0), 0, false
-	a.status = fmt.Sprintf("%s: %d of %d findings listed", a.findings.level, len(a.findings.shown), len(findings.review.Findings))
+	a.status = fmt.Sprintf("%s: %d of %d findings listed", a.findings.level, len(a.findings.listed), len(findings.review.Findings))
 }
 
 func (a *app) selected() (reviewapp.Finding, bool) {
@@ -115,20 +121,24 @@ func commitOf(review *reviewapp.Review, finding reviewapp.Finding) string {
 	return review.Head
 }
 
-// loadSource reads the selected finding's file, once per commit and path.
+// loadSource reads the selected finding's file.
 func (a *app) loadSource() tea.Cmd {
 	finding, ok := a.selected()
 	if !ok {
 		return nil
 	}
-	commit := commitOf(a.findings.review, finding)
-	key := commit + ":" + finding.Path
-	if _, seen := a.findings.source[key]; seen || commit == "" || finding.Path == "" {
+	return a.readSource(commitOf(a.findings.review, finding), finding.Path)
+}
+
+// readSource reads the file at path of commit, once.
+func (a *app) readSource(commit, path string) tea.Cmd {
+	key := commit + ":" + path
+	if _, seen := a.findings.source[key]; seen || commit == "" || path == "" {
 		return nil
 	}
 	a.findings.source[key] = sourceLines{}
 	return func() tea.Msg {
-		lines, err := a.backend.Source(a.ctx, commit, finding.Path)
+		lines, err := a.backend.Source(a.ctx, commit, path)
 		return sourceMsg{key: key, lines: lines, err: err}
 	}
 }
@@ -222,7 +232,7 @@ func (a *app) ignoreEnded(msg ignoreMsg) tea.Cmd {
 	if a.findings.cursor < len(a.findings.shown) {
 		previous = a.findings.shown[a.findings.cursor]
 	}
-	a.findings.shown = shownFindings(a.findings.review.Findings, a.findings.level)
+	a.relist()
 	if at := slices.Index(a.findings.shown, previous); at >= 0 {
 		a.findings.cursor = at
 	} else {
@@ -308,6 +318,11 @@ func (a *app) findingsKey(pressed string) tea.Cmd {
 		a.findings.offset += max(a.rows()/2, 1)
 	case "pgup":
 		a.findings.offset -= max(a.rows()/2, 1)
+	case "enter":
+		a.togglePlaces()
+	case "C":
+		a.continueReview()
+		return nil
 	case "a":
 		a.openChat()
 		return nil
@@ -377,14 +392,23 @@ func (a *app) findingsView() string {
 		return a.screen(a.header("Findings", ""), "", a.footer([]key{{"esc", "back"}}, a.status))
 	}
 	verdict, color := reviewOutcome(*review, a.theme)
+	if incompleteCodebase(*review) {
+		verdict = incompleteText(*review)
+	}
 	title := "Findings"
 	if review.Branch != "" {
-		title += " · " + review.Branch
+		title += " · " + printable(review.Branch)
 	}
 	header := a.header(title, a.theme.fg(color).Render(verdict)+a.muted(strings.TrimRight("  "+reviewedCommits(*review)+"  "+cost(*review), " ")))
 	keys := []key{{"↑↓", "finding"}, {"a", "discuss"}, {"o", "open"}, {"c", "copy fix"}, {"t", "test"}, {"v", "level"}, {"b/B", "brief"}, {"i", "ignore"}, {"pgdn", "scroll"}, {"/", "commands"}, {"?", "help"}, {"esc", "back"}}
 	if len(review.Findings) == 0 {
 		keys = []key{{"pgdn", "scroll"}, {"?", "help"}, {"esc", "back"}}
+	}
+	if a.canContinue() {
+		keys = slices.Insert(keys, 0, key{"C", "estimate the rest"})
+	}
+	if a.hasPlaces() {
+		keys = slices.Insert(keys, 0, key{"enter", "places"})
 	}
 	inner, height := a.inner(), a.rows()
 	if a.findings.ignoring {
@@ -411,6 +435,10 @@ func (a *app) findingsView() string {
 		}
 		body = columns(list, a.detailBox(inner-left-1, height, notes))
 	} else {
+		if review.Kind == reviewapp.KindCodebase {
+			lines, _ := a.moduleLines(inner-4, 1)
+			shown = len(lines)
+		}
 		listHeight := min(max(shown, 2), max(height/3-2, 2)) + 2
 		body = a.listBox(inner, listHeight, 1) + "\n" + a.detailBox(inner, height-listHeight, a.reviewNotes(inner-4))
 	}
@@ -420,13 +448,36 @@ func (a *app) findingsView() string {
 	return a.screen(header, body, a.footer(keys, a.status))
 }
 
-// listBox lists the findings by rank, each on one row or on two.
+// listBox lists the findings by rank, each on one row or on two, those of a
+// codebase review under their modules.
 func (a *app) listBox(width, height, each int) string {
 	review, shown := a.findings.review, a.findings.shown
 	room := width - 4
 	if len(review.Findings) == 0 {
-		lines := a.paragraph("No problem was found and confirmed.", a.theme.text, room)
-		lines = append(lines, a.paragraph("That does not prove the change correct.", a.theme.muted, room)...)
+		found, rest := "No problem was found and confirmed.", "That does not prove the change correct."
+		codebase := review.Kind == reviewapp.KindCodebase
+		failed := failures(*review)
+		if incomplete(*review) {
+			found = "Incomplete: no finding so far"
+		} else if failed != "" {
+			found = "No finding, but " + failed + "."
+		}
+		switch {
+		case incomplete(*review) && codebase && review.Finished:
+			rest = "At least one run left something undecided."
+		case incomplete(*review) && codebase:
+			rest = "The runs that finished confirmed none. The rest is not reviewed."
+		case incomplete(*review) && review.Finished:
+			rest = "The review could not cover everything."
+		case incomplete(*review):
+			rest = "The review stopped before it finished."
+		case failed != "":
+			rest = "This review lists what failed."
+		case codebase:
+			rest = "That does not prove the code correct."
+		}
+		lines := a.paragraph(found, a.theme.text, room)
+		lines = append(lines, a.paragraph(rest, a.theme.muted, room)...)
 		return a.box("Findings", "", lines, width, height, false)
 	}
 	if len(shown) == 0 {
@@ -435,28 +486,54 @@ func (a *app) listBox(width, height, each int) string {
 		return a.box("Findings", "", lines, width, height, false)
 	}
 	size := max((height-2)/each, 1)
-	start := window(len(shown), size, a.findings.cursor)
-	var lines []string
-	for index := start; index < min(start+size, len(shown)); index++ {
-		finding := review.Findings[shown[index]]
-		selected := index == a.findings.cursor
-		label := strings.ToUpper(finding.Severity)
-		severity := span{label, a.theme.severity(finding.Severity), true}
-		gap := span{strings.Repeat(" ", max(severityColumn-lipgloss.Width(label), 1)), a.theme.text, false}
-		if each == 2 {
-			lines = append(lines, a.row(selected, room, severity, gap, span{finding.Title, a.theme.text, false}),
-				a.row(selected, room, span{strings.Repeat(" ", severityColumn), a.theme.muted, false}, span{a.findingPlace(finding, room-2-severityColumn), a.theme.muted, false}))
-			continue
-		}
-		title := room - 2 - severityColumn
-		place := a.findingPlace(finding, title/2-2)
-		lines = append(lines, a.row(selected, room, severity, gap, span{fit(finding.Title, title-lipgloss.Width(place)-2) + "  ", a.theme.text, false}, span{place, a.theme.muted, false}))
-	}
 	note := ""
 	if len(shown) > size {
 		note = fmt.Sprintf("%d of %d", a.findings.cursor+1, len(shown))
 	}
+	if review.Kind == reviewapp.KindCodebase {
+		lines, selected := a.moduleLines(room, each)
+		size = max(height-2, 1)
+		if len(lines) > size {
+			note = fmt.Sprintf("%d of %d", a.findings.cursor+1, len(shown))
+		}
+		start := window(len(lines), size, selected)
+		return a.box("Findings by module", note, lines[start:min(start+size, len(lines))], width, height, true)
+	}
+	start := window(len(shown), size, a.findings.cursor)
+	var lines []string
+	for index := start; index < min(start+size, len(shown)); index++ {
+		lines = append(lines, a.findingRows(review.Findings[shown[index]], index == a.findings.cursor, room, each)...)
+	}
 	return a.box("Findings by rank", note, lines, width, height, true)
+}
+
+// failures counts the test regressions, the checks that did not pass and what
+// failed in the repository's checks of a codebase review, such as "1 test
+// regression and 1 failed check", or is empty.
+func failures(review reviewapp.Review) string {
+	failed, unanswered := 0, 0
+	for _, check := range review.Checks {
+		switch {
+		case check.Status == "failed":
+			failed++
+		case check.Blocking:
+			unanswered++
+		}
+	}
+	var parts []string
+	if len(review.Regressions) > 0 {
+		parts = append(parts, count(len(review.Regressions), "test regression"))
+	}
+	if failed > 0 {
+		parts = append(parts, count(failed, "failed check"))
+	}
+	if unanswered > 0 {
+		parts = append(parts, count(unanswered, "blocking check")+" without an answer")
+	}
+	if scope := review.Codebase; scope != nil && scope.RepositoryChecks != nil && scope.RepositoryChecks.Failing > 0 {
+		parts = append(parts, count(scope.RepositoryChecks.Failing, "repository check failure"))
+	}
+	return strings.Join(parts, " and ")
 }
 
 // reviewNotes is what else the review says, beside its findings.
@@ -469,6 +546,7 @@ func (a *app) reviewNotes(width int) []string {
 		}
 		lines = append(lines, a.paragraph(title, a.theme.muted, width)...)
 	}
+	lines = append(lines, a.incompleteNotes(width)...)
 	if review.Failure != "" {
 		lines = append(lines, a.paragraph("✗ The review did not finish: "+review.Failure, a.theme.high, width)...)
 		for _, next := range strings.Split(review.FailureHint, "\n") {
@@ -490,7 +568,7 @@ func (a *app) reviewNotes(width int) []string {
 		}
 	}
 	if a.findings.level != diagnostics.StrictnessAll {
-		if hidden := len(review.Findings) - ignored - len(a.findings.shown); hidden > 0 {
+		if hidden := len(review.Findings) - ignored - len(a.findings.listed); hidden > 0 {
 			lines = append(lines, a.paragraph(fmt.Sprintf("! %d lower-severity finding%s not listed. Press v to list more.", hidden, map[bool]string{true: " is", false: "s are"}[hidden == 1]), a.theme.warn, width)...)
 		}
 		if ignored > 0 {
@@ -530,16 +608,16 @@ func (a *app) reviewNotes(width int) []string {
 		section("Changes by purpose")
 		lines = append(lines, a.paragraph("Grouped by the model, not checked.", a.theme.muted, width)...)
 		for _, group := range review.ChangeGroups {
-			lines = append(lines, a.paragraph(printable(group.Title), a.theme.text, width)...)
+			lines = append(lines, a.paragraph(group.Title, a.theme.text, width)...)
 			if group.Purpose != "" {
-				lines = append(lines, a.paragraph(printable(group.Purpose), a.theme.muted, width)...)
+				lines = append(lines, a.paragraph(group.Purpose, a.theme.muted, width)...)
 			}
 			for _, filePath := range group.Files {
-				lines = append(lines, "  "+a.plain(truncateLeft(printable(filePath), width-2)))
+				lines = append(lines, "  "+a.plain(truncateLeft(filePath, width-2)))
 			}
 		}
 		if note := review.ChangeGroupsNote; note != "" {
-			lines = append(lines, a.paragraph(printable(note), a.theme.muted, width)...)
+			lines = append(lines, a.paragraph(note, a.theme.muted, width)...)
 		}
 	}
 	if len(review.Regressions) > 0 {
@@ -547,6 +625,10 @@ func (a *app) reviewNotes(width int) []string {
 		for _, regression := range review.Regressions {
 			lines = append(lines, a.theme.fg(a.theme.high).Render("✗ ")+a.plain(truncateLeft(regression.Test, width-2)))
 		}
+	}
+	if review.Codebase != nil && review.Codebase.RepositoryChecks != nil {
+		section("Repository checks")
+		lines = append(lines, a.checkEntries(*review.Codebase.RepositoryChecks, width)...)
 	}
 	if len(review.Checks) > 0 {
 		section("Checks: " + reviewapp.ChecksSummary(review.Checks))
@@ -579,6 +661,10 @@ func (a *app) reviewNotes(width int) []string {
 			lines = append(lines, a.paragraph(fmt.Sprintf("%d more", review.ExcludedNotListed), a.theme.muted, width)...)
 		}
 	}
+	if review.Codebase != nil {
+		section("Coverage and cost")
+		lines = append(lines, a.coverageNotes(*review, width)...)
+	}
 	if review.Note != "" {
 		section("Your note")
 		lines = append(lines, a.paragraph(review.Note, a.theme.text, width)...)
@@ -587,9 +673,9 @@ func (a *app) reviewNotes(width int) []string {
 }
 
 // findingPlace is a finding's location in width cells, marked when the finding
-// is advisory, you ignored it or its discussion withdrew it. The path gives
-// way.
-func (a *app) findingPlace(finding reviewapp.Finding, width int) string {
+// is advisory, you ignored it or its discussion withdrew it, with more after
+// it. The path gives way.
+func (a *app) findingPlace(finding reviewapp.Finding, more string, width int) string {
 	mark := ""
 	switch {
 	case finding.Ignored:
@@ -600,6 +686,7 @@ func (a *app) findingPlace(finding reviewapp.Finding, width int) string {
 	if _, withdrawn := a.discussed(finding); withdrawn {
 		mark = " · withdrawn"
 	}
+	mark += more
 	place := fmt.Sprintf("%s:%d", finding.Path, finding.StartLine)
 	return truncateLeft(place, width-lipgloss.Width(mark)) + mark
 }
@@ -668,12 +755,17 @@ func (a *app) detailLines(width int) []string {
 	}
 	origin := "introduced by this change"
 	switch {
+	case a.findings.review.Kind == reviewapp.KindCodebase:
+		origin = moduleName(finding.Module)
 	case finding.PreExisting:
 		origin = "already there before this change"
 	case finding.UnprovenOrigin:
 		origin = "on unchanged lines the change may affect"
 	}
-	meta := []string{strings.TrimSuffix(location(finding)+" · "+finding.Key, " · "), origin}
+	meta := []string{strings.TrimSuffix(location(finding)+" · "+finding.Key, " · ")}
+	if origin != "" {
+		meta = append(meta, origin)
+	}
 	if finding.Category != "" {
 		meta = append(meta, finding.Category)
 	}
@@ -684,6 +776,9 @@ func (a *app) detailLines(width int) []string {
 		meta = append(meta, "advisory")
 	}
 	lines = append(lines, a.paragraph(strings.Join(meta, " · "), a.theme.muted, width)...)
+	if more := a.morePlaces(finding); more > 0 {
+		lines = append(lines, a.paragraph("The same defect is at "+count(more, "more place")+". Press enter to show or hide the other places.", a.theme.muted, width)...)
+	}
 	if finding.Ignored {
 		lines = append(lines, a.paragraph("Ignored by you: "+finding.IgnoreReason+". It never blocks CI; press i to reopen it.", a.theme.muted, width)...)
 	} else if finding.ResemblesIgnored != "" {
@@ -693,7 +788,7 @@ func (a *app) detailLines(width int) []string {
 		lines = append(lines, a.paragraph(text, a.theme.muted, width)...)
 	}
 	lines = append(append(lines, ""), a.paragraph(finding.Claim, a.theme.text, width)...)
-	lines = append(append(lines, ""), a.codeLines(finding, width)...)
+	lines = append(append(lines, ""), a.codeLines(commitOf(a.findings.review, finding), finding.Path, int(finding.StartLine), int(finding.EndLine), width)...)
 	if finding.Fix != "" {
 		lines = append(lines, "", a.muted("Suggested fix"))
 		lines = append(lines, a.paragraph(finding.Fix, a.theme.text, width)...)
@@ -742,16 +837,17 @@ func proofText(status string) string {
 	return "passes on base and fails on head"
 }
 
-// codeLines shows the finding's lines with a few around them.
-func (a *app) codeLines(finding reviewapp.Finding, width int) []string {
-	source, ok := a.findings.source[commitOf(a.findings.review, finding)+":"+finding.Path]
+// codeLines shows lines first to last of the file at path of commit, with a
+// few around them.
+func (a *app) codeLines(commit, path string, first, last, width int) []string {
+	source, ok := a.findings.source[commit+":"+path]
 	switch {
 	case !ok || source.lines == nil && source.err == nil:
 		return []string{a.muted("Reading the code…")}
 	case source.err != nil:
 		return a.paragraph("! The code cannot be shown: "+source.err.Error(), a.theme.warn, width)
 	}
-	first, last := int(finding.StartLine), int(max(finding.EndLine, finding.StartLine))
+	last = max(first, last)
 	start := max(first-sourceContext, 1)
 	end := min(last+sourceContext, len(source.lines))
 	var out []string

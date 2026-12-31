@@ -1,0 +1,24 @@
+ ◆ Da Yu  Estimate                                              codebase review
+ ╭─ Estimate ─────────────────────────────────────────────────────────────────╮
+ │ ✗ The cost cap of $1.20 does not allow the next run, which may cost up to  │
+ │   $0.44. Nothing was sent. Get an estimate with a cap of $1.62 or more.    │
+ │ ! A stopped review did 21 of 57 units (up to $1.18 spent). Starting        │
+ │   continues it, and what it spent counts toward the cost cap.              │
+ │                                                                            │
+ │   Reviews                 The whole repository at 2222222                  │
+ │   Size                    431 files in 57 units                            │
+ │   Requests                228, and up to 114 retries                       │
+ │   Expected                $3.10                                            │
+ │   At most                 $9.40 without the cost cap                       │
+ │   Cost cap                $1.20. The review stops before its spending      │
+ │                           could pass this, even if units are left.         │
+ │   Reviewers               general                                          │
+ │   Sends source to         OpenRouter, zero data retention required on      │
+ │                           every request                                    │
+ │   Repository checks       Run first                                        │
+ │   Files left out          12 generated, 3 test files (context only)        │
+ │                                                                            │
+ │ 80% of this month's limit is spent.                                        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ m set a cap of $1.62  F start over  ? help  esc settings

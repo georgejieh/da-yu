@@ -14,7 +14,7 @@ import (
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 func (a *app) startKey(pressed string) tea.Cmd {
-	rows := a.kindRows()
+	rows, kind := a.kindRows(), a.selectedKind()
 	switch pressed {
 	case "esc", "q":
 		a.current = screenHome
@@ -23,12 +23,16 @@ func (a *app) startKey(pressed string) tea.Cmd {
 	case "down":
 		a.kindCursor = min(a.kindCursor+1, max(len(rows)-1, 0))
 	case "b":
-		if a.commitsSelected(rows) {
+		if kind == reviewapp.KindCommits {
 			a.editing = &a.base
 		}
 	case "h":
-		if a.commitsSelected(rows) {
+		if kind == reviewapp.KindCommits {
 			a.editing = &a.head
+		}
+	case "p":
+		if kind == reviewapp.KindCodebase {
+			a.editing = &a.folder
 		}
 	case "c":
 		if a.checks == "run" {
@@ -37,14 +41,24 @@ func (a *app) startKey(pressed string) tea.Cmd {
 			a.checks = "run"
 		}
 	case "m":
-		if a.checks == "run" {
+		switch {
+		case kind == reviewapp.KindCodebase:
+			a.editing = &a.costCap
+		case a.checks == "run":
 			a.modelChecks = !a.modelChecks
-		} else {
+		default:
 			a.status = "model-written checks need the repository checks: press c"
+		}
+	case "u":
+		if kind == reviewapp.KindCodebase {
+			a.maxUnits = 0
 		}
 	case "n":
 		a.editing = &a.note
 	case "enter":
+		if kind == reviewapp.KindCodebase {
+			return a.estimateCodebase()
+		}
 		return a.startReview(rows)
 	}
 	return nil
@@ -70,36 +84,49 @@ func (a *app) startReview(rows []kindRow) tea.Cmd {
 			request.Base, request.Head = a.base.text, a.head.text
 		}
 	}
+	return a.start(request)
+}
+
+// start starts the review request asks for and shows its progress.
+func (a *app) start(request reviewapp.ReviewRequest) tea.Cmd {
 	a.problem, a.hint, a.events = "", "", nil
+	a.request, a.checks, a.modelChecks = request, request.Checks, request.ModelChecks
 	a.run = a.backend.StartReview(a.ctx, request)
 	a.started, a.current = a.now(), screenReview
 	return tea.Batch(a.watch(a.run, 0), a.tick())
 }
 
-// The longest note a review accepts, and the longest commit name the app
-// takes.
+// The longest note a review accepts, and the longest commit name, folder and
+// cost cap the app takes.
 const (
 	maxNoteBytes   = 4096
 	maxCommitBytes = 256
+	maxFolderBytes = 1024
+	maxCapBytes    = 16
 )
 
-// editKey types into the note, the base or the head. In the note Enter
-// starts a new line, and Esc or Tab ends it. In a commit Tab moves from the
-// base to the head, and Enter, Esc or Tab ends it.
+// editKey types into the box being edited. In the note Enter starts a new
+// line, and Esc or Tab ends it. In the others Tab moves from the first field
+// of a kind of review to the second, and Enter, Esc or Tab ends typing.
 func (a *app) editKey(msg tea.KeyPressMsg) tea.Cmd {
 	a.status = ""
-	note := a.editing == &a.note
+	note, width := a.editing == &a.note, a.inner()-4
+	if a.editing == &a.summary.note {
+		note, width = true, a.summaryFieldRoom()
+	}
 	switch pressed := msg.String(); {
 	case pressed == "ctrl+c":
 		return a.quit()
 	case pressed == "tab" && a.editing == &a.base:
 		a.editing = &a.head
+	case pressed == "tab" && a.editing == &a.folder:
+		a.editing = &a.costCap
 	case pressed == "esc" || pressed == "tab" || pressed == "enter" && !note:
 		a.editing = nil
 	case note && (pressed == "enter" || pressed == "shift+enter" || pressed == "alt+enter" || pressed == "ctrl+j"):
 		a.addText("\n")
 	default:
-		if !a.editing.key(msg, a.inner()-4) {
+		if !a.editing.key(msg, width) {
 			a.addText(msg.Key().Text)
 		}
 	}
@@ -107,16 +134,26 @@ func (a *app) editKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // addText adds typed or pasted text to the box being edited, up to its
-// limit. A commit name keeps no spaces or line breaks.
+// limit. Only the note keeps line breaks, and only it and a folder spaces.
 func (a *app) addText(text string) {
-	if a.editing != &a.note {
+	switch a.editing {
+	case &a.note, &a.summary.note:
+	case &a.folder:
+		text = strings.NewReplacer("\r", "", "\n", "", "\t", "").Replace(text)
+	default:
 		text = strings.Join(strings.Fields(text), "")
 	}
 	if a.editing.insert(text) {
 		return
 	}
-	a.status = "the note is at its 4 KiB limit"
-	if a.editing != &a.note {
+	switch a.editing {
+	case &a.note, &a.summary.note:
+		a.status = "the note is at its 4 KiB limit"
+	case &a.folder:
+		a.status = fmt.Sprintf("a folder is at most %d bytes", maxFolderBytes)
+	case &a.costCap, &a.summary.costCap:
+		a.status = "a cost cap is an amount such as 10 or 25.50"
+	default:
 		a.status = fmt.Sprintf("a commit name is at most %d bytes", maxCommitBytes)
 	}
 }
@@ -141,11 +178,18 @@ func (a *app) startView() string {
 	first := 0
 	shown, more := scrolled(options, height-2, &first)
 	boxes = append(boxes, a.box("What this review does", more, shown, a.inner(), height, false), a.noteBox(top+height))
+	kind := a.selectedKind()
 	keys := []key{{"enter", "start"}, {"n", "note"}, {"c", "repository checks"}, {"m", "model-written checks"}, {"?", "help"}, {"esc", "back"}}
+	if kind == reviewapp.KindCodebase {
+		keys = []key{{"enter", "estimate the cost"}, {"p", "folder"}, {"m", "cost cap"}, {"n", "note"}, {"c", "repository checks"}, {"?", "help"}, {"esc", "back"}}
+		if a.maxUnits > 0 {
+			keys = slices.Insert(keys, 1, key{"u", "default unit limit"})
+		}
+	}
 	if top > 0 {
 		keys = slices.Insert(keys, 1, key{"↑ ↓", "choose"})
 	}
-	if a.commitsSelected(a.kindRows()) {
+	if kind == reviewapp.KindCommits {
 		keys = slices.Insert(keys, 2, key{"b", "base"}, key{"h", "head"})
 	}
 	switch {
@@ -153,7 +197,9 @@ func (a *app) startView() string {
 		keys = []key{{"enter", "new line"}, {"ctrl+u", "clear"}, {"esc", "done"}}
 	case a.editing == &a.base:
 		keys = []key{{"tab", "head"}, {"enter", "done"}, {"ctrl+u", "clear"}, {"esc", "done"}}
-	case a.editing == &a.head:
+	case a.editing == &a.folder:
+		keys = []key{{"tab", "cost cap"}, {"enter", "done"}, {"ctrl+u", "clear"}, {"esc", "done"}}
+	case a.editing != nil:
 		keys = []key{{"enter", "done"}, {"ctrl+u", "clear"}, {"esc", "done"}}
 	}
 	return a.screen(a.header("Review", a.home.Change), strings.Join(boxes, "\n"), a.footer(keys, a.status))
@@ -179,10 +225,21 @@ func (a *app) startOptions(width int, change bool) []string {
 	if change {
 		lines = append(a.paragraph("The committed changes of this branch. Uncommitted changes are not included.", a.theme.text, width), "")
 	}
-	lines = append(lines,
-		option("c", "Repository checks", a.checks == "run", "run its tests in the sandbox"),
-		option("m", "Model-written checks", a.modelChecks, "write a test for each finding"),
-		"")
+	if a.selectedKind() == reviewapp.KindCodebase {
+		if a.maxUnits > 0 {
+			lines = append(lines, a.paragraph("Reviews at most "+count(a.maxUnits, "unit")+". Press u to use the default limit.", a.theme.text, width)...)
+		}
+		lines = append(lines, option("c", "Repository checks", a.checks == "run", "run its tests in the sandbox at HEAD"))
+		if a.estimate != nil && a.readyEstimate() == nil {
+			lines = append(lines, a.paragraph("! The last estimate cannot start a review. Estimate the cost again to start.", a.theme.warn, width)...)
+		}
+		lines = append(lines, "")
+	} else {
+		lines = append(lines,
+			option("c", "Repository checks", a.checks == "run", "run its tests in the sandbox"),
+			option("m", "Model-written checks", a.modelChecks, "write a test for each finding"),
+			"")
+	}
 	lines = append(lines, a.field("", "Sends source to", destination, 15, width)...)
 	lines = append(lines, a.paragraph("The source is scanned for secrets twice before it is sent.", a.theme.muted, width)...)
 	if a.home.Checks == "" {
@@ -195,7 +252,11 @@ func (a *app) startOptions(width int, change bool) []string {
 // should know, sent to both models with the change.
 func (a *app) noteBox(top int) string {
 	width, height := a.inner(), min(a.rows()-top, 18)
-	help := a.paragraph("Sent to both models with the change, after the secret scan. It steers what they look at; it cannot mark a finding as confirmed or rejected.", a.theme.muted, width-4)
+	subject := "change"
+	if a.selectedKind() == reviewapp.KindCodebase {
+		subject = "source"
+	}
+	help := a.paragraph("Sent to both models with the "+subject+", after the secret scan. It steers what they look at; it cannot mark a finding as confirmed or rejected.", a.theme.muted, width-4)
 	room := height - 2 - len(help) - 1
 	if room < 1 {
 		room, help = height-2, nil
@@ -246,6 +307,8 @@ type reviewState struct {
 	reviewers []reviewerState
 	total     int
 	notices   []string
+	// unit is how far a codebase review is, once its first unit started.
+	unit *reviewapp.UnitProgress
 }
 
 type stageState struct {
@@ -300,6 +363,8 @@ func readEvents(events []reviewapp.Event) reviewState {
 		case reviewapp.EventReviewerDone:
 			r := reviewer(event.Reviewer)
 			r.state, r.done = "finished", true
+		case reviewapp.EventUnit:
+			state.unit = event.Unit
 		case reviewapp.EventNotice:
 			state.notices = append(state.notices, event.Text)
 		}
@@ -327,7 +392,10 @@ func (a *app) reviewView() string {
 	}
 
 	inner, height := a.inner(), a.rows()
-	var body string
+	var units, body string
+	if state.unit != nil {
+		units, height = a.unitsBox(*state.unit, inner)+"\n", height-unitsHeight
+	}
 	if inner >= wideColumns {
 		left := 42
 		right := inner - left - 1
@@ -344,7 +412,14 @@ func (a *app) reviewView() string {
 		keys = []key{{"y", "stop it"}, {"any other key", "keep it running"}}
 		status = a.theme.bold(a.theme.warn).Render("! Stop the review?")
 	}
-	return a.screen(a.header("Reviewing", strings.Trim(a.home.Change+" · "+detail, " ·")), body, a.footer(keys, status))
+	subject := a.home.Change
+	if a.request.Kind == reviewapp.KindCodebase {
+		subject = "whole codebase"
+		if a.request.Path != "" {
+			subject = safeLine(a.request.Path)
+		}
+	}
+	return a.screen(a.header("Reviewing", strings.Trim(subject+" · "+detail, " ·")), units+body, a.footer(keys, status))
 }
 
 // reviewSteps are the steps of every review in order, each with the stage

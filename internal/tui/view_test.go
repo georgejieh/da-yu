@@ -243,6 +243,64 @@ func testScreens() map[string]func(t *testing.T) *app {
 			typeText(a, "main")
 			return a
 		},
+		"start-codebase": func(t *testing.T) *app {
+			a, _ := goldenApp(t, kindHome())
+			chooseCodebase(a)
+			a.Update(press("p"))
+			typeText(a, "internal/web ui")
+			return a
+		},
+		"estimate-running": func(t *testing.T) *app {
+			a, _ := goldenApp(t, kindHome())
+			chooseCodebase(a)
+			a.Update(press("enter"))
+			a.estimate.started = a.now().Add(-4 * time.Second)
+			return a
+		},
+		"estimate": func(t *testing.T) *app { return atEstimate(t, readyFigures()) },
+		"estimate-refused": func(t *testing.T) *app {
+			figures := readyFigures()
+			figures.ID, figures.Code, figures.NeedsCapMicroUSD = "", 2, 1_620_000
+			figures.Cost.CapMicroUSD, figures.Cost.StopsAtMicroUSD = amount(1_200_000), nil
+			figures.Problem = "The cost cap of $1.20 does not allow the next run, which may cost up to $0.44. Nothing was sent. Get an estimate with a cap of $1.62 or more."
+			figures.Unfinished = &reviewapp.UnfinishedReview{UnitsDone: 21, SpentMicroUSD: 1_180_000}
+			figures.Notices = []string{"80% of this month's limit is spent."}
+			return atEstimate(t, figures)
+		},
+		"review-codebase": func(t *testing.T) *app {
+			a := atEstimate(t, readyFigures())
+			a.Update(press("y"))
+			a.started = a.now().Add(-108 * time.Second)
+			a.Update(runMsg{events: []reviewapp.Event{
+				{Kind: reviewapp.EventStage, Stage: "Repository checks"},
+				{Kind: reviewapp.EventStageDone, Stage: "Repository checks", Seconds: 42},
+				{Kind: reviewapp.EventStage, Stage: "Finding problems"},
+				{Kind: reviewapp.EventReviewerStarted, Reviewer: "general"},
+				{Kind: reviewapp.EventRequest, Reviewer: "general", Request: "finder"},
+				{Kind: reviewapp.EventUnit, Unit: unitProgress()},
+			}})
+			return a
+		},
+		"start-continue": func(t *testing.T) *app {
+			a, _ := goldenApp(t, kindHome())
+			a.openFindings(savedReview(stoppedReview()))
+			a.Update(press("C"))
+			return a
+		},
+		"results": func(t *testing.T) *app {
+			a := atFindings(t, savedReview(stoppedReview(codebaseFindings()...)))
+			a.Update(press("enter"))
+			a.Update(press("down"))
+			run(a, a.loadSource())
+			return a
+		},
+		"results-none": func(t *testing.T) *app { return atFindings(t, savedReview(stoppedReview())) },
+		"home-incomplete": func(t *testing.T) *app {
+			home := readyHome()
+			home.History[0].Review = stoppedReview(codebaseFindings()...)
+			a, _ := goldenApp(t, home)
+			return a
+		},
 		"review": reviewing,
 		"review-stop": func(t *testing.T) *app {
 			a := reviewing(t)
@@ -290,6 +348,88 @@ func testScreens() map[string]func(t *testing.T) *app {
 			a.Update(press("enter"))
 			turn := answered("Why?", false, "stands")
 			a.Update(discussMsg{Code: 1, Turn: &turn, Problem: "the checker answered, but the turn could not be kept in the review history (the discussion file is full), so it is not part of the discussion. Its cost is counted."})
+			return a
+		},
+		"conversations":      func(t *testing.T) *app { return atConversations(t, talks()) },
+		"conversations-none": func(t *testing.T) *app { return atConversations(t, nil) },
+		"ask-new": func(t *testing.T) *app {
+			a := atConversations(t, talks())
+			a.Update(press("n"))
+			return a
+		},
+		"ask-kept": func(t *testing.T) *app { return atThread(t, talks()) },
+		"ask-source": func(t *testing.T) *app {
+			a := atThread(t, talks())
+			a.Update(pressTab)
+			_, cmd := a.Update(press("enter"))
+			run(a, cmd)
+			return a
+		},
+		"ask-waiting": func(t *testing.T) *app {
+			a := atThread(t, talks())
+			typeText(a, "Who calls it?")
+			a.Update(press("enter"))
+			a.asking.question.started = a.now().Add(-4 * time.Second)
+			return a
+		},
+		"ask-refused": func(t *testing.T) *app {
+			a := atThread(t, talks())
+			typeText(a, "Who calls it?")
+			a.Update(press("enter"))
+			a.Update(questionMsg{Code: 3, Problem: "an API key of this setup is at its spending limit. Nothing was sent.", Hint: "yu usage"})
+			return a
+		},
+		"ask-not-saved": func(t *testing.T) *app {
+			a := atThread(t, talks())
+			typeText(a, "Who calls it?")
+			a.Update(press("enter"))
+			turn := askedAbout("Who calls it?", turnTime.Add(time.Hour))
+			a.Update(questionMsg{Code: 1, Turn: &turn, Problem: "the answer was not saved (the disk is full). Its cost still counts toward spending."})
+			return a
+		},
+		"summary": func(t *testing.T) *app { return atSummary(t, keptSummary()) },
+		"summary-none": func(t *testing.T) *app {
+			return atSummary(t, reviewapp.SummaryView{State: reviewapp.SummaryNone, Sentence: "No summary is kept for HEAD or an earlier commit."})
+		},
+		"summary-left-out": func(t *testing.T) *app {
+			view := keptSummary()
+			view.State, view.Sentence = reviewapp.SummaryLeftOut, "A review of HEAD gets no summary: the modules changed since 222222222222."
+			a := atSummary(t, view)
+			a.Update(press("m"))
+			typeText(a, "0.5")
+			return a
+		},
+		"summary-source": func(t *testing.T) *app {
+			a := atSummary(t, keptSummary())
+			a.Update(pressTab)
+			_, cmd := a.Update(press("enter"))
+			run(a, cmd)
+			return a
+		},
+		"summary-note": func(t *testing.T) *app {
+			a := atSummary(t, keptSummary())
+			a.Update(press("n"))
+			a.Update(tea.PasteMsg{Content: "For someone who fixes the billing export.\nStart with how a total is made."})
+			return a
+		},
+		"summary-estimate": func(t *testing.T) *app { return atSummaryEstimate(t, summaryFigures()) },
+		"summary-estimate-refused": func(t *testing.T) *app {
+			figures := summaryFigures()
+			figures.ID, figures.Code, figures.NeedsCapMicroUSD = "", 2, 74_000
+			figures.Cost.CapMicroUSD, figures.Cost.StopsAtMicroUSD, figures.Cost.CapGiven = amount(10_000), nil, true
+			figures.Problem = "The cost cap of $0.01 does not allow the first request, which may cost up to $0.08. Nothing was sent. Get an estimate with a cap of $0.08 or more."
+			return atSummaryEstimate(t, figures)
+		},
+		"summary-writing": func(t *testing.T) *app {
+			a := atSummaryEstimate(t, summaryFigures())
+			a.Update(press("y"))
+			a.summary.write.started = a.now().Add(-64 * time.Second)
+			return a
+		},
+		"summary-failed": func(t *testing.T) *app {
+			a := atSummaryEstimate(t, summaryFigures())
+			a.Update(press("y"))
+			a.Update(summaryResultMsg{Code: 3, Problem: "An API key of this setup is at its spending limit. Stopped after 1 of 3 requests; no summary was kept.", Hint: "yu usage", Requests: 1, CostMicroUSD: 20_000})
 			return a
 		},
 		"doctor": func(t *testing.T) *app {

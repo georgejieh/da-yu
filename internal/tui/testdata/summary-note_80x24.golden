@@ -1,0 +1,24 @@
+ ◆ Da Yu  Codebase summary
+ ╭─ Kept summary ─────────────────────────────────────────────────────────────╮
+ │ ✓ A review of HEAD gets this summary.                                      │
+ │   Written by model-a for commit 2222222 · Nov 27 09:20 · 3 files changed   │
+ │   since                                                                    │
+ │                                                                            │
+ │ Overview                                                                   │
+ │   Calc is a library for exact amounts of money, with one package for the   │
+ │   arithmetic.                                                              │
+ │     module calc                                                            │
+ │                                                                            │
+ │   Divide returns a / b without a check.                                    │
+ │     calc/calc.go:3-4                                                       │
+ │                                                                            │
+ │ Entry points                                                               │
+ │   Callers use Divide.                                                      │
+ │     public api Divide at calc/calc.go:3                                    │
+ ╰───────────────────────────────────────────────────────────────── ↓ 3 more ─╯
+ ╭─ New summary ──────────────────────────────────────────────────────────────╮
+ │   Note            For someone who fixes the billing export.                │
+ │                   Start with how a total is made.                          │
+ │   Cost cap        from the expected cost                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ enter new line  ctrl+u clear  esc done

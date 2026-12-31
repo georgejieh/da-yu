@@ -21,4 +21,4 @@
  │                                                                            │
  │                                                                            │
  ╰────────────────────────────────────────────────────────────────────────────╯
- r review  f findings  s setup  d doctor  / commands  ? help  q quit
+ r review  f findings  a ask  S summary  s setup  / commands  ? help  q quit

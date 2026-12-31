@@ -22,6 +22,8 @@ type homeCommand struct {
 var homeCommands = []homeCommand{
 	{"r", "Review this branch", (*app).isSetUp, (*app).homeReview},
 	{"f", "Open the findings of the last review", (*app).isSetUp, (*app).homeFindings},
+	{"a", "Ask about the codebase", (*app).isSetUp, (*app).homeAsk},
+	{"S", "Show the codebase summary, or write one", (*app).isSetUp, (*app).homeSummary},
 	{"s", "Set up or check this repository", nil, (*app).homeSetup},
 	{"k", "Manage API keys", (*app).isSetUp, (*app).homeKeys},
 	{"u", "Show spending and limits", (*app).isSetUp, (*app).homeSpending},
@@ -35,6 +37,8 @@ var homeCommands = []homeCommand{
 // the list.
 var findingsCommands = []homeCommand{
 	{"a", "Discuss the finding with the checker", (*app).hasFinding, nil},
+	{"enter", "Show or hide the other places of the finding", (*app).hasPlaces, nil},
+	{"C", "Estimate the rest of the review", (*app).canContinue, nil},
 	{"o", "Open the file in your editor", (*app).hasFinding, nil},
 	{"c", "Copy the suggested fix", (*app).hasFinding, nil},
 	{"b", "Copy the finding as a brief for a coding agent", (*app).hasFinding, nil},
@@ -86,7 +90,11 @@ func (a *app) homeReview() tea.Cmd {
 		a.status = "set up this repository first: press s"
 		return nil
 	}
-	a.checks, a.modelChecks, a.kindCursor = a.defaultChecks(), false, 0
+	if !a.keepSettings {
+		a.checks, a.modelChecks, a.kindCursor = a.defaultChecks(), false, 0
+		a.fresh, a.maxUnits, a.estimate = false, 0, nil
+	}
+	a.keepSettings = false
 	a.current = screenStart
 	return nil
 }
@@ -204,7 +212,7 @@ func (a *app) paletteView() string {
 	size := max(a.rows()-4, 1)
 	start := window(len(items), size, selected)
 	for index := start; index < min(start+size, len(items)); index++ {
-		lines = append(lines, a.row(index == selected, room, span{pad(items[index].key, 3), a.theme.accent, true}, span{items[index].name, a.theme.text, false}))
+		lines = append(lines, a.row(index == selected, room, span{pad(items[index].key, 2) + " ", a.theme.accent, true}, span{items[index].name, a.theme.text, false}))
 	}
 	body := a.box("Commands", "", lines, width, min(len(lines)+2, a.rows()), true)
 	return a.screen(a.header("Commands", ""), body, a.footer([]key{{"↑ ↓", "choose"}, {"enter", "run"}, {"esc", "close"}}, a.status))

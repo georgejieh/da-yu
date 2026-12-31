@@ -1,0 +1,24 @@
+ ◆ Da Yu  Findings · main          incomplete: 21 of 57 units  codebase 2222222
+ ╭─ Findings ─────────────────────────────────────────────────────────────────╮
+ │ Incomplete: no finding so far                                              │
+ │ The runs that finished confirmed none. The rest is not reviewed.           │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭─ This review ──────────────────────────────────────────────────────────────╮
+ │ ! Incomplete: not every unit was reviewed to the end.                      │
+ │ 21 of 57 units and 160 of 431 files were. The findings come only from the  │
+ │ runs that finished.                                                        │
+ │ Press C to estimate the rest. The review goes on only while HEAD is        │
+ │ 2222222 and the setup is the same. Otherwise the estimate is for a new     │
+ │ one.                                                                       │
+ │ ✗ The review did not finish: Stopped at the cost cap after 21 of 57 units  │
+ │ ($4.98 spent). To continue, set a cost cap of $5.12 or more.               │
+ │ ! u9 general: failed: the model gave no answer                             │
+ │                                                                            │
+ │ Repository checks                                                          │
+ │ go test: 2 failed                                                          │
+ │ - go test: calc.TestDivide                                                 │
+ │ 3 more entries were not kept.                                              │
+ │                                                                            │
+ │ Coverage and cost                                                          │
+ ╰──────────────────────────────────────────────────── ↓ 10 more · pgup pgdn ─╯
+ C estimate the rest  pgdn scroll  ? help  esc back

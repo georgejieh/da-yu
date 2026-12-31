@@ -1,0 +1,24 @@
+ ◆ Da Yu  Ask about the codebase
+ ╭─ Conversation ─────────────────────────────────────────────────────────────╮
+ │                                                                            │
+ │   Not cited: Nothing else divides.                                         │
+ │                                                                            │
+ │   Describes commit 222222222222; model text, checked only for its          │
+ │   citations.                                                               │
+ │   Sent 11 source excerpts (18204 bytes); kept codebase summary: none.      │
+ │   Cost: $0.004.                                                            │
+ │   ! Not saved in a conversation                                            │
+ │                                                                            │
+ │ ✗ the answer was not saved (the disk is full). Its cost still counts       │
+ │   toward spending.                                                         │
+ ╰──────────────────────────────────────────────────────────────── ↑ 28 more ─╯
+ ╭─ Follow-up question ───────────────────────────────────────────────────────╮
+ │ Ask where something is, how it works or what uses it.                      │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────── 0 of 2048 bytes ─╯
+  A question is one request to the finder model, sent again only after an
+  unusable answer or a rate limit. It holds your question, the earlier ones
+  here, the codebase facts, the kept codebase summary and source excerpts,
+  after the secret scan. The cost shows with the answer. Runs on: OpenRouter,
+  zero data retention required on every request.
+ enter send  ctrl+j new line  tab sources  pgup scroll  esc back

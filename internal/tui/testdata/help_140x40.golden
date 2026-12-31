@@ -2,6 +2,8 @@
  ╭─ Keys on this screen ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ r                review this branch, or show the review that runs                                                                      │
  │ f                open the findings of the last review                                                                                  │
+ │ a                ask about the codebase, or show the running question                                                                  │
+ │ S                show the codebase summary, or write a new one                                                                         │
  │ ↑ ↓              choose a recent review                                                                                                │
  │ enter            open its findings                                                                                                     │
  │ s                set up or check this repository (yu init)                                                                             │
@@ -14,8 +16,6 @@
  │ q                quit                                                                                                                  │
  │ ctrl+c           quit; during a review, stop it                                                                                        │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
-
 
 
 

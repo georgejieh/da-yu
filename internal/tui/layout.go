@@ -127,9 +127,10 @@ func truncate(text string, width int) string {
 	return ansi.Truncate(text, width, "…")
 }
 
-// truncateLeft cuts plain text to width cells from its start, so that the
-// end of a path stays.
+// truncateLeft cuts plain text, made printable, to width cells from its
+// start, so that the end of a path stays.
 func truncateLeft(text string, width int) string {
+	text = printable(text)
 	over := lipgloss.Width(text) - width
 	if over <= 0 {
 		return text
@@ -141,15 +142,17 @@ func truncateLeft(text string, width int) string {
 	return truncate(ansi.TruncateLeft(text, over+1, "…"), width)
 }
 
-// wrap breaks plain text into lines of at most width cells, keeping its own
-// line breaks. A word wider than a line is cut between its characters.
+// wrap breaks plain text into printable lines of at most width cells, keeping
+// its own line breaks. A word wider than a line is cut between its characters.
 func wrap(text string, width int) []string {
 	width = max(width, 8)
 	var lines []string
 	for _, paragraph := range strings.Split(text, "\n") {
 		line := ""
 		for _, word := range strings.Fields(paragraph) {
+			word = printable(word)
 			switch {
+			case word == "":
 			case line == "":
 				line = word
 			case lipgloss.Width(line)+1+lipgloss.Width(word) <= width:
@@ -178,6 +181,11 @@ func (a *app) paragraph(text string, color color.Color, width int) []string {
 	return lines
 }
 
+// meter is a bar of cells cells, the first filled of them full.
+func (a *app) meter(color color.Color, filled, cells int) string {
+	return a.theme.fg(color).Render(strings.Repeat("█", filled)) + a.theme.fg(a.theme.border).Render(strings.Repeat("░", cells-filled))
+}
+
 // field is a label in a column of its own with a wrapped value beside it.
 func (a *app) field(mark, label, value string, labelWidth, width int) []string {
 	prefix := pad(mark, 2) + a.muted(fit(label, labelWidth)) + "  "
@@ -203,8 +211,9 @@ func (a *app) command(command string, left, width int) []string {
 	return lines
 }
 
-// row is a list row of exactly width cells. The selected one has a bar at its
-// start and, where the terminal has the colors, a background.
+// row is a list row of exactly width cells, its text made printable. The
+// selected one has a bar at its start and, where the terminal has the colors,
+// a background.
 func (a *app) row(selected bool, width int, spans ...span) string {
 	style := func(c color.Color, bold bool) lipgloss.Style {
 		out := a.theme.fg(c).Bold(bold)
@@ -219,7 +228,7 @@ func (a *app) row(selected bool, width int, spans ...span) string {
 	}
 	line, room := style(a.theme.accent, true).Render(mark), width-2
 	for _, part := range spans {
-		text := truncate(part.text, room)
+		text := truncate(printable(part.text), room)
 		room -= lipgloss.Width(text)
 		line += style(part.color, part.bold || selected).Render(text)
 	}
@@ -238,10 +247,11 @@ func pad(text string, width int) string {
 func fit(text string, width int) string { return pad(truncate(text, width), width) }
 
 // printable drops control and format characters from model or repository
-// text, which could move the cursor or hide text.
+// text, which could move the cursor or hide text. The joiners stay: writing
+// systems and emoji need them.
 func printable(text string) string {
 	return strings.Map(func(character rune) rune {
-		if unicode.IsControl(character) || unicode.In(character, unicode.Cf) {
+		if character != '\u200c' && character != '\u200d' && (unicode.IsControl(character) || unicode.In(character, unicode.Cf)) {
 			return -1
 		}
 		return character

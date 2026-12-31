@@ -1,0 +1,24 @@
+ ◆ Da Yu  Codebase summary
+ ╭─ Kept summary ─────────────────────────────────────────────────────────────╮
+ │     module calc                                                            │
+ │                                                                            │
+ │   Divide returns a / b without a check.                                    │
+ │   ▌ calc/calc.go:3-4                                                       │
+ │          1  package calc                                                   │
+ │          2                                                                 │
+ │     ▌    3  func Divide(a, b int) int {                                    │
+ │     ▌    4      return a / b                                               │
+ │          5  }                                                              │
+ │                                                                            │
+ │ Entry points                                                               │
+ │   Callers use Divide.                                                      │
+ │     public api Divide at calc/calc.go:3                                    │
+ │                                                                            │
+ │   Model text, not checked by Da Yu beyond its citations. A citation shows  │
+ │   the place exists, not that the statement follows from it.                │
+ ╰───────────────────────────────────────────────────────────────── ↑ 7 more ─╯
+ ╭─ New summary ──────────────────────────────────────────────────────────────╮
+ │   Note            press n to write one for the model                       │
+ │   Cost cap        from the expected cost                                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ source  enter show or hide its code  esc back to the summary

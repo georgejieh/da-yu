@@ -1,0 +1,40 @@
+ ◆ Da Yu  Codebase summary
+ ╭─ Kept summary ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ✗ No new summary. An API key of this setup is at its spending limit. Stopped after 1 of 3 requests;                                    │
+ │   no summary was kept.                                                                                                                 │
+ │   → yu usage                                                                                                                           │
+ │   1 request was sent and cost up to $0.02.                                                                                             │
+ │                                                                                                                                        │
+ │ ✓ A review of HEAD gets this summary.                                                                                                  │
+ │   Written by model-a for commit 2222222 · Nov 27 09:20 · 3 files changed since                                                         │
+ │                                                                                                                                        │
+ │ Overview                                                                                                                               │
+ │   Calc is a library for exact amounts of money, with one package for the arithmetic.                                                   │
+ │     module calc                                                                                                                        │
+ │                                                                                                                                        │
+ │   Divide returns a / b without a check.                                                                                                │
+ │     calc/calc.go:3-4                                                                                                                   │
+ │                                                                                                                                        │
+ │ Entry points                                                                                                                           │
+ │   Callers use Divide.                                                                                                                  │
+ │     public api Divide at calc/calc.go:3                                                                                                │
+ │                                                                                                                                        │
+ │   Model text, not checked by Da Yu beyond its citations. A citation shows the place exists, not that                                   │
+ │   the statement follows from it.                                                                                                       │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ │                                                                                                                                        │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╭─ New summary ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │   Note            press n to write one for the model                                                                                   │
+ │   Cost cap        from the expected cost                                                                                               │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ enter estimate the cost  n note  m cost cap  tab sources  pgdn scroll  ? help  esc back

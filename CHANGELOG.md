@@ -66,6 +66,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   codebase review of `HEAD` gets it or why not, and writes a new one after an estimate. One summary
   of a setup is written at a time, in the web UI or with `yu codebase summary`. See
   [the codebase summary](docs/web-ui.md#the-codebase-summary).
+- `S` on the home screen of the terminal app shows the kept codebase summary and writes a new one:
+  only `y` on its estimate starts it. See
+  [the codebase summary](docs/terminal-app.md#the-codebase-summary).
+- `a` on the home screen of the terminal app opens the same conversations. `Tab` chooses a cited
+  source and `Enter` shows its code. See
+  [asking about the codebase](docs/terminal-app.md#asking-about-the-codebase).
 - The generation context is version 20.
 - `yu review --codebase` reviews the code at `HEAD` as existing code, not as a change, and marks
   each finding as found in existing code; `--path DIR` limits it to a folder or file. It builds
@@ -402,6 +408,11 @@ All notable changes to released versions of Da Yu will be documented in this fil
   no longer holds once you change an option, and a stopped review can be continued. The result
   lists the findings by module, one entry for near-identical ones, and says what an incomplete
   review did not cover. See [web UI](docs/web-ui.md#reviewing-the-whole-codebase).
+- The terminal app reviews the whole codebase or a folder of it. It estimates the cost first, starts
+  only when you press `y`, and shows the units done and what was spent of the cost cap. The result
+  lists the findings by module, one entry for near-identical ones, and says what an incomplete
+  review did not cover. `C` there opens the options of a review that stopped, and `Enter`
+  estimates the rest. See [terminal app](docs/terminal-app.md#reviewing-the-whole-codebase).
 - The homes of the web UI and the terminal app show what each API key of the setup spent of its
   limit, as `yu usage` works it out, with a meter and the command that sets the limit. They
   read only the usage folder. See [web UI](docs/web-ui.md) and
@@ -549,6 +560,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   and Linux named the setup folder itself.
 - A review with specialists lists the learnings any of its reviewers applied. It listed only the
   first reviewer's, which missed a learning when that reviewer had less room for them.
+- The terminal app and the web UI no longer say that nothing was found when a review without
+  findings stopped early or could not cover everything. They call it incomplete.
+- They also no longer say that no problem was found when a finished review without findings has a
+  test regression or a failed check, or when the repository checks of a codebase review found
+  failures. They count those instead, also for a failed check in warning mode.
+- `Enter` or `Ctrl-R` held down in a discussion of the terminal app sends one message.
 - Setting the system clock back no longer blocks GitHub source access until `wenming` restarts.
 - A ChatGPT plan answer cut off after you cancelled the review is reported as cancelled, not as a
   broken connection.

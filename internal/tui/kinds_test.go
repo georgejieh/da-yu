@@ -42,12 +42,13 @@ func TestTheChooserMovesBetweenTheKinds(t *testing.T) {
 	if a.kindCursor != 0 {
 		t.Fatalf("up from the first row: %d", a.kindCursor)
 	}
-	for range 5 {
+	for range 6 {
 		a.Update(press("down"))
 	}
-	if a.kindCursor != 3 {
+	if a.kindCursor != 4 {
 		t.Fatalf("down past the last row: %d", a.kindCursor)
 	}
+	a.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	wantAll(t, view(a), "Base", "press b to type it", "HEAD", "b base", "h head")
 	a.Update(press("esc"))
 	if a.current != screenHome {

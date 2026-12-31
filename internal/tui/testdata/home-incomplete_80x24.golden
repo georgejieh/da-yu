@@ -1,0 +1,24 @@
+ ◆ Da Yu  calc                                     fix/divide → main · 1 commit
+ ╭─ Setup ────────────────────────────────────────────────────────────────────╮
+ │   Models    finder model-a · checker model-b                               │
+ │   Runs on   OpenRouter, zero data retention required on every request      │
+ │ ✗ Key       DA_YU_PROVIDER_OPENROUTER (not set)                            │
+ │   → yu keys set DA_YU_PROVIDER_OPENROUTER                                  │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭─ Recent reviews ───────────────────────────────────────────────────────────╮
+ │ ▌ Nov 27 09:12 codebase 2222222  incomplete              src               │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ r review  f findings  a ask  S summary  s setup  / commands  ? help  q quit

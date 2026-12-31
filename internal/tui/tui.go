@@ -1,8 +1,8 @@
 // Package tui is the full-screen terminal app that `yu` opens on a
 // terminal: a home screen, a review with live progress, the findings with
-// their code, a discussion of a finding, and the doctor checks. The yu command supplies the
-// Backend; this package draws and reads keys, and never touches the
-// network, keys or the review itself.
+// their code, a discussion of a finding, questions about the codebase, the
+// codebase summary, and the doctor checks. The yu command supplies the Backend; this package draws
+// and reads keys, and never touches the network, keys or the review itself.
 package tui
 
 import (
@@ -27,6 +27,9 @@ type Backend interface {
 	Home(ctx context.Context) reviewapp.Home
 	// StartReview starts a review; its events and result follow on the run.
 	StartReview(ctx context.Context, request reviewapp.ReviewRequest) *reviewapp.Run
+	// EstimateCodebase estimates a codebase review and blocks until it ends;
+	// canceling ctx stops it. It sends nothing to a model.
+	EstimateCodebase(ctx context.Context, request reviewapp.ReviewRequest) reviewapp.CodebaseEstimate
 	// Source returns the lines of path at commit.
 	Source(ctx context.Context, commit, path string) ([]string, error)
 	// Discuss runs one turn of a finding's discussion and blocks until it
@@ -43,6 +46,19 @@ type Backend interface {
 	// SaveLearning keeps text you wrote in a finding's discussion as a
 	// learning, as `yu learn add` does.
 	SaveLearning(ctx context.Context, request reviewapp.LearningRequest) (learning.Learning, error)
+	// Ask answers one question about the codebase and blocks until it ends;
+	// canceling ctx stops it. Conversations are the ones kept for the
+	// checkout, the one asked in last first, and Conversation is one of them,
+	// or false when it is not kept. Their text is safe to show as plain text.
+	Ask(ctx context.Context, request reviewapp.QuestionRequest) reviewapp.QuestionResult
+	Conversations(ctx context.Context) []reviewapp.ConversationSummary
+	Conversation(ctx context.Context, id string) (reviewapp.Conversation, bool)
+	// Summary is the kept codebase summary for HEAD. EstimateSummary estimates
+	// a new one and sends nothing to a model, and WriteSummary writes the
+	// estimated one. Both block until they end; canceling ctx stops them.
+	Summary(ctx context.Context) reviewapp.SummaryView
+	EstimateSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryEstimate
+	WriteSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryResult
 	// Doctor runs the checks of `yu doctor`.
 	Doctor(ctx context.Context) []reviewapp.Section
 	// Editor is the command that opens path at line in the user's editor.

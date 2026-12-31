@@ -1,0 +1,24 @@
+ ◆ Da Yu  Ask about the codebase
+ ╭─ New conversation ─────────────────────────────────────────────────────────╮
+ │ The finder model answers from the code at HEAD, and each statement shows   │
+ │ the sources it cites. A follow-up question sees the earlier ones of its    │
+ │ conversation.                                                              │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭─ Your question ────────────────────────────────────────────────────────────╮
+ │ Ask where something is, how it works or what uses it.                      │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────── 0 of 2048 bytes ─╯
+  A question is one request to the finder model, sent again only after an
+  unusable answer or a rate limit. It holds your question, the earlier ones
+  here, the codebase facts, the kept codebase summary and source excerpts,
+  after the secret scan. The cost shows with the answer. Runs on: OpenRouter,
+  zero data retention required on every request.
+ enter send  ctrl+j new line  pgup scroll  esc back

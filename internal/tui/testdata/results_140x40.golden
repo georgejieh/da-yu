@@ -1,0 +1,40 @@
+ ◆ Da Yu  Findings · main                                                          incomplete: 21 of 57 units, 5 problems  codebase 2222222
+ ╭─ Findings by module ───────────────────────╮ ╭─ Finding 2 of 5 ────────────────────────────────────────────────────────────────────────╮
+ │ calc                                       │ │ HIGH  Division by nought                                                                │
+ │   HIGH      Division by zero               │ │ calc/mean.go:4 · F-3 · calc                                                             │
+ │             calc/calc.go:4 · 3 places      │ │ The same defect is at 2 more places. Press enter to show or hide the other places.      │
+ │ ▌           also calc/mean.go:4            │ │                                                                                         │
+ │             also stats/mean.go:4           │ │ The claim.                                                                              │
+ │   HIGH      Lost error                     │ │                                                                                         │
+ │             calc/read.go:4                 │ │ Reading the code…                                                                       │
+ │ Top folder                                 │ │                                                                                         │
+ │   HIGH      Token in the log               │ │ Check the fix against the source before you apply it. Da Yu never edits your files.     │
+ │             main.go:4                      │ │                                                                                         │
+ │                                            │ │ ! Incomplete: not every unit was reviewed to the end.                                   │
+ │                                            │ │ 21 of 57 units and 160 of 431 files were. The findings come only from the runs that     │
+ │                                            │ │ finished.                                                                               │
+ │                                            │ │ Press C to estimate the rest. The review goes on only while HEAD is 2222222 and the     │
+ │                                            │ │ setup is the same. Otherwise the estimate is for a new one.                             │
+ │                                            │ │ ✗ The review did not finish: Stopped at the cost cap after 21 of 57 units ($4.98        │
+ │                                            │ │ spent). To continue, set a cost cap of $5.12 or more.                                   │
+ │                                            │ │ ! u9 general: failed: the model gave no answer                                          │
+ │                                            │ │                                                                                         │
+ │                                            │ │ Repository checks                                                                       │
+ │                                            │ │ go test: 2 failed                                                                       │
+ │                                            │ │ - go test: calc.TestDivide                                                              │
+ │                                            │ │ 3 more entries were not kept.                                                           │
+ │                                            │ │                                                                                         │
+ │                                            │ │ Coverage and cost                                                                       │
+ │                                            │ │ Units left out: 35, because the review stopped at the cost cap                          │
+ │                                            │ │ Files left out: 12 generated                                                            │
+ │                                            │ │ Findings not kept: 1 lower-ranked finding did not fit in the review history             │
+ │                                            │ │ Reused: 2 runs sent nothing, because a stored result of the same request was used       │
+ │                                            │ │ Spent: up to $4.98 of the $5.05 cost cap                                                │
+ │                                            │ │                                                                                         │
+ │                                            │ │ Your note                                                                               │
+ │                                            │ │ Look at errors.                                                                         │
+ │                                            │ │                                                                                         │
+ │                                            │ │                                                                                         │
+ │                                            │ │                                                                                         │
+ ╰────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────╯
+ enter places  C estimate the rest  ↑↓ finding  a discuss  o open  c copy fix  t test  v level  b/B brief  i ignore  ? help  esc back

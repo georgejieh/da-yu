@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -22,13 +23,14 @@ var kindNames = map[string]string{
 	reviewapp.KindLastCommit:  "Last commit",
 	reviewapp.KindUncommitted: "Uncommitted",
 	reviewapp.KindCommits:     "Two commits",
+	reviewapp.KindCodebase:    "Whole codebase",
 }
 
 // kindNameWidth is the column of the kinds' names.
-const kindNameWidth = 14
+const kindNameWidth = 16
 
-// kindRows are the automatic choice and the kinds the home offers, or none
-// when the home does not say.
+// kindRows are the automatic choice, the kinds the home offers and then the
+// codebase, or none when the home does not say.
 func (a *app) kindRows() []kindRow {
 	choice := a.home.Choice
 	if choice == nil {
@@ -46,18 +48,47 @@ func (a *app) kindRows() []kindRow {
 		}
 		rows = append(rows, kindRow{kind: kind.Kind, name: name, detail: detail, reason: kind.Reason, available: kind.Available})
 	}
-	return rows
+	return append(rows, kindRow{kind: reviewapp.KindCodebase, name: kindNames[reviewapp.KindCodebase], detail: "the code at HEAD as it is, not a change", available: true})
 }
 
-// commitsSelected reports that the selected row is a review of two commits.
-func (a *app) commitsSelected(rows []kindRow) bool {
-	return a.kindCursor < len(rows) && rows[a.kindCursor].kind == reviewapp.KindCommits
+// selectedKind is the kind of the selected row, empty for the automatic
+// choice.
+func (a *app) selectedKind() string {
+	if rows := a.kindRows(); a.kindCursor < len(rows) {
+		return rows[a.kindCursor].kind
+	}
+	return ""
+}
+
+// selectKind selects the row of kind, or the automatic choice when the home
+// does not offer it.
+func (a *app) selectKind(kind string) {
+	a.kindCursor = max(slices.IndexFunc(a.kindRows(), func(row kindRow) bool { return row.kind == kind }), 0)
+}
+
+// kindField is a text field under the selected kind of review; empty is what
+// shows while nothing is typed.
+type kindField struct {
+	label string
+	box   *textBox
+	empty string
+}
+
+// kindFields are the fields of a kind of review.
+func (a *app) kindFields(kind string) []kindField {
+	switch kind {
+	case reviewapp.KindCommits:
+		return []kindField{{"Base", &a.base, "press b to type it"}, {"Head", &a.head, "HEAD"}}
+	case reviewapp.KindCodebase:
+		return []kindField{{"Folder", &a.folder, "all of the repository"}, {"Cost cap", &a.costCap, "from the expected cost or a stopped review"}}
+	}
+	return nil
 }
 
 // kindLines are the kinds of review, the reason of the automatic choice under
-// it, and the base and head under a selected review of two commits. selected
-// is the line of the selected row, and caret where typing goes in the lines
-// while a commit is edited.
+// it, and the fields of the selected kind. selected is the line of the
+// selected row, and caret where typing goes in the lines while a field is
+// edited.
 func (a *app) kindLines(width int) (lines []string, selected int, caret *tea.Position) {
 	room := width - 2 - kindNameWidth
 	blank := strings.Repeat(" ", 2+kindNameWidth)
@@ -81,22 +112,13 @@ func (a *app) kindLines(width int) (lines []string, selected int, caret *tea.Pos
 				lines = append(lines, blank+a.muted(line))
 			}
 		}
-		if index == a.kindCursor && row.kind == reviewapp.KindCommits {
-			for _, field := range []struct {
-				label string
-				box   *textBox
-			}{{"Base", &a.base}, {"Head", &a.head}} {
-				shown, at, column := field.box.view(room)
-				value := a.plain(shown[at])
-				switch {
-				case field.box == a.editing:
-					caret = &tea.Position{X: 2 + kindNameWidth + column, Y: len(lines)}
-				case field.box.text == "" && field.box == &a.head:
-					value = a.muted("HEAD")
-				case field.box.text == "":
-					value = a.muted("press b to type it")
+		if index == a.kindCursor {
+			for _, field := range a.kindFields(row.kind) {
+				shown, at := a.fieldLines(field, 1, room)
+				if at != nil {
+					caret = &tea.Position{X: at.X, Y: len(lines) + at.Y}
 				}
-				lines = append(lines, "  "+a.muted(pad(field.label, kindNameWidth))+value)
+				lines = append(lines, shown...)
 			}
 		}
 	}
@@ -105,4 +127,23 @@ func (a *app) kindLines(width int) (lines []string, selected int, caret *tea.Pos
 		lines = append(lines, a.muted("Uncommitted changes are not included."))
 	}
 	return lines, selected, caret
+}
+
+// fieldLines are a field in at most rows lines of room cells beside its
+// label, and where typing goes in them while the field is edited.
+func (a *app) fieldLines(field kindField, rows, room int) (lines []string, caret *tea.Position) {
+	shown, at, column := field.box.view(room)
+	start := max(at-rows+1, 0)
+	switch {
+	case field.box == a.editing:
+		caret = &tea.Position{X: 2 + kindNameWidth + column, Y: at - start}
+	case field.box.text == "":
+		return []string{"  " + a.muted(pad(field.label, kindNameWidth)) + a.muted(field.empty)}, nil
+	}
+	label := field.label
+	for _, line := range shown[start:min(start+rows, len(shown))] {
+		lines = append(lines, "  "+a.muted(pad(label, kindNameWidth))+a.plain(line))
+		label = ""
+	}
+	return lines, caret
 }

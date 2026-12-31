@@ -36,6 +36,67 @@ type fakeBackend struct {
 	reopened []string
 	learned  []reviewapp.LearningRequest
 	learnErr error
+	// estimated are the estimates asked for, which estimate answers.
+	estimated []reviewapp.ReviewRequest
+	estimate  func(context.Context, reviewapp.ReviewRequest) reviewapp.CodebaseEstimate
+	// questions are the questions asked, which answer answers, and kept the
+	// conversations, the one asked in last first.
+	questions []reviewapp.QuestionRequest
+	answer    func(context.Context, reviewapp.QuestionRequest) reviewapp.QuestionResult
+	kept      []reviewapp.Conversation
+	// summary is the kept codebase summary, summaries the estimates asked for,
+	// which figures answers, and writes the summaries started, which write
+	// writes.
+	summary   reviewapp.SummaryView
+	summaries []reviewapp.SummaryRequest
+	figures   reviewapp.SummaryEstimate
+	writes    []reviewapp.SummaryRequest
+	write     func(context.Context) reviewapp.SummaryResult
+}
+
+func (f *fakeBackend) Summary(context.Context) reviewapp.SummaryView { return f.summary }
+
+func (f *fakeBackend) EstimateSummary(_ context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryEstimate {
+	f.summaries = append(f.summaries, request)
+	return f.figures
+}
+
+func (f *fakeBackend) WriteSummary(ctx context.Context, request reviewapp.SummaryRequest) reviewapp.SummaryResult {
+	f.writes = append(f.writes, request)
+	return f.write(ctx)
+}
+
+func (f *fakeBackend) Ask(ctx context.Context, request reviewapp.QuestionRequest) reviewapp.QuestionResult {
+	f.questions = append(f.questions, request)
+	if f.answer == nil {
+		return reviewapp.QuestionResult{Code: 1, Problem: "no answer"}
+	}
+	return f.answer(ctx, request)
+}
+
+func (f *fakeBackend) Conversations(context.Context) []reviewapp.ConversationSummary {
+	var out []reviewapp.ConversationSummary
+	for _, c := range f.kept {
+		out = append(out, reviewapp.ConversationSummary{ID: c.ID, AskedAt: c.Turns[len(c.Turns)-1].At, FirstQuestion: c.Turns[0].Question, Turns: len(c.Turns)})
+	}
+	return out
+}
+
+func (f *fakeBackend) Conversation(_ context.Context, id string) (reviewapp.Conversation, bool) {
+	for _, c := range f.kept {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return reviewapp.Conversation{}, false
+}
+
+func (f *fakeBackend) EstimateCodebase(ctx context.Context, request reviewapp.ReviewRequest) reviewapp.CodebaseEstimate {
+	f.estimated = append(f.estimated, request)
+	if f.estimate == nil {
+		return readyFigures()
+	}
+	return f.estimate(ctx, request)
 }
 
 func (f *fakeBackend) SaveLearning(_ context.Context, request reviewapp.LearningRequest) (learning.Learning, error) {
@@ -625,5 +686,35 @@ func TestAFindingSaysHowItGotItsLevel(t *testing.T) {
 	a.Update(press("f"))
 	if screen := view(a); !strings.Contains(screen, "The host lowered") {
 		t.Fatalf("the finding:\n%s", screen)
+	}
+}
+
+// The row of a codebase review names its folder at every width, unless it
+// covered the whole repository.
+func TestHistoryNamesTheFolderOfACodebaseReview(t *testing.T) {
+	for _, width := range []int{60, 64, 70, 76, 80, 96, 100, 110, 120, 140, 200} {
+		home := readyHome()
+		home.History[0].Review.Kind, home.History[0].Review.Base = reviewapp.KindCodebase, ""
+		home.History[0].Review.Codebase = &reviewapp.CodebaseScope{Path: "services/billing/ledger"}
+		a := newTestApp(t, &fakeBackend{home: home})
+		a.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+		shown := view(a)
+		row := ""
+		for _, line := range strings.Split(shown, "\n") {
+			if strings.Contains(line, "Nov 27 09:12") {
+				row = line
+			}
+			if ansi.StringWidth(line) > width {
+				t.Fatalf("%d: %q is too wide", width, line)
+			}
+		}
+		if !strings.Contains(row, "dger") {
+			t.Errorf("%d: no folder in %q", width, row)
+		}
+		home.History[0].Review.Codebase.Path = "."
+		a.Update(homeMsg(home))
+		if shown := view(a); width == 80 && !strings.Contains(shown, "codebase 2222222") || strings.Contains(shown, "dger") {
+			t.Errorf("%d: the whole repository:\n%s", width, shown)
+		}
 	}
 }

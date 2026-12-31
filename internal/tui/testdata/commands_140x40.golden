@@ -4,6 +4,8 @@
  │                                                          │
  │   r  Review this branch                                  │
  │ ▌ f  Open the findings of the last review                │
+ │   a  Ask about the codebase                              │
+ │   S  Show the codebase summary, or write one             │
  │   s  Set up or check this repository                     │
  │   k  Manage API keys                                     │
  │   u  Show spending and limits                            │
@@ -12,8 +14,6 @@
  │   ?  Show the keys of this screen                        │
  │   q  Quit                                                │
  ╰──────────────────────────────────────────────────────────╯
-
-
 
 
 
