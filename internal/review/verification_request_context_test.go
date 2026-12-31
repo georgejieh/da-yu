@@ -129,7 +129,7 @@ func TestContextSourceOmissionCategoriesCoverCanonicalReasons(t *testing.T) {
 			}
 		}
 	}
-	summaries, err := summarizeContextSourceOmissions(nil, 3)
+	summaries, err := summarizeContextSourceOmissions(nil, nil, 3)
 	if err != nil || len(summaries) != 1 || summaries[0].Reason() != ContextOmissionSelectionLimit || summaries[0].Count() != 3 {
 		t.Fatalf("selection summaries=%#v err=%v", summaries, err)
 	}
@@ -182,5 +182,30 @@ func TestVerificationRequestContextPreservesDeletionReviewOmission(t *testing.T)
 	coverage := verification.SourceCoverage()
 	if coverage.AnalyzedCount() != 2 || coverage.SelectedCount() != 1 || coverage.OmittedCount() != 1 || len(coverage.OmissionSummaries()) != 1 || coverage.OmissionSummaries()[0].Reason() != ContextOmissionUnsupported {
 		t.Fatal("deletion omission lost from verifier coverage")
+	}
+}
+
+// An omission that names missing evidence about a file whose changed text is
+// sent stays in the packet and out of the derived coverage; one for text that
+// was not sent is counted.
+func TestEvidenceGapsAreNotOmittedSource(t *testing.T) {
+	sources := []contextSourceWire{{Stage: ContextStageChangedHunk.String(), Path: "tool.py"}, {Stage: ContextStageRemovedLines.String(), Path: "old.go"}}
+	records := []contextSourceOmissionWire{
+		{Path: "tool.py", Reason: "semantic_unsupported_language", Count: 1},
+		{Path: "calc.go", StartLine: 3, EndLine: 4, Reason: "analysis_deleted_lines", Count: 1},
+		{Path: "old.go", Reason: "analysis_removed_file", Count: 1},
+		{Path: "empty.go", Reason: "analysis_no_changed_head_lines", Count: 1},
+		{Path: "image.png", Reason: "analysis_removed_file", Count: 1},
+		{Path: "image.png", Reason: "semantic_unsupported_language", Count: 1},
+		{Path: "old.go", Reason: "analysis_no_changed_head_lines", Count: 3},
+		{Path: "AGENTS.md", Reason: "repository_instruction_truncated", Count: 2},
+	}
+	analyzed, omitted, instruction := changedSourceCoverage(contextSourceCoverageWire{Analyzed: 14, Omitted: 12}, records, sources)
+	if analyzed != 8 || omitted != 6 || instruction != 2 {
+		t.Fatalf("analyzed=%d omitted=%d instruction=%d", analyzed, omitted, instruction)
+	}
+	summaries, err := summarizeContextSourceOmissions(records, sources, 1)
+	if err != nil || len(summaries) != 2 || summaries[0].Reason() != ContextOmissionSelectionLimit || summaries[0].Count() != 1 || summaries[1].Reason() != ContextOmissionUnsupported || summaries[1].Count() != 5 {
+		t.Fatalf("summaries=%#v err=%v", summaries, err)
 	}
 }

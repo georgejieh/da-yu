@@ -631,7 +631,7 @@ func newLocalModelFixture(t *testing.T, options localModelFixtureOptions) *local
 		head["a.go"] = []byte("package p\nfunc Changed(x int) int {\n\treturn 10 / x\n}\n")
 	}
 	if options.partial {
-		base["removed.go"] = []byte("package p\n")
+		base["removed.bin"] = []byte{0, 1, 2}
 	}
 	if options.removedOnly {
 		head["a.go"] = base["a.go"]

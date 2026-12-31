@@ -470,6 +470,12 @@ All notable changes to released versions of Da Yu will be documented in this fil
   which then went to the following question.
 - The command that `yu doctor` gives to set a spending limit names the provider with
   `--provider` when the key's variable does not have a provider's usual name.
+- A review no longer ends as `incomplete`, with one source counted as omitted, only because a
+  changed file is not Go (it has no semantic analysis), or because the change deletes lines or
+  removes a file. A file whose changed text was sent counts as covered, so such a review becomes
+  the branch's last review and `yu review --since-last` continues from it, and under
+  `--exit-code-policy strict` it exits `0` when nothing is found. Text that was not sent still
+  counts as omitted.
 - `yu init` also looks for a llama.cpp server on port 9931, the server's current default, as
   well as on 8080.
 - After "Change a setting", then "Provider and models", `yu init` no longer says in advance

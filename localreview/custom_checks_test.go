@@ -114,10 +114,10 @@ func TestCustomChecksAnswers(t *testing.T) {
 		answer                     func(rmModelPacket) []any
 		exits                      map[ExitPolicy]int
 	}{
-		{"passed", CustomCheckModeError, review.CustomCheckPassed, "Every migration has a down step.", nil, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
+		{"passed", CustomCheckModeError, review.CustomCheckPassed, "Every migration has a down step.", nil, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 0, ExitPolicyAlwaysZero: 0}},
 		{"failed with evidence", CustomCheckModeError, review.CustomCheckFailed, "The migration has no down step.", answerMigration("fail", true), map[ExitPolicy]int{ExitPolicyDefault: 4, ExitPolicyFindings: 4, ExitPolicyStrict: 4, ExitPolicyAlwaysZero: 0}},
-		{"failed without evidence", CustomCheckModeError, review.CustomCheckInconclusive, review.CustomCheckNoEvidence, answerMigration("fail", false), map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
-		{"warning failed", CustomCheckModeWarning, review.CustomCheckFailed, "The migration has no down step.", answerMigration("fail", true), map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
+		{"failed without evidence", CustomCheckModeError, review.CustomCheckInconclusive, review.CustomCheckNoEvidence, answerMigration("fail", false), map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 0, ExitPolicyAlwaysZero: 0}},
+		{"warning failed", CustomCheckModeWarning, review.CustomCheckFailed, "The migration has no down step.", answerMigration("fail", true), map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 0, ExitPolicyAlwaysZero: 0}},
 		{"unknown name", CustomCheckModeError, review.CustomCheckCouldNotEvaluate, review.CustomCheckNotAnswered, func(rmModelPacket) []any {
 			return []any{map[string]any{"name": "other-check", "status": "fail", "reason": "Not asked.", "evidence": []any{}}}
 		}, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 3, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
@@ -180,7 +180,7 @@ func TestCustomChecksNotSent(t *testing.T) {
 		want          string
 		exits         map[ExitPolicy]int
 	}{
-		{"none apply", "", customCheckConfigs(CustomCheckModeError)[1:], CustomCheckNotApplicable, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
+		{"none apply", "", customCheckConfigs(CustomCheckModeError)[1:], CustomCheckNotApplicable, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 0, ExitPolicyStrict: 0, ExitPolicyAlwaysZero: 0}},
 		{"refused", "a spending limit is reached", customCheckConfigs(CustomCheckModeError), review.CustomCheckCouldNotEvaluate, map[ExitPolicy]int{ExitPolicyDefault: 3, ExitPolicyFindings: 3, ExitPolicyStrict: 3, ExitPolicyAlwaysZero: 0}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

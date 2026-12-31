@@ -891,3 +891,39 @@ func TestAReviewSinceTheLastReviewRefusesAnotherPolicyTree(t *testing.T) {
 		t.Fatalf("exit=%d requests=%d\nstdout:\n%s\nstderr:\n%s", code, len(f.transport.requests)-sent, stdout.String(), stderr.String())
 	}
 }
+
+// A change whose text reaches the model is covered, whatever evidence about
+// it is missing: a file no language adapter reads, lines deleted from a file
+// and a removed file. Each such review becomes the branch's last review.
+func TestAReviewThatSentEveryChangeIsTheLastReview(t *testing.T) {
+	const two = "package p\n\nfunc One() int { return 1 }\n\nfunc Two() int { return 2 }\n"
+	for name, steps := range map[string][]map[string]string{
+		"markdown":      {{"README.md": "notes\n"}},
+		"python":        {{"tool.py": "def other():\n    return 1\n"}},
+		"deleted lines": {{"b.go": two}, {"b.go": "package p\n\nfunc One() int { return 1 }\n"}},
+		"removed file":  {{"b.go": two}, {"b.go": ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := sinceLastCheckout(t)
+			f.transport.generation, f.transport.otherFiles = "empty", true
+			last := f.head
+			for _, files := range steps {
+				for file, content := range files {
+					if content == "" {
+						checkoutGit(t, f.checkout, "rm", "-q", file)
+						delete(files, file)
+					}
+				}
+				commitFiles(t, f.checkout, files)
+				code, stdout, stderr := runReviewCommand(t, f.checkout)
+				if !sinceLastStarted(stderr, last, "1 commit", 1) || strings.Contains(stdout, "status: incomplete\n") || !strings.Contains(stdout, " omitted=0\n") {
+					t.Fatalf("exit=%d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+				}
+				last = checkoutGit(t, f.checkout, "rev-parse", "HEAD")
+				if entry, ok := findingtrack.Branch(branchReviewsOf(t, f.checkout), "review"); !ok || entry.Head != last {
+					t.Fatalf("the branch record: %+v, want head %s\nstdout:\n%s", entry, last, stdout)
+				}
+			}
+		})
+	}
+}

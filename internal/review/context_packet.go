@@ -647,16 +647,45 @@ func RepositoryInstructionOmissionReason(reason string) bool {
 	return false
 }
 
-// changedSourceCoverage removes repository instruction omissions from recorded
-// packet coverage. The packet wire keeps complete accounting; derived coverage,
-// diagnostics, and completeness see only changed-source omissions.
-func changedSourceCoverage(coverage contextSourceCoverageWire, records []contextSourceOmissionWire) (analyzed, omitted int, instruction uint32) {
-	for _, record := range records {
-		if RepositoryInstructionOmissionReason(record.Reason) {
-			instruction += record.Count
+// evidenceGapOmission reports an omission record that names evidence missing
+// for a changed file, not text left out of the packet: a file no semantic
+// adapter reads, the place of a deletion inside a deletion-only file, and a
+// removed or emptied file with its removed text among the sources. A hunk or
+// removed text that is not supplied has an omission record of its own. A
+// record that stands for several files names only the first, so it is
+// matched to removed text only when it stands for one.
+func evidenceGapOmission(record contextSourceOmissionWire, sources []contextSourceWire) bool {
+	switch record.Reason {
+	case "semantic_unsupported_language", "analysis_deleted_lines":
+		return true
+	case "analysis_removed_file", "analysis_no_changed_head_lines":
+		if record.Count != 1 {
+			return false
+		}
+		for _, source := range sources {
+			if source.Stage == ContextStageRemovedLines.String() && source.Path == record.Path {
+				return true
+			}
 		}
 	}
-	return coverage.Analyzed - int(instruction), coverage.Omitted - int(instruction), instruction
+	return false
+}
+
+// changedSourceCoverage removes repository instruction omissions and evidence
+// gaps from recorded packet coverage. The packet wire keeps complete
+// accounting; derived coverage, diagnostics, and completeness count only
+// changed source that was not sent.
+func changedSourceCoverage(coverage contextSourceCoverageWire, records []contextSourceOmissionWire, sources []contextSourceWire) (analyzed, omitted int, instruction uint32) {
+	var gaps uint32
+	for _, record := range records {
+		switch {
+		case RepositoryInstructionOmissionReason(record.Reason):
+			instruction += record.Count
+		case evidenceGapOmission(record, sources):
+			gaps += record.Count
+		}
+	}
+	return coverage.Analyzed - int(instruction+gaps), coverage.Omitted - int(instruction+gaps), instruction
 }
 func contextSourceOmissionLess(a, b ContextSourceOmission) bool {
 	if a.path != b.path {
