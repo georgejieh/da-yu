@@ -447,6 +447,8 @@ All notable changes to released versions of Da Yu will be documented in this fil
   broken connection.
 - An investigation review no longer fails when the system clock is adjusted while it runs.
 - Setting the clock forward, or waking from sleep, no longer cancels reviews in progress.
+- In setup, clicking **Enter another key** right after the page loads now always opens the key
+  field; on a busy machine the click could be undone.
 - `yu review --uncommitted` and `--staged` no longer miss an edit that keeps a file's size and is
   made in the same second as the last `git add` or commit.
 - An upgrade of the packaged Linux install that stops because someone replaced an installed file
