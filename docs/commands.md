@@ -144,6 +144,7 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--issue N\|OWNER/REPO#N\|URL` | Also read this GitHub issue as stated intent. Repeat it for more; a review reads at most 3 issues. Read before the issues the commit messages close. See [linked issues](local-model-review.md#linked-issues). |
 | `--no-issues` | Read no linked issue, not even the ones the commit messages close. It cannot be combined with `--issue`. |
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
+| `--codebase --path DIR` | Review the code at `HEAD` under `DIR` as existing code, not a change. See [reviewing existing code](#reviewing-existing-code). |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
 default branch. An invalid file, or one that lists `checks`, stops the review
@@ -155,6 +156,45 @@ You cannot combine `--branch`, `--last-commit`, `--base`, `--uncommitted` and
 The review history keeps the kind of each review as `review_kind`: `branch`,
 `last_commit`, `commits`, `uncommitted` or `staged`. `yu review PATH`
 reviews a local fixture file instead.
+
+#### Reviewing existing code
+
+`yu review --codebase --path DIR` reviews the code at `HEAD` under `DIR`, a
+folder or one file, as existing code rather than as a change. For now it
+reviews only a folder that fits one unit: at most 16 source files, and at
+most as many bytes as half the source context of the setup's models allows,
+never more than 64 KiB. A larger folder is refused with the limit it passed,
+exit `2`, before anything is sent; give a smaller folder. A single file over
+that size is refused the same way: a codebase review cannot review a file that
+large yet. So is a file whose path a review cannot name, such as one over 512
+bytes; leave it out with `paths.exclude`.
+
+The unit holds the source and configuration files under `DIR`. Tests,
+generated, vendored, lock and minified files, empty files, files that are not
+UTF-8 text, and files a `paths.exclude` glob of the [review config](config.md) matches are
+left out. They and the rest of the repository can reach the finder only as
+context, and a candidate it locates outside the unit is dropped and counted as
+`outside_target_candidates_omitted`.
+
+It uses the setup's routes and review config, with no new setup. It runs the
+general review, or the one specialist `--profile` names, and no checks, even
+when repository checks are on; it says so. A setup whose review runs as an
+investigation or with retained memory is refused. It cannot be combined with
+`--branch`, `--since-last`, `--last-commit`, `--base`, `--head`,
+`--uncommitted`, `--staged`, `--checks`, `--model-checks`, `--issue`,
+`--specialists` or `--max-specialists`. A review config that lists custom
+`checks` stops it before anything is sent; `--ignore-config` runs it without
+them. It writes text, JSON or Markdown; `--format sarif` and `--format brief`
+are refused.
+
+Each finding is marked as found in existing code: text prints
+`origin: found in existing code`, and JSON has `review_target` with the
+`unit_id`, `finding_origin` `existing` and the reviewed `files`, also when the
+review was refused or failed after its files were chosen. Markdown shows how
+many file ranges were reviewed. An existing finding counts toward the exit
+status as a finding of a change review does. The review is
+not kept in the review history, so `yu discuss`, `yu brief` and
+`--since-last` do not see it.
 
 #### Uncommitted changes
 

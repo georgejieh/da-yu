@@ -9,6 +9,7 @@ import (
 	"github.com/georgejieh/da-yu/agentprofile"
 	"github.com/georgejieh/da-yu/audit"
 	"github.com/georgejieh/da-yu/diagnostics"
+	targethandler "github.com/georgejieh/da-yu/handlers/target"
 	"github.com/georgejieh/da-yu/internal/evidence"
 	"github.com/georgejieh/da-yu/internal/gateway"
 	"github.com/georgejieh/da-yu/internal/learning"
@@ -37,6 +38,9 @@ type localModelReviewOptions struct {
 	timeout                                                time.Duration
 	specialist                                             review.ContextSpecialist
 	exitPolicy                                             localreview.ExitPolicy
+	// codebase is a review of the code at HEAD as existing code, with no
+	// base.
+	codebase bool
 	// specialists is the multi-specialist request; its zero value (mode none)
 	// keeps the single-run path and output unchanged.
 	specialists specialistRequest
@@ -552,6 +556,9 @@ type localModelReviewInputs struct {
 	// budgetTokens holds the ratios of tokens when the review started, which
 	// size every member's source budget.
 	budgetTokens *gateway.TokenEstimator
+	// unit is the unit of a codebase review of head; nil for a change
+	// review.
+	unit *targethandler.Unit
 }
 
 // prepareLocalModelReview loads protected configuration and resolves the source
@@ -586,7 +593,14 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 		}
 	}
 	if options.checkout != "" {
-		source, err := resolveLocalCheckout(execution, options.checkout, options.baseSelection, options.headSelection)
+		var source localCheckoutSource
+		if options.codebase {
+			// A codebase review has no base: its one commit stands for both.
+			source, err = resolveLocalCheckoutHead(execution, options.checkout)
+			source.base = source.head
+		} else {
+			source, err = resolveLocalCheckout(execution, options.checkout, options.baseSelection, options.headSelection)
+		}
 		if err != nil {
 			if execution.Err() != nil {
 				return inputs, "canceled"
@@ -614,7 +628,9 @@ func prepareLocalModelReview(execution context.Context, options *localModelRevie
 			return inputs, "refused"
 		}
 		inputs.sinceLast = pinned != ""
-		if policy != source.base {
+		// A codebase review reviews one commit, whose instruction files it
+		// reads with the reviewed files left out; it takes no policy tree.
+		if policy != source.base && !options.codebase {
 			if inputs.policyTree, err = evidence.NewRevisionIdentity(evidence.RevisionKindGitCommit, evidence.RevisionAlgorithm(source.algorithm), policy); err != nil {
 				return inputs, "incomplete"
 			}
@@ -800,7 +816,9 @@ func runLocalModelReviewMember(ctx, execution context.Context, options localMode
 	progress.startMember(name)
 	sessionOptions.Progress = progress.memberEvents(name)
 	session, closeSession, scope, prepared, status := prepareMemberSession(execution, options, inputs, sessionOptions, closeScan, func(o localreview.SessionOptions) (*localreview.Session, error) {
-		if options.investigation != "" {
+		if inputs.unit != nil {
+			return localreview.NewTargetSession(o, specialist)
+		} else if options.investigation != "" {
 			return localreview.NewInvestigationSession(o, inputs.investigationPolicy)
 		} else if !specialist.IsZero() {
 			return localreview.NewSpecialistSession(o, specialist)
@@ -925,7 +943,12 @@ func prepareMemberSession(execution context.Context, options localModelReviewOpt
 		_ = closeSession()
 		return nil, nil, scope, prepared, "failed"
 	}
-	if prepared, err = session.Prepare(execution, scope, hostID, inputs.base, inputs.head); err != nil {
+	if inputs.unit != nil {
+		prepared, err = session.PrepareTarget(execution, scope, hostID, *inputs.unit)
+	} else {
+		prepared, err = session.Prepare(execution, scope, hostID, inputs.base, inputs.head)
+	}
+	if err != nil {
 		if closeSession() != nil {
 			return nil, nil, scope, prepared, "failed"
 		}

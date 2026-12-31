@@ -283,6 +283,10 @@ type latestReviewOptions struct {
 	// --no-issues, which reads none.
 	issues   []issueMention
 	noIssues bool
+	// codebase is --codebase, a review of the code at HEAD under path
+	// (--path) as existing code.
+	codebase bool
+	path     string
 }
 
 // latestReviewCommand is the saved review command with fresh commits and the
@@ -389,6 +393,8 @@ func writeLatestReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "       --uncommitted: your staged, unstaged and untracked changes against HEAD; --staged: only the staged ones")
 	fmt.Fprintln(w, "       with none of them: the commits since your last review of the branch when nothing else changed,")
 	fmt.Fprintln(w, "       else the branch when HEAD has commits since that merge base, else the last commit")
+	fmt.Fprintln(w, "       yu review --codebase --path DIR [--format text|json|markdown] [--profile ID] [--note TEXT | --note-file PATH]")
+	fmt.Fprintln(w, "       --codebase --path DIR: the code at HEAD under DIR as existing code; for now DIR must fit one unit")
 	fmt.Fprintln(w, "       yu review <path>   (review a local fixture file)")
 }
 
@@ -399,7 +405,7 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 	var strictness string
 	flags := flag.NewFlagSet("yu review", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	for name, target := range map[string]*string{"directory": &options.directory, "base": &options.base, "head": &options.head, "format": &options.format, "timeout": &options.timeout, "profile": &options.profile, "specialists": &options.specialists, "max-specialists": &options.maxSpecialists, "exit-code-policy": &options.exitPolicy, "note": &options.note, "note-file": &options.noteFile, "strictness": &strictness} {
+	for name, target := range map[string]*string{"path": &options.path, "directory": &options.directory, "base": &options.base, "head": &options.head, "format": &options.format, "timeout": &options.timeout, "profile": &options.profile, "specialists": &options.specialists, "max-specialists": &options.maxSpecialists, "exit-code-policy": &options.exitPolicy, "note": &options.note, "note-file": &options.noteFile, "strictness": &strictness} {
 		flags.StringVar(target, name, "", name)
 	}
 	flags.BoolVar(&options.branch, "branch", false, "branch")
@@ -415,6 +421,7 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 	flags.BoolVar(&options.stopOnStdinClose, "stop-on-stdin-close", false, "stop-on-stdin-close")
 	flags.BoolVar(&options.ignoreConfig, "ignore-config", false, "ignore-config")
 	flags.BoolVar(&options.noIssues, "no-issues", false, "no-issues")
+	flags.BoolVar(&options.codebase, "codebase", false, "codebase")
 	flags.Func("issue", "issue", func(value string) error {
 		mention, ok := parseIssueArgument(value)
 		if !ok {
@@ -423,15 +430,15 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 		options.issues = append(options.issues, mention)
 		return nil
 	})
-	seen := map[string]bool{}
+	given := map[string]bool{}
 	for _, argument := range args {
 		if name := strings.TrimLeft(strings.SplitN(argument, "=", 2)[0], "-"); strings.HasPrefix(argument, "-") && name != "" {
 			// --issue is the one flag that may be given more than once.
-			if seen[name] && name != "issue" {
+			if given[name] && name != "issue" {
 				fmt.Fprintf(stderr, "yu review: --%s was given twice.\n", name)
 				return options, 2, true
 			}
-			seen[name] = true
+			given[name] = true
 		}
 	}
 	if err := flags.Parse(args); err != nil {
@@ -448,6 +455,9 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 		writeLatestReviewUsage(stderr)
 		return options, 2, true
 	}
+	// A flag's value, such as --path --checks, is not a flag.
+	seen := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 	kinds := 0
 	for _, given := range []bool{options.branch, options.sinceLast, options.lastCommit, seen["base"], options.uncommitted, options.staged} {
 		if given {
@@ -502,6 +512,9 @@ func parseLatestReviewFlags(args []string, stdout, stderr io.Writer) (latestRevi
 		options.strictness = diagnostics.StrictnessAll
 	}
 	options.strictnessSet = seen["strictness"] || options.all
+	if code, done := checkCodebaseReviewFlags(options, seen, stderr); done {
+		return options, code, true
+	}
 	if seen["note"] && seen["note-file"] {
 		fmt.Fprintln(stderr, "yu review: give --note or --note-file, not both.")
 		return options, 2, true
@@ -712,6 +725,18 @@ func missingReviewKeys(setup initSetup) []string {
 	return missing
 }
 
+// sayMissingReviewKeys says how to give each key the setup's routes need
+// and do not have, and reports whether any is missing.
+func sayMissingReviewKeys(w *initWizard, setup initSetup) bool {
+	missing := missingReviewKeys(setup)
+	for _, name := range missing {
+		w.say("  %s No API key for %s: it is not set in this shell and no key is saved for it. Nothing was sent. Save it once (the input is hidden), or export it without showing it:", w.bad, name)
+		w.sayVerbatim("    yu keys set " + name)
+		w.sayVerbatim("    read -rs " + name + " && export " + name)
+	}
+	return len(missing) != 0
+}
+
 // reviewChecksInput is a review's standard input: the checks question reads
 // it, or --stop-on-stdin-close watches it. Tests replace it.
 var reviewChecksInput io.Reader = os.Stdin
@@ -773,6 +798,9 @@ func runLatestReview(ctx context.Context, args []string, stdout, stderr io.Write
 		return commandFail(stderr, problem.code, "review", problem.text, problem.next...)
 	}
 	printer := latestReviewPrinter(ctx, stderr, checkout)
+	if options.codebase {
+		return runCodebaseReview(ctx, printer, repo, options, stdout, stderr)
+	}
 	// A brief is written from the review that the JSON result describes, in
 	// place of that result.
 	out, briefed := stdout, options.format == "brief"
@@ -886,12 +914,7 @@ func runLatestChange(ctx context.Context, w *initWizard, repo repositorySetup, o
 	if choice.since != nil {
 		ctx = withSinceLast(ctx, choice.since.policyTree)
 	}
-	if missing := missingReviewKeys(repo.setup); len(missing) != 0 {
-		for _, name := range missing {
-			w.say("  %s No API key for %s: it is not set in this shell and no key is saved for it. Nothing was sent. Save it once (the input is hidden), or export it without showing it:", w.bad, name)
-			w.sayVerbatim("    yu keys set " + name)
-			w.sayVerbatim("    read -rs " + name + " && export " + name)
-		}
+	if sayMissingReviewKeys(w, repo.setup) {
 		code = 3
 		return
 	}

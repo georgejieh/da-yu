@@ -140,6 +140,9 @@ type ReportFinding struct {
 	// blocks like an introduced finding.
 	PreExisting    bool
 	UnprovenOrigin bool
+	// Origin is FindingOriginExisting for a finding of a codebase review,
+	// found in existing code; empty for a change review's.
+	Origin string
 	// Anchor is the changed declaration of the run's semantic-impact profile
 	// that holds the finding (the result's declaration_anchors), or zero. It
 	// only lets DeduplicateFindings merge paraphrases of one defect.
@@ -316,6 +319,9 @@ func (r Result) Report() (Report, error) {
 			Title: finding.Title(), Claim: finding.Message(), Severity: finding.ReportedSeverity(), ReviewSeverity: finding.ReportedReviewSeverity(), Path: finding.Path(),
 			StartLine: finding.StartLine(), EndLine: finding.EndLine(), EvidenceIDs: finding.EvidenceIDs(),
 			Side: finding.Side(), HeadLine: finding.HeadLine(), SeverityNote: SeverityNoteOf(finding),
+		}
+		if r.wire.ReviewTarget != nil {
+			item.Origin = r.wire.ReviewTarget.Origin
 		}
 		if value, ok := guidance[finding.SourceIdentity()]; ok {
 			item.Category = value.Category

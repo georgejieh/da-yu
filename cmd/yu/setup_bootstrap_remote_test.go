@@ -155,8 +155,13 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	if err != nil || json.Unmarshal(payload, &packet) != nil {
 		return nil, errors.New("remote request lost the review context")
 	}
+	// A codebase review anchors its candidate on the reviewed code itself.
+	target := strings.HasPrefix(packet.Task, "target_")
 	var changed, caller localModelSource
 	for _, source := range packet.Sources {
+		if target && source.Stage != "review_target" {
+			continue
+		}
 		switch source.Path {
 		case "a.go":
 			changed = source
@@ -170,12 +175,12 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	evidenceIDs := []string{changed.ID, caller.ID}
 	var output any
 	switch packet.Task {
-	case "candidate_generation":
+	case "candidate_generation", "target_candidate_generation":
 		if review.ValidateCandidateModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid generation request")
 		}
 		output = map[string]any{"schema_version": 3, "candidates": []any{map[string]any{"title": "Zero-valued caller now panics", "claim": "Consume passes zero to Changed after removal of the division guard.", "severity_hint": "high", "category": "correctness", "source_range": map[string]any{"source_id": changed.ID, "start_line": 2, "end_line": 2}, "evidence_ids": evidenceIDs}}}
-	case "candidate_verification":
+	case "candidate_verification", "target_candidate_verification":
 		if review.ValidateVerificationModelRequest(neutral, packet.Scope) != nil {
 			return nil, errors.New("invalid verification request")
 		}
@@ -268,7 +273,7 @@ func (r *remoteModelTransport) RoundTrip(request *http.Request) (*http.Response,
 	if failure != 0 {
 		return &http.Response{StatusCode: failure, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
 	}
-	if packet.Task == "candidate_generation" && r.generation == "empty" {
+	if (packet.Task == "candidate_generation" || packet.Task == "target_candidate_generation") && r.generation == "empty" {
 		output = map[string]any{"schema_version": 3, "candidates": []any{}}
 	}
 	text, _ := json.Marshal(output)

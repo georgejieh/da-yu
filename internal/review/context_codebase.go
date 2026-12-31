@@ -496,7 +496,7 @@ func (f *CodebaseFacts) cleaned() (CodebaseFacts, codebaseSkipped, bool) {
 	module := make([]int, modules)
 	for i, m := range f.Modules {
 		module[i] = -1
-		if !validCheckRunText(m.Root, maxCodebasePathBytes) || !validCodebaseLanguages(m.Languages) {
+		if !ListedCodebaseModule(m.Root, m.Languages) {
 			skipped.modules++
 			continue
 		}
@@ -1052,6 +1052,13 @@ func validCodebaseSorted(tokens, set []string) bool {
 }
 
 // validCodebaseLanguages checks a module's languages: known ones, each once.
+// ListedCodebaseModule reports whether the codebase object lists a module
+// with this root and these languages. A module it leaves out takes no number,
+// so a later module's ID counts only the modules listed before it.
+func ListedCodebaseModule(root string, languages []string) bool {
+	return validCheckRunText(root, maxCodebasePathBytes) && validCodebaseLanguages(languages)
+}
+
 func validCodebaseLanguages(languages []string) bool {
 	if len(languages) > maxCodebaseTokens {
 		return false

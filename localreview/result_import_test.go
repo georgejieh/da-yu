@@ -2,6 +2,7 @@ package localreview
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,45 @@ func TestAllRejectedResultImportsUnderEitherStatus(t *testing.T) {
 	findings := []byte(strings.Replace(string(encoded), `"status":"no_candidates"`, `"status":"findings"`, 1))
 	if _, err := ParseCompletedResult(findings); err == nil {
 		t.Fatal("a findings status imported")
+	}
+}
+
+// A codebase review's result is not importable yet: a change result that
+// carries its fields is refused, so its findings cannot be relabelled.
+func TestCompletedResultImportRefusesCodebaseFields(t *testing.T) {
+	f := newRmModelFixture(t, rmModelFixtureOptions{verificationMode: "rejected"})
+	s := rmSession(t, rmOptions(t, f, rmNewClock()))
+	result, err := s.Run(context.Background(), rmPrepare(t, s, f, "codebase-fields"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := EncodeResult(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(change func(*resultWire)) []byte {
+		var wire resultWire
+		if err := json.Unmarshal(encoded, &wire); err != nil {
+			t.Fatal(err)
+		}
+		change(&wire)
+		value, err := json.Marshal(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(value, '\n')
+	}
+	if _, err := ParseCompletedResult(with(func(*resultWire) {})); err != nil {
+		t.Fatalf("the unchanged result: %v", err)
+	}
+	for name, change := range map[string]func(*resultWire){
+		"review_target": func(w *resultWire) {
+			w.ReviewTarget = &reviewTargetResultWire{UnitID: "u1", Origin: FindingOriginExisting, Files: []reviewTargetResultFileWire{{Path: "a.go", StartLine: 1, EndLine: 1, Part: 1, Parts: 1}}}
+		},
+		"outside_target_candidates_omitted": func(w *resultWire) { w.OutsideTargetAnchorOmitted = 1 },
+	} {
+		if _, err := ParseCompletedResult(with(change)); err == nil {
+			t.Fatalf("%s: imported", name)
+		}
 	}
 }

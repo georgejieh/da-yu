@@ -103,6 +103,13 @@ type resultWire struct {
 	// because they were located in a file the review config excludes.
 	// Omitted when zero.
 	ExcludedPathAnchorOmitted int `json:"excluded_path_candidates_omitted,omitempty"`
+	// OutsideTargetAnchorOmitted counts a codebase review's model proposals
+	// dropped at admission because they were located outside the unit it
+	// reviewed. Omitted when zero.
+	OutsideTargetAnchorOmitted int `json:"outside_target_candidates_omitted,omitempty"`
+	// ReviewTarget is the unit a codebase review reviewed; every finding of
+	// such a review was found in existing code. Omitted for a change review.
+	ReviewTarget *reviewTargetResultWire `json:"review_target,omitempty"`
 	// AgentConfigurationSources counts generation-context sources whose path
 	// names repository AI material (agent instruction files, skills, prompts,
 	// agent tool configuration). InstructionLikeSources counts sources whose
@@ -430,7 +437,10 @@ func (s *Session) unstarted(p runtimecatalog.PreparedReviewRun, status string) R
 	result = withSpecialist(result, s.specialist)
 	w = &result.wire
 	inputs := p.Inputs()
-	if len(inputs) == 2 {
+	if unit, ok := p.Unit(); ok {
+		w.Head = unit.Head().Identity()
+		w.ReviewTarget = newReviewTargetResultWire(unit)
+	} else if len(inputs) == 2 {
 		base, e1 := sourcehandler.ParseInput(inputs[0].Payload())
 		head, e2 := sourcehandler.ParseInput(inputs[1].Payload())
 		if e1 == nil && e2 == nil {
@@ -759,6 +769,10 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 				w.ExcludedPathAnchorOmitted, walk.excludedCandidates = dropped, dropped
 				w.Limitations = append(w.Limitations, excludedPathAnchorOmittedLimitation)
 			}
+			if dropped := generation.Candidates().OutsideTargetAnchorOmittedCount(); dropped > 0 {
+				w.OutsideTargetAnchorOmitted = dropped
+				w.Limitations = append(w.Limitations, outsideTargetAnchorOmittedLimitation)
+			}
 			execution := generation.RouteExecution()
 			recorded[execution.Authorization().Identity()] = recordedAttempt{execution.Outcome().Usage(), execution.Reconciliation().ActualCost(), tokenStageGeneration}
 		}
@@ -830,8 +844,15 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 			w.Limitations = append(append([]string{}, w.Limitations...), instructionContextOmittedLimitation)
 		}
 	}
-	readinessArtifact, hasReadiness, err := taskOutput("readiness")
-	if err != nil {
+	var readinessArtifact artifact.Artifact
+	var hasReadiness bool
+	if s.codebase {
+		// A codebase review has no readiness task.
+		if result, err = s.readTargetResult(p, state, result, verificationArtifact, verification, hasVerification); err != nil {
+			return Result{}, err
+		}
+		w = &result.wire
+	} else if readinessArtifact, hasReadiness, err = taskOutput("readiness"); err != nil {
 		return Result{}, err
 	}
 	if hasReadiness && state.Status() == controlplane.ReviewRunSucceeded {
@@ -923,7 +944,7 @@ func (s *Session) readResult(ctx context.Context, p runtimecatalog.PreparedRevie
 		}
 		w = &result.wire
 	}
-	if state.Status() == controlplane.ReviewRunSucceeded && !hasReadiness {
+	if state.Status() == controlplane.ReviewRunSucceeded && !hasReadiness && !s.codebase {
 		return Result{}, ErrInvalidResult
 	}
 	if s.investigation == nil {
@@ -1049,6 +1070,9 @@ func RenderResultWithOptions(writer io.Writer, r Result, options RenderOptions) 
 	if r.wire.Specialist != nil {
 		fmt.Fprintf(&buffer, "specialist profile: %s\n", r.wire.Specialist.ProfileID)
 	}
+	if target := r.wire.ReviewTarget; target != nil {
+		fmt.Fprintf(&buffer, "codebase review: %d file range%s reviewed as existing code\n", len(target.Files), plural(len(target.Files)))
+	}
 	buffer.WriteString(ReviewConfigText(r.wire.ReviewConfig))
 	report, err := r.Report()
 	if err != nil {
@@ -1086,6 +1110,9 @@ func RenderResultWithOptions(writer io.Writer, r Result, options RenderOptions) 
 	}
 	if r.wire.RepositoryContextAnchorOmitted > 0 {
 		fmt.Fprintf(&buffer, "candidates omitted: %d located in repository instruction context\n", r.wire.RepositoryContextAnchorOmitted)
+	}
+	if r.wire.OutsideTargetAnchorOmitted > 0 {
+		fmt.Fprintf(&buffer, "candidates omitted: %d located outside the reviewed files\n", r.wire.OutsideTargetAnchorOmitted)
 	}
 	// The walkthrough shows this count when there is one.
 	if r.wire.ExcludedPathAnchorOmitted > 0 && report.Walkthrough == nil {
