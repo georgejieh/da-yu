@@ -44,6 +44,9 @@ choose, including models on your own hardware.
 
 ## Install
 
+No release under the name Da Yu is out yet, so the install scripts below
+stop without installing anything. Until then, [build from source](docs/install.md#build-from-source).
+
 Linux (amd64):
 
 ```sh
@@ -69,7 +72,7 @@ branch. When there are none, it reviews the last commit. Other flags pick the
 last commit (`--last-commit`), two commits (`--base A --head B`), or your
 uncommitted (`--uncommitted`) or staged (`--staged`) changes.
 
-The current releases are unsigned pre-releases. [Install](docs/install.md)
+The first releases will be unsigned pre-releases. [Install](docs/install.md)
 says what the scripts do and how to build from source, and
 [getting started](docs/getting-started.md) follows a first review from start
 to finish.

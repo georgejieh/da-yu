@@ -62,8 +62,8 @@ You need three things.
    irm https://georgejieh.dev/da-yu/install.ps1 | iex          # Windows
    ```
 
-   The first releases are unsigned pre-releases. To build from source instead,
-   see [install](install.md#build-from-source).
+   No release under the name Da Yu is out yet. Until then,
+   [build from source](install.md#build-from-source).
 
 If you start `yu init` with a binary from a plain `go build`, the wizard
 notices before you choose a provider and explains why it cannot continue. It

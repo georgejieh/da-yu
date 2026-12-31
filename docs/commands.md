@@ -146,8 +146,8 @@ It shows [progress](local-model-review.md#progress) on standard error and ends a
 | `--ignore-config` | Use the defaults and do not read `.da-yu/config.yaml`. The result says so. See [the review config](config.md). |
 
 A review reads `.da-yu/config.yaml` from the merge base of the head with the
-default branch. An invalid file, or one that lists `checks`, stops the review
-with exit `2` before anything is sent. See [the review config](config.md).
+default branch. An invalid file stops the review with exit `2` before anything
+is sent. See [the review config](config.md).
 
 You cannot combine `--branch`, `--last-commit`, `--base`, `--uncommitted` and
 `--staged`, any of `--last-commit`, `--uncommitted` and `--staged` with
@@ -439,7 +439,7 @@ review. See [repository checks](repository-checks.md).
 | Command | Meaning |
 | --- | --- |
 | `yu checks on` | Run the checks before every review of this repository. |
-| `yu checks off` | Never run them, and stop asking. |
+| `yu checks off` | Do not run them unless a review is started with `--checks`, and stop asking. |
 | `yu checks status` | Show the saved answer and whether this machine has what the sandbox needs. |
 | `yu checks advisories update [--yes]` | Download the advisory databases for the ecosystems of this repository's lock files, which the [dependency advisory check](repository-checks.md#dependency-advisories) reads offline. It lists the ecosystems and asks first; `--yes` skips the question. |
 

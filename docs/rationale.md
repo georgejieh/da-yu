@@ -34,8 +34,8 @@ ZDR is a recommendation, not a condition of use.
   providers it supports, retention is governed by the provider's terms and your
   account settings.
 - Some people use one provider or one plan for every tool they run, and a
-  reviewer that refused it would be of no use to them. Signing in with a
-  ChatGPT plan, which is on the [roadmap](roadmap.md), is such a route.
+  reviewer that refused it would be of no use to them. A
+  [ChatGPT plan](remote-model-review.md#chatgpt-plan) is such a route.
 
 When an OpenRouter route does not require ZDR, the review output says so, and
 the choice stays with you.
